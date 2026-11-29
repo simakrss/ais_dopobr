@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.656",
-    releasedAt: "2026-11-28"
+    version: "1.7.657",
+    releasedAt: "2026-11-29"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.657",
+      releasedAt: "2026-11-29",
+      changes: ["Установщик АИС при ошибке 403 или сетевой ошибке загрузки WSL использует официальный MSI-пакет Microsoft с проверкой SHA-256 и цифровой подписи. Перезагрузка выполняется пользователем, после входа в Windows установка продолжается автоматически."]
+    },
     {
       version: "1.7.656",
       releasedAt: "2026-11-28",

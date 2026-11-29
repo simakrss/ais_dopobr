@@ -21,7 +21,10 @@ const byHash = new Map(names.map(name => [descriptor(name).sha256, bytes.get(nam
 const mockDownload = async url => url.endsWith("latest.json") ? Buffer.from(JSON.stringify(envelope)) : byHash.get(url.match(/([a-f0-9]{64})\.bin$/)[1]);
 const psQuote = value => "'" + value.replace(/'/g, "''") + "'";
 function powershell(code, env = {}) {
-  const result = spawnSync("powershell.exe", ["-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from("$ErrorActionPreference='Stop';\n" + code, "utf16le").toString("base64")], { encoding: "utf8", timeout: 40000, windowsHide: true, env: { ...process.env, ...env } });
+  const psEnv = { ...process.env, ...env };
+  // Let Windows PowerShell discover its own built-in modules when tests run from pwsh 7.
+  for (const key of Object.keys(psEnv)) if (key.toLowerCase() === "psmodulepath") delete psEnv[key];
+  const result = spawnSync("powershell.exe", ["-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from("$ErrorActionPreference='Stop';\n" + code, "utf16le").toString("base64")], { encoding: "utf8", timeout: 40000, windowsHide: true, env: psEnv });
   assert.equal(result.status, 0, (result.error?.message || "") + result.stdout + result.stderr);
   return result;
 }
@@ -78,7 +81,7 @@ async function main() {
       & ${psQuote(path.join(__dirname, "install-standalone.ps1"))} -ValidateOnly`);
       // Load functions only: no real downloads, installs, elevation, services, or shutdown.
       powershell(`$ast=[Management.Automation.Language.Parser]::ParseFile(${psQuote(path.join(__dirname, "bootstrap-local-system.ps1"))},[ref]$null,[ref]$null)
-      foreach ($name in @('Test-WslReady','Install-WslPrerequisite','Invoke-BootstrapProbe','Test-DockerInstallerSignature','Invoke-WslSetup','Write-WslLog','Test-WslRestartPending')) {
+      foreach ($name in @('Test-WslReady','Install-WslPrerequisite','Invoke-BootstrapProbe','Test-DockerInstallerSignature','Invoke-WslSetup','Write-WslLog','Test-WslRestartPending','Test-WslDownloadFailure')) {
         $function=$ast.Find({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name},$false)
         Invoke-Expression $function.Extent.Text
       }
@@ -150,6 +153,7 @@ async function main() {
       function Get-AuthenticodeSignature { [pscustomobject]@{Status='NotSigned';SignerCertificate=$null} }
       if (Test-DockerInstallerSignature ${psQuote(path.join(__dirname, "bootstrap-local-system.ps1"))}) { throw 'Unsigned installer accepted' }
       `);
+      powershell(`& ${psQuote(path.join(__dirname, "test-wsl-msi-fallback.ps1"))} -TestDirectory ${psQuote(temp)}`);
       powershell(`$ast=[Management.Automation.Language.Parser]::ParseFile(${psQuote(path.join(__dirname, "bootstrap-local-system.ps1"))},[ref]$null,[ref]$null)
       $function=$ast.Find({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Invoke-BootstrapProbe'},$false)
       Invoke-Expression $function.Extent.Text

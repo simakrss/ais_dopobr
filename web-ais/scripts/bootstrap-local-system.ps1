@@ -245,7 +245,7 @@ function Invoke-BootstrapProbe([string]$FilePath, [string]$Arguments, [int]$Time
     $nextProgress = (Get-Date).AddSeconds(10)
     while (-not $process.WaitForExit(1000) -and (Get-Date) -lt $deadline) {
       if ($LogPath -and (Get-Date) -ge $nextProgress) {
-        Write-WslLog $LogPath "Выполняется wsl $Arguments…"
+        Write-WslLog $LogPath "Выполняется $([IO.Path]::GetFileName($FilePath)) $Arguments…"
         $nextProgress = (Get-Date).AddSeconds(10)
       }
     }
@@ -299,6 +299,72 @@ function Read-WslLog([string]$LogPath) {
   try { return $reader.ReadToEnd() } finally { $reader.Dispose() }
 }
 
+function Get-WslMsiPackage([string]$Architecture = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()) {
+  # Pinned stable Microsoft release: no GitHub API dependency/rate limit on new PCs.
+  # https://github.com/microsoft/WSL/releases/tag/3.0.5
+  $hashes = @{
+    x64 = '2313efc5873e3f8552f42e77f950fabd913c0289078fa89d2100f3421a525eaa'
+    arm64 = '0596d4e3f4df1d7c78eed39ac83576863a9fd663c90fac35f76ba7d2c8d79157'
+  }
+  $architectureKey = $Architecture.ToLowerInvariant()
+  if (-not $hashes.ContainsKey($architectureKey)) { throw "Нет пакета WSL для архитектуры $Architecture. Требуется Windows x64 или ARM64." }
+  $name = "wsl.3.0.5.0.$architectureKey.msi"
+  return [pscustomobject]@{
+    Name = $name
+    Url = "https://github.com/microsoft/WSL/releases/download/3.0.5/$name"
+    Sha256 = $hashes[$architectureKey]
+  }
+}
+
+function Test-WslMsiInstaller([string]$InstallerPath, [string]$ExpectedHash) {
+  if (-not (Test-Path -LiteralPath $InstallerPath -PathType Leaf)) { return $false }
+  try {
+    if ((Get-FileHash -LiteralPath $InstallerPath -Algorithm SHA256).Hash -ine $ExpectedHash) { return $false }
+    $signature = Get-AuthenticodeSignature -LiteralPath $InstallerPath
+    return $signature.Status -eq 'Valid' -and $null -ne $signature.SignerCertificate -and
+      $signature.SignerCertificate.Subject -match '(?:^|,\s*)O=Microsoft Corporation(?:,|$)'
+  } catch { return $false }
+}
+
+function Test-WslDownloadFailure($Result) {
+  # An alternative Microsoft download is appropriate for HTTP/network errors,
+  # not for local access denial or a Windows installation policy restriction.
+  if ($Result.Code -eq 0 -or $Result.Text -match '0x80070005|0x800704ec|0x80070659') { return $false }
+  return $Result.Text -match '(?i)\b403\b|\b404\b|\b429\b|\b50[234]\b|0x80072(?:ee2|ee7|efd|efe)|0x80190193|HTTP_E_STATUS_FORBIDDEN'
+}
+
+function Invoke-WslMsiSetup([string]$LogPath) {
+  $package = Get-WslMsiPackage
+  [void][IO.Directory]::CreateDirectory($downloadRoot)
+  $installerPath = Join-Path $downloadRoot $package.Name
+  if (-not (Test-WslMsiInstaller $installerPath $package.Sha256)) {
+    Write-WslLog $LogPath "Загрузка официального пакета Microsoft WSL: $($package.Url)"
+    Invoke-VerifiedDownload $package.Url $installerPath
+    if (-not (Test-WslMsiInstaller $installerPath $package.Sha256)) {
+      throw 'Пакет WSL не прошёл проверку SHA-256 или цифровой подписи Microsoft. Установка не запускалась.'
+    }
+  }
+  Write-WslLog $LogPath 'Пакет WSL проверен. Установка Microsoft WSL без Microsoft Store…'
+  $msiLog = [IO.Path]::ChangeExtension($LogPath, 'msi.log')
+  $msiexec = Join-Path ([Environment]::SystemDirectory) 'msiexec.exe'
+  $arguments = '/i "' + $installerPath + '" /qn /norestart REBOOT=ReallySuppress /L*v "' + $msiLog + '"'
+  $result = Invoke-BootstrapProbe $msiexec $arguments 1800000 $LogPath
+  Write-WslLog $LogPath "Код установщика WSL: $($result.Code). Журнал MSI: $msiLog"
+  if ($result.Code -eq 3010) { return 3010 }
+  if ($result.Code -eq 1618) { throw 'Windows уже устанавливает другую программу. Дождитесь её завершения и повторите запуск АИС.' }
+  if ($result.Code -ne 0) { throw "Установщик WSL завершился с кодом $($result.Code). $($result.Text) Журнал: $msiLog" }
+  if (-not (Test-WslReady)) { throw "Пакет WSL установлен, но проверка готовности не пройдена. Журнал: $msiLog" }
+  Write-WslLog $LogPath 'Microsoft WSL готов. Подготовка АИС продолжается.'
+  return 0
+}
+
+function Invoke-WslDownloadFallback($Result, [string]$LogPath) {
+  Write-WslLog $LogPath 'Канал загрузки WSL недоступен. Используется официальный MSI-пакет Microsoft.'
+  try { return Invoke-WslMsiSetup $LogPath } catch {
+    throw "Загрузка WSL: $($Result.Text) Резервная установка: $($_.Exception.Message)"
+  }
+}
+
 function Invoke-WslSetup([string]$LogPath) {
   # Only this function runs elevated. Never reboot Windows automatically.
   $restart = $false
@@ -313,7 +379,7 @@ function Invoke-WslSetup([string]$LogPath) {
     }
   }
   if ($restart) {
-    Write-WslLog $LogPath 'Компоненты Windows включены. Сохраните работу, перезагрузите Windows и снова запустите BAT — установка продолжится.'
+    Write-WslLog $LogPath 'Компоненты Windows включены. Сохраните работу и перезагрузите Windows. Установщик АИС настроит автоматическое продолжение после входа в Windows.'
     return 3010
   }
   if (Test-WslReady) { return 0 }
@@ -336,12 +402,14 @@ function Invoke-WslSetup([string]$LogPath) {
     if ($result.Code -eq 3010) { return 3010 }
   }
   if (Test-WslReady) { return 0 }
+  if (Test-WslDownloadFailure $result) { return Invoke-WslDownloadFallback $result $LogPath }
   if ($result.Code -ne 0) { throw "WSL не установлен (код $($result.Code)). $($result.Text)" }
   # An inbox install may succeed but leave the old WSL package in place.
   $result = Invoke-BootstrapProbe $wsl.Source '--update' 1200000 $LogPath
   Write-WslLog $LogPath ("Обновление WSL, код $($result.Code)`r`n" + $result.Text)
   if ($result.Code -eq 3010) { return 3010 }
   if (Test-WslReady) { return 0 }
+  if (Test-WslDownloadFailure $result) { return Invoke-WslDownloadFallback $result $LogPath }
   throw "WSL пока не готов (код $($result.Code)). Нужна версия 2.1.5 или новее. $($result.Text)"
 }
 
@@ -385,7 +453,7 @@ function Test-WslRestartPending {
 function Install-WslPrerequisite {
   if (Test-WslRestartPending) {
     $script:dockerRestartRequired = $true
-    Write-Step 'Windows ещё не перезагружена после включения компонентов WSL. Сохраните работу, перезагрузите компьютер и повторите BAT.'
+    Write-Step 'Windows ещё не перезагружена после подготовки WSL. Сохраните работу и перезагрузите компьютер.'
     return $false
   }
   if (Test-WslReady) { return $true }
@@ -397,7 +465,7 @@ function Install-WslPrerequisite {
       $script:dockerRestartRequired = $true
       $boot = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToUniversalTime().ToString('o')
       [IO.File]::WriteAllText((Join-Path $runtimeRoot 'wsl-restart-required.json'), (@{boot=$boot} | ConvertTo-Json -Compress), $utf8)
-      Write-Step "Для продолжения установки требуется перезагрузка Windows. После неё снова запустите BAT."
+      Write-Step "Для продолжения установки требуется перезагрузка Windows. Установщик АИС настроит автоматическое продолжение после входа в Windows."
       return $false
     }
     if (-not (Test-WslReady)) { throw 'WSL установлен, но проверка готовности не пройдена. Проверьте журнал подготовки.' }
