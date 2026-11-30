@@ -311,242 +311,91 @@ function Get-FtpProfile {
 $ftpProfile = Get-FtpProfile
 if ($FtpServer) { $ftpProfile.Server = $FtpServer }
 $remoteRoot = $ftpProfile.RemoteRoot
-if ($ValidateProfile) {
-  if ($ValidateProfileConnection) {
-    try {
-      $request = [Net.FtpWebRequest]::Create("ftp://$($ftpProfile.Server)$remoteRoot/index.html")
-      $request.Method = [Net.WebRequestMethods+Ftp]::GetFileSize
-      $request.Credentials = $ftpProfile.Credential
-      $request.UsePassive = $true; $request.UseBinary = $true; $request.KeepAlive = $false
-      $request.Timeout = 20000; $request.ReadWriteTimeout = 20000
-      $response = $request.GetResponse()
-      try { if ($response.ContentLength -le 0) { throw 'Empty remote entry.' } } finally { $response.Close() }
-    } catch { throw 'FTP connection check failed. Credentials were not displayed and no remote files were changed.' }
-    Write-Host 'FTP connection verified; no remote files changed.'
-  }
-  Write-Host "FTP profile is valid; target: $remoteRoot (credentials were not displayed)."
-  exit 0
-}
-$curlCommand = Get-Command curl.exe -ErrorAction SilentlyContinue
-$curlPath = if ($curlCommand) { $curlCommand.Source } else { $null }
 $script:ensuredFtpDirectories = @{}
-$script:lastFtpRequestAt = $null
+$script:ftpWorker = $null
+$script:ftpWorkerPath = Join-Path $PSScriptRoot 'ftp-publisher.js'
 
-function Wait-FtpRequestSlot([int]$IntervalMilliseconds = 1500) {
-  # Sequential commands must not create a burst of fresh FTP connections.
-  if ($null -ne $script:lastFtpRequestAt) {
-    $elapsed = ([Diagnostics.Stopwatch]::GetTimestamp() - $script:lastFtpRequestAt) * 1000.0 / [Diagnostics.Stopwatch]::Frequency
-    if ($elapsed -lt $IntervalMilliseconds) { Start-Sleep -Milliseconds ([int][Math]::Ceiling($IntervalMilliseconds - $elapsed)) }
+function Start-FtpSession {
+  if ($script:ftpWorker) { return }
+  $nodeCommand = Get-Command node.exe -ErrorAction SilentlyContinue
+  $nodePath = if ($nodeCommand) { $nodeCommand.Source } else {
+    Join-Path $env:USERPROFILE '.cache/codex-runtimes/codex-primary-runtime/dependencies/node/bin/node.exe'
   }
-  $script:lastFtpRequestAt = [Diagnostics.Stopwatch]::GetTimestamp()
+  if (-not (Test-Path -LiteralPath $nodePath)) { throw 'Node.js is required for FTP publication.' }
+  $info = New-Object Diagnostics.ProcessStartInfo
+  $info.FileName = $nodePath
+  $info.Arguments = '"' + $script:ftpWorkerPath + '"'
+  $info.UseShellExecute = $false
+  $info.CreateNoWindow = $true
+  $info.RedirectStandardInput = $true
+  $info.RedirectStandardOutput = $true
+  $info.StandardOutputEncoding = New-Object Text.UTF8Encoding($false)
+  $script:ftpWorker = New-Object Diagnostics.Process
+  $script:ftpWorker.StartInfo = $info
+  if (-not $script:ftpWorker.Start()) { throw 'FTP worker could not be started.' }
+  $script:ftpWriter = New-Object IO.StreamWriter($script:ftpWorker.StandardInput.BaseStream, (New-Object Text.UTF8Encoding($false)))
+  $script:ftpWriter.AutoFlush = $true
+  # The existing shortcut is the only credential source. Nothing is put in argv.
+  Invoke-FtpCommand @{
+    op='init'; server=$ftpProfile.Server
+    user=$ftpProfile.Credential.UserName; password=$ftpProfile.Credential.Password
+  } | Out-Null
 }
 
-function New-FtpRequest([string]$RemotePath, [string]$Method) {
-  Wait-FtpRequestSlot
-  $normalized = "/" + $RemotePath.TrimStart("/")
-  $uri = "ftp://$($ftpProfile.Server)$normalized"
-  $request = [Net.FtpWebRequest]::Create($uri)
-  $request.Method = $Method
-  $request.Credentials = $ftpProfile.Credential
-  $request.UsePassive = $true
-  $request.UseBinary = $true
-  # Reuse one metadata connection; a curl upload uses at most one additional connection.
-  $request.KeepAlive = $true
-  $request.ConnectionGroupName = 'ais-lms-publisher'
-  $request.ServicePoint.ConnectionLimit = 1
-  $request.Timeout = 300000
-  $request.ReadWriteTimeout = 300000
-  return $request
-}
-
-function ConvertTo-FtpUri([string]$RemotePath) {
-  $segments = @($RemotePath.TrimStart("/").Split("/") | ForEach-Object {
-    [Uri]::EscapeDataString($_)
-  })
-  return "ftp://$($ftpProfile.Server)/$([string]::Join('/', $segments))"
-}
-
-function Get-CurlCredentialText {
-  $credentialText = "{0}:{1}" -f $ftpProfile.Credential.UserName, $ftpProfile.Credential.Password
-  if ($credentialText -match "[\r\n]") { throw "FTP credentials contain unsupported line breaks." }
-  return $credentialText
-}
-
-function ConvertTo-WindowsCommandLineArgument([string]$Value) {
-  if ([string]::IsNullOrEmpty($Value)) { return '""' }
-  if ($Value -notmatch '[\s"]') { return $Value }
-  $builder = New-Object Text.StringBuilder
-  [void]$builder.Append('"')
-  $backslashes = 0
-  foreach ($character in $Value.ToCharArray()) {
-    if ($character -eq '\') {
-      $backslashes += 1
-      continue
-    }
-    if ($character -eq '"') {
-      [void]$builder.Append([string]::new([char]92, (($backslashes * 2) + 1)))
-      [void]$builder.Append('"')
-    } else {
-      if ($backslashes) { [void]$builder.Append([string]::new([char]92, $backslashes)) }
-      [void]$builder.Append($character)
-    }
-    $backslashes = 0
+function Invoke-FtpCommand([hashtable]$Command, [switch]$AllowMissing) {
+  Start-FtpSession
+  $script:ftpWriter.WriteLine(($Command | ConvertTo-Json -Compress))
+  $line = $script:ftpWorker.StandardOutput.ReadLine()
+  if ($null -eq $line) { throw 'FTP worker stopped unexpectedly. Publication aborted.' }
+  $reply = $line | ConvertFrom-Json
+  if (-not $reply.ok) {
+    if ($AllowMissing -and $reply.code -eq 550) { return $null }
+    throw "FTP operation failed ($($reply.code)): $($reply.message)"
   }
-  if ($backslashes) { [void]$builder.Append([string]::new([char]92, ($backslashes * 2))) }
-  [void]$builder.Append('"')
-  return $builder.ToString()
+  return $reply.value
 }
 
-function Invoke-CurlFtp([string[]]$Arguments) {
-  if (-not $curlPath) { throw "curl.exe was not found." }
-  Wait-FtpRequestSlot
-  $credentialText = Get-CurlCredentialText
-  $commonArguments = @(
-    "--variable", "%AIS_FTP_CREDENTIAL",
-    "--expand-user", "{{AIS_FTP_CREDENTIAL}}",
-    "--silent", "--show-error", "--fail",
-    "--ftp-pasv",
-    "--connect-timeout", "20",
-    "--max-time", "300",
-    "--speed-limit", "1",
-    "--speed-time", "30"
-  )
-  $processInfo = New-Object Diagnostics.ProcessStartInfo
-  $processInfo.FileName = $curlPath
-  $processInfo.Arguments = (@($commonArguments + $Arguments) | ForEach-Object {
-    ConvertTo-WindowsCommandLineArgument ([string]$_)
-  }) -join " "
-  $processInfo.UseShellExecute = $false
-  $processInfo.CreateNoWindow = $true
-  $processInfo.RedirectStandardOutput = $true
-  $processInfo.RedirectStandardError = $true
-  $processInfo.EnvironmentVariables["AIS_FTP_CREDENTIAL"] = $credentialText
-  $process = New-Object Diagnostics.Process
-  $process.StartInfo = $processInfo
+function Close-FtpSession {
+  if (-not $script:ftpWorker) { return }
   try {
-    if (-not $process.Start()) { throw "curl.exe could not be started." }
-    $standardOutput = $process.StandardOutput.ReadToEnd()
-    $standardError = $process.StandardError.ReadToEnd()
-    $process.WaitForExit()
-    if ($process.ExitCode -ne 0) {
-      $details = if ([string]::IsNullOrWhiteSpace($standardError)) { "" } else { " $($standardError.Trim())" }
-      throw "curl FTP transfer failed with exit code $($process.ExitCode).$details"
+    if (-not $script:ftpWorker.HasExited) {
+      $script:ftpWriter.WriteLine('{"op":"close"}')
+      $script:ftpWriter.Dispose()
+      if (-not $script:ftpWorker.WaitForExit(5000)) { $script:ftpWorker.Kill() }
     }
-    return $standardOutput
-  } finally {
-    $process.Dispose()
-  }
-}
-
-function Close-FtpResponse($Response) {
-  if ($null -ne $Response) { $Response.Dispose() }
-}
-
-function Invoke-FtpTransferWithRetry(
-  [scriptblock]$Operation,
-  [string]$Description,
-  [int]$MaximumAttempts = 4
-) {
-  for ($attempt = 1; $attempt -le $MaximumAttempts; $attempt += 1) {
-    try {
-      $result = & $Operation
-      return ,$result
-    } catch {
-      if ($attempt -ge $MaximumAttempts) { throw }
-      $delay = [Math]::Min(12, [Math]::Pow(2, $attempt))
-      Write-Warning "${Description}: временная ошибка FTP; повтор $($attempt + 1) из $MaximumAttempts через $delay с."
-      Start-Sleep -Seconds $delay
-    }
-  }
+  } finally { $script:ftpWorker.Dispose(); $script:ftpWorker = $null }
 }
 
 function Get-FtpFileSize([string]$RemotePath) {
-  try {
-    $response = (New-FtpRequest $RemotePath ([Net.WebRequestMethods+Ftp]::GetFileSize)).GetResponse()
-    try {
-      $length = [long]$response.ContentLength
-      if ($length -ge 0) { return $length }
-      $match = [regex]::Match([string]$response.StatusDescription, "\b213\s+(?<size>\d+)")
-      if ($match.Success) { return [long]$match.Groups["size"].Value }
-      throw "FTP server did not return a file size for $RemotePath"
-    } finally {
-      Close-FtpResponse $response
-    }
-  } catch [Net.WebException] {
-    $response = $_.Exception.Response
-    if ($null -ne $response -and [int]$response.StatusCode -eq 550) {
-      Close-FtpResponse $response
-      return [long]-1
-    }
-    throw
-  }
+  $size = Invoke-FtpCommand @{op='size';path=$RemotePath} -AllowMissing
+  if ($null -eq $size) { return [long]-1 }
+  return [long]$size
 }
 
 function Ensure-FtpDirectory([string]$RemoteDirectory) {
-  $segments = @($RemoteDirectory.Trim("/").Split("/") | Where-Object { $_ })
-  $current = ""
-  foreach ($segment in $segments) {
+  $current = ''
+  foreach ($segment in @($RemoteDirectory.Trim('/').Split('/') | Where-Object { $_ })) {
     $current += "/$segment"
-    $cacheKey = $current.ToLowerInvariant()
-    if ($script:ensuredFtpDirectories.ContainsKey($cacheKey)) { continue }
-    try {
-      $response = (New-FtpRequest $current ([Net.WebRequestMethods+Ftp]::MakeDirectory)).GetResponse()
-      Close-FtpResponse $response
-    } catch [Net.WebException] {
-      $response = $_.Exception.Response
-      if ($null -eq $response -or [int]$response.StatusCode -ne 550) { throw }
-      Close-FtpResponse $response
-    }
-    $script:ensuredFtpDirectories[$cacheKey] = $true
+    if ($script:ensuredFtpDirectories.ContainsKey($current)) { continue }
+    Invoke-FtpCommand @{op='mkdir';path=$current} -AllowMissing | Out-Null
+    $script:ensuredFtpDirectories[$current] = $true
   }
 }
 
 function Remove-FtpFileIfExists([string]$RemotePath) {
-  try {
-    $response = (New-FtpRequest $RemotePath ([Net.WebRequestMethods+Ftp]::DeleteFile)).GetResponse()
-    Close-FtpResponse $response
-  } catch [Net.WebException] {
-    $response = $_.Exception.Response
-    if ($null -eq $response -or [int]$response.StatusCode -ne 550) { throw }
-    Close-FtpResponse $response
-  }
+  Invoke-FtpCommand @{op='delete';path=$RemotePath} -AllowMissing | Out-Null
 }
 
 function Rename-FtpFile([string]$RemotePath, [string]$NewName) {
-  $request = New-FtpRequest $RemotePath ([Net.WebRequestMethods+Ftp]::Rename)
-  $request.RenameTo = $NewName
-  $response = $request.GetResponse()
-  Close-FtpResponse $response
+  Invoke-FtpCommand @{op='rename';path=$RemotePath;name=$NewName} | Out-Null
 }
 
 function Rename-FtpFileIfExists([string]$RemotePath, [string]$NewName) {
-  try {
-    Rename-FtpFile $RemotePath $NewName
-    return $true
-  } catch [Net.WebException] {
-    $response = $_.Exception.Response
-    if ($null -eq $response -or [int]$response.StatusCode -ne 550) { throw }
-    Close-FtpResponse $response
-    return $false
-  }
+  return [bool](Invoke-FtpCommand @{op='rename';path=$RemotePath;name=$NewName} -AllowMissing)
 }
 
 function Send-FtpFile([string]$LocalPath, [string]$RemotePath) {
-  if ($curlPath) {
-    Invoke-CurlFtp @("--ftp-create-dirs", "--upload-file", $LocalPath, (ConvertTo-FtpUri $RemotePath)) | Out-Null
-    return
-  }
-  $bytes = [IO.File]::ReadAllBytes($LocalPath)
-  $request = New-FtpRequest $RemotePath ([Net.WebRequestMethods+Ftp]::UploadFile)
-  $request.ContentLength = $bytes.Length
-  $stream = $request.GetRequestStream()
-  try {
-    $stream.Write($bytes, 0, $bytes.Length)
-  } finally {
-    $stream.Dispose()
-  }
-  $response = $request.GetResponse()
-  Close-FtpResponse $response
+  Invoke-FtpCommand @{op='upload';path=$RemotePath;local=$LocalPath} | Out-Null
 }
 
 function Publish-FileTarget(
@@ -568,7 +417,7 @@ function Publish-FileTarget(
 
   Write-Host "[FTP] ${Target}: $RelativeFile"
   Ensure-FtpDirectory $remoteDirectory
-  Invoke-FtpTransferWithRetry { Send-FtpFile $localPath $temporaryPath } "Загрузка $RelativeFile"
+  Send-FtpFile $localPath $temporaryPath
   Remove-FtpFileIfExists $previousPath
 
   if (Rename-FtpFileIfExists $remotePath $previousName) {
@@ -588,9 +437,7 @@ function Publish-FileTarget(
 
   try {
     $localLength = [long](Get-Item -LiteralPath $localPath).Length
-    $remoteLength = Invoke-FtpTransferWithRetry {
-      Get-FtpFileSize $remotePath
-    } "Проверка $RelativeFile"
+    $remoteLength = Get-FtpFileSize $remotePath
     if ([long]$remoteLength -ne $localLength) {
       throw "FTP size verification failed for $RelativeFile"
     }
@@ -611,12 +458,7 @@ function Publish-FileTarget(
 }
 
 function Read-ProgramSitePrivateFile([string]$RemotePath) {
-  if ((Get-FtpFileSize $RemotePath) -lt 0) { return $null }
-  $response = (New-FtpRequest $RemotePath ([Net.WebRequestMethods+Ftp]::DownloadFile)).GetResponse()
-  try {
-    $reader = New-Object IO.StreamReader($response.GetResponseStream(), [Text.Encoding]::UTF8)
-    try { return $reader.ReadToEnd() } finally { $reader.Dispose() }
-  } finally { Close-FtpResponse $response }
+  return Invoke-FtpCommand @{op='read';path=$RemotePath} -AllowMissing
 }
 
 function Install-ProgramSiteModules {
@@ -757,6 +599,26 @@ function Resolve-MoodleSsoRoot {
   return [string]$matches[0]
 }
 
+# Serialize scheduled and manual publishers across Windows sessions.
+$publisherMutex = New-Object Threading.Mutex($false, 'Global\AisDopobrFtpPublisher')
+$ownsPublisherMutex = $false
+try {
+  try { $ownsPublisherMutex = $publisherMutex.WaitOne(0) }
+  catch [Threading.AbandonedMutexException] { $ownsPublisherMutex = $true }
+  if (-not $ownsPublisherMutex) { throw 'Another FTP publication is already running. Wait for it to finish.' }
+
+if ($ValidateProfile) {
+  if ($ValidateProfileConnection) {
+    foreach ($name in @('index.html', 'auth-bootstrap.js')) {
+      if ((Get-FtpFileSize "$remoteRoot/$name") -le 0) { throw 'FTP connection check found an empty or missing entry.' }
+    }
+    $connectionStats = Invoke-FtpCommand @{op='stats'}
+    Write-Host "FTP connection verified: $($connectionStats.connectionAttempts) session(s); no remote files changed."
+  }
+  Write-Host "FTP profile is valid; target: $remoteRoot (credentials were not displayed)."
+  return
+}
+
 . (Join-Path $PSScriptRoot 'release-publication.ps1')
 # Prepare both signed deliverables before any remote changes. Integration-only modes stay separate.
 $signedRelease = if (-not $MoodleSso -and -not $VituEmailExportRoot -and -not $ProgramSites -and -not $DocumentRelay -and -not $TunnelRuntime -and -not $ValidateProfile) {
@@ -829,4 +691,10 @@ $results | Format-Table -AutoSize
 
 if ($signedRelease) {
   Publish-AisSignedRelease -Release $signedRelease -RemoteRoot $remoteRoot | Format-Table -AutoSize
+}
+} finally {
+  try { Close-FtpSession } finally {
+    if ($ownsPublisherMutex) { $publisherMutex.ReleaseMutex() }
+    $publisherMutex.Dispose()
+  }
 }

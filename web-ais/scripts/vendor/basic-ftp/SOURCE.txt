@@ -1,0 +1,8 @@
+basic-ftp 6.2.6, MIT; upstream distribution, unmodified.
+Source: https://github.com/patrickjuchli/basic-ftp
+Package: https://registry.npmjs.org/basic-ftp/-/basic-ftp-6.2.6.tgz
+Verified npm integrity:
+sha512-0EjZCaodOz6yiokv2JA1VyKGNdGxULZ+GGlPgG9tm4d+T/bHtX1hUch8CumDneBfpIbiSdn7TaCGwpM+gwsOlw==
+
+Used only by the workstation FTP publisher. No npm install or network package
+download is performed during publication. Do not deploy this directory to LMS.

@@ -7,7 +7,7 @@ assert.ok(start >= 0 && end > start, "Signing must complete before the first sit
 const prepare = deploy.slice(start, end);
 const publishStart = deploy.lastIndexOf("if ($signedRelease) {");
 assert.ok(publishStart > end, "Release publication must follow successful site publication");
-const publish = deploy.slice(publishStart);
+const publish = deploy.slice(publishStart, deploy.indexOf("\n} finally {", publishStart));
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), "ais-release-publication-"));
 const app = path.join(temp, "Сборка & выпуск"), scripts = path.join(app, "scripts"), trace = path.join(temp, "trace.txt"), key = path.join(temp, "fixture.pem");
 const ps = text => "'" + text.replace(/'/g, "''") + "'";
@@ -82,19 +82,7 @@ try {
       try { if ((Test-AisPayloadStream $stream $case.size $case.hash) -ne $case.expected) { throw 'Payload integrity check failed' } }
       finally { $stream.Dispose() }
     }
-    $ast=[Management.Automation.Language.Parser]::ParseFile(${ps(path.join(__dirname,"deploy-lms.ps1"))},[ref]$null,[ref]$null)
-    foreach ($name in @('Wait-FtpRequestSlot','New-FtpRequest')) {
-      $definition=$ast.Find({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name},$false)
-      Invoke-Expression $definition.Extent.Text
-    }
-    $script:lastFtpRequestAt=$null; $watch=[Diagnostics.Stopwatch]::StartNew()
-    Wait-FtpRequestSlot 50; Wait-FtpRequestSlot 50; Wait-FtpRequestSlot 50
-    if ($watch.ElapsedMilliseconds -lt 95) { throw 'FTP connection bursts are not throttled' }
-    $script:lastFtpRequestAt=$null
-    $ftpProfile=[pscustomobject]@{Server='ftp.invalid';Credential=[Net.NetworkCredential]::new('fixture','fixture')}
-    $request=New-FtpRequest '/fixture/file.bin' 'SIZE'
-    if (-not $request.KeepAlive -or $request.ServicePoint.ConnectionLimit -ne 1 -or $request.ConnectionGroupName -ne 'ais-lms-publisher') { throw 'FTP connection reuse is not configured' }
-    $request.Abort()
+
   `);
   const unattended = powershell(`$Unattended=$true\n${flow}`);
   assert.ok(unattended.indexOf("installer-no-pin") < unattended.indexOf("upload:index.html"));
