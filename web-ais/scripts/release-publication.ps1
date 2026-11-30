@@ -103,10 +103,57 @@ function New-AisSignedRelease([string]$AppRoot, [string]$SigningKeyPath, [switch
   return [pscustomobject]@{ Version = $release.version; Files = $files; Bootstrap = $bootstrap; WindowsRelative = $windowsRelative }
 }
 
+function Test-AisPayloadStream($Stream, [long]$ExpectedSize, [string]$ExpectedHash) {
+  $sha = [Security.Cryptography.SHA256]::Create()
+  try {
+    $buffer = New-Object byte[] 65536
+    [long]$length = 0
+    while (($count = $Stream.Read($buffer, 0, $buffer.Length)) -gt 0) {
+      $length += $count
+      if ($length -gt $ExpectedSize) { return $false }
+      [void]$sha.TransformBlock($buffer, 0, $count, $buffer, 0)
+    }
+    [void]$sha.TransformFinalBlock((New-Object byte[] 0), 0, 0)
+    return $length -eq $ExpectedSize -and ([BitConverter]::ToString($sha.Hash).Replace('-', '').ToLowerInvariant()) -ceq $ExpectedHash
+  } finally { $sha.Dispose() }
+}
+
+function Test-AisPublishedPayload($File) {
+  if ([string]$File.sha256 -cnotmatch '^[a-f0-9]{64}$' -or [long]$File.size -le 0) { throw 'Некорректный файл подписанного пакета.' }
+  # Immutable, public, content-addressed objects only. Never skip editable site files
+  # or trust FTP SIZE alone. A retry verifies the actual bytes before reusing them.
+  $request = [Net.HttpWebRequest]::Create("https://edu-plus.ru/lms/updates/files/$($File.sha256).bin")
+  $request.AllowAutoRedirect = $false
+  $request.Timeout = 20000
+  $request.ReadWriteTimeout = 20000
+  $request.KeepAlive = $true
+  $response = $null
+  try {
+    $response = $request.GetResponse()
+    if ([int]$response.StatusCode -ne 200) { throw 'Unexpected HTTP status.' }
+    if ($response.ContentLength -ge 0 -and $response.ContentLength -ne [long]$File.size) { return $false }
+    $stream = $response.GetResponseStream()
+    try { return Test-AisPayloadStream $stream ([long]$File.size) ([string]$File.sha256) }
+    finally { $stream.Dispose() }
+  } catch [Net.WebException] {
+    $httpErrorResponse = $_.Exception.Response
+    try {
+      if ($httpErrorResponse -and [int]$httpErrorResponse.StatusCode -eq 404) { return $false }
+      throw 'Не удалось проверить опубликованный файл по HTTPS. FTP-загрузка отложена до восстановления доступа.'
+    } finally { if ($httpErrorResponse) { $httpErrorResponse.Dispose() } }
+  } finally {
+    if ($response) { $response.Dispose() }
+  }
+}
+
 function Publish-AisSignedRelease($Release, [string]$RemoteRoot) {
   foreach ($file in $Release.Files) {
     if ([string]$file.sha256 -cnotmatch '^[a-f0-9]{64}$') { throw 'Некорректный файл подписанного пакета.' }
     $relative = "updates/files/$($file.sha256).bin"
+    if (Test-AisPublishedPayload $file) {
+      [pscustomobject]@{ File = $relative; Target = 'signed update payload'; Bytes = [long]$file.size; Status = 'verified, reused' }
+      continue
+    }
     Publish-FileTarget $relative "$RemoteRoot/$relative" 'signed update payload'
   }
   Publish-FileTarget $Release.Bootstrap "$RemoteRoot/$($Release.Bootstrap)" 'first-time local update package'

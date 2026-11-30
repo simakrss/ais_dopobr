@@ -330,8 +330,19 @@ if ($ValidateProfile) {
 $curlCommand = Get-Command curl.exe -ErrorAction SilentlyContinue
 $curlPath = if ($curlCommand) { $curlCommand.Source } else { $null }
 $script:ensuredFtpDirectories = @{}
+$script:lastFtpRequestAt = $null
+
+function Wait-FtpRequestSlot([int]$IntervalMilliseconds = 1500) {
+  # Sequential commands must not create a burst of fresh FTP connections.
+  if ($null -ne $script:lastFtpRequestAt) {
+    $elapsed = ([Diagnostics.Stopwatch]::GetTimestamp() - $script:lastFtpRequestAt) * 1000.0 / [Diagnostics.Stopwatch]::Frequency
+    if ($elapsed -lt $IntervalMilliseconds) { Start-Sleep -Milliseconds ([int][Math]::Ceiling($IntervalMilliseconds - $elapsed)) }
+  }
+  $script:lastFtpRequestAt = [Diagnostics.Stopwatch]::GetTimestamp()
+}
 
 function New-FtpRequest([string]$RemotePath, [string]$Method) {
+  Wait-FtpRequestSlot
   $normalized = "/" + $RemotePath.TrimStart("/")
   $uri = "ftp://$($ftpProfile.Server)$normalized"
   $request = [Net.FtpWebRequest]::Create($uri)
@@ -339,7 +350,10 @@ function New-FtpRequest([string]$RemotePath, [string]$Method) {
   $request.Credentials = $ftpProfile.Credential
   $request.UsePassive = $true
   $request.UseBinary = $true
-  $request.KeepAlive = $false
+  # Reuse one metadata connection; a curl upload uses at most one additional connection.
+  $request.KeepAlive = $true
+  $request.ConnectionGroupName = 'ais-lms-publisher'
+  $request.ServicePoint.ConnectionLimit = 1
   $request.Timeout = 300000
   $request.ReadWriteTimeout = 300000
   return $request
@@ -385,6 +399,7 @@ function ConvertTo-WindowsCommandLineArgument([string]$Value) {
 
 function Invoke-CurlFtp([string[]]$Arguments) {
   if (-not $curlPath) { throw "curl.exe was not found." }
+  Wait-FtpRequestSlot
   $credentialText = Get-CurlCredentialText
   $commonArguments = @(
     "--variable", "%AIS_FTP_CREDENTIAL",

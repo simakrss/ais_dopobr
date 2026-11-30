@@ -13,12 +13,15 @@ const app = path.join(temp, "Сборка & выпуск"), scripts = path.join(
 const ps = text => "'" + text.replace(/'/g, "''") + "'";
 function powershell(source, failure = "", success = true) {
   fs.writeFileSync(trace, "");
+  const psEnv = { ...process.env, LOCALAPPDATA: path.join(temp, "local-data"), AIS_RELEASE_FIXTURE_TRACE: trace, AIS_RELEASE_FIXTURE_FAIL: failure };
+  for (const name of Object.keys(psEnv)) if (name.toLowerCase() === "psmodulepath") delete psEnv[name];
   const result = spawnSync("powershell.exe", ["-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(`
     $ErrorActionPreference='Stop'; Set-StrictMode -Version Latest
     . ${ps(path.join(scripts, "release-publication.ps1"))}
     $appRoot=${ps(app)}; $SigningKeyPath=${ps(key)}; $WindowsComponents=$false; $Unattended=$false
     $MoodleSso=$false; $VituEmailExportRoot=''; $ProgramSites=$false; $DocumentRelay=$false; $TunnelRuntime=$false; $ValidateProfile=$false
     $remoteRoot='/fixture'; $StandaloneLauncher=$false
+    function Test-AisPublishedPayload { return $false }
     function Publish-FileTarget([string]$RelativeFile, [string]$RemotePath, [string]$Target) {
       Add-Content -LiteralPath $env:AIS_RELEASE_FIXTURE_TRACE -Value ('upload:'+$RelativeFile)
       if ($env:AIS_RELEASE_FIXTURE_FAIL -eq $RelativeFile) { throw 'fixture upload failed' }
@@ -27,7 +30,7 @@ function powershell(source, failure = "", success = true) {
     ${source}
   `, "utf16le").toString("base64")], {
     encoding: "utf8", timeout: 30000, windowsHide: true,
-    env: { ...process.env, LOCALAPPDATA: path.join(temp, "local-data"), AIS_RELEASE_FIXTURE_TRACE: trace, AIS_RELEASE_FIXTURE_FAIL: failure }
+    env: psEnv
   });
   if (success) assert.equal(result.status, 0, (result.error?.message || "") + result.stdout + result.stderr);
   else assert.notEqual(result.status, 0, "Failure must not be reported as a successful publication");
@@ -61,6 +64,38 @@ try {
   assert.ok(uploaded.includes("upload:updates/launcher/start-ais.bat"));
   assert.equal(uploaded.at(-1), "upload:updates/latest.json", "Activate the release only after both deliverables");
   assert.deepEqual(powershell(flow), events, "Repeat publication must validate and reuse the complete ZIP");
+  const reused = powershell(`function Test-AisPublishedPayload { return $true }\n${flow}`);
+  assert.ok(!reused.some(event => event.startsWith("upload:updates/files/")), "Verified payloads must not create FTP connections on retry");
+  assert.equal(reused.at(-1), "upload:updates/latest.json", "Reusing payloads must still publish deliverables before activating");
+  const unavailable = powershell(`function Test-AisPublishedPayload { throw 'HTTPS unavailable' }\n${flow}`, "", false);
+  assert.ok(!unavailable.some(event => event.startsWith("upload:updates/")), "Network errors must stop publication, not trigger a full FTP retry");
+  powershell(`
+    $bytes=[Text.Encoding]::UTF8.GetBytes('test content'); $sha=[Security.Cryptography.SHA256]::Create()
+    try { $hash=[BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-','').ToLowerInvariant() } finally { $sha.Dispose() }
+    foreach ($case in @(
+      @{size=$bytes.Length;hash=$hash;expected=$true},
+      @{size=$bytes.Length-1;hash=$hash;expected=$false},
+      @{size=$bytes.Length+1;hash=$hash;expected=$false},
+      @{size=$bytes.Length;hash=('0'*64);expected=$false}
+    )) {
+      $stream=[IO.MemoryStream]::new($bytes)
+      try { if ((Test-AisPayloadStream $stream $case.size $case.hash) -ne $case.expected) { throw 'Payload integrity check failed' } }
+      finally { $stream.Dispose() }
+    }
+    $ast=[Management.Automation.Language.Parser]::ParseFile(${ps(path.join(__dirname,"deploy-lms.ps1"))},[ref]$null,[ref]$null)
+    foreach ($name in @('Wait-FtpRequestSlot','New-FtpRequest')) {
+      $definition=$ast.Find({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name},$false)
+      Invoke-Expression $definition.Extent.Text
+    }
+    $script:lastFtpRequestAt=$null; $watch=[Diagnostics.Stopwatch]::StartNew()
+    Wait-FtpRequestSlot 50; Wait-FtpRequestSlot 50; Wait-FtpRequestSlot 50
+    if ($watch.ElapsedMilliseconds -lt 95) { throw 'FTP connection bursts are not throttled' }
+    $script:lastFtpRequestAt=$null
+    $ftpProfile=[pscustomobject]@{Server='ftp.invalid';Credential=[Net.NetworkCredential]::new('fixture','fixture')}
+    $request=New-FtpRequest '/fixture/file.bin' 'SIZE'
+    if (-not $request.KeepAlive -or $request.ServicePoint.ConnectionLimit -ne 1 -or $request.ConnectionGroupName -ne 'ais-lms-publisher') { throw 'FTP connection reuse is not configured' }
+    $request.Abort()
+  `);
   const unattended = powershell(`$Unattended=$true\n${flow}`);
   assert.ok(unattended.indexOf("installer-no-pin") < unattended.indexOf("upload:index.html"));
   assert.ok(powershell(`$Unattended=$true\n${flow}`, "changed-installer", false).every(event => !event.startsWith("upload:")), "Unattended installer changes stop before site writes");
