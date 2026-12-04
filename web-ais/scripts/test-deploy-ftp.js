@@ -1,189 +1,122 @@
 "use strict";
-// Local integration test: never reads the production shortcut or contacts TimeWeb.
+// Offline fixtures only: no FTP/HTTP sockets, live profiles or production state.
+const test = require("node:test");
 const assert = require("node:assert/strict");
-const fs = require("node:fs"), os = require("node:os"), path = require("node:path");
-const net = require("node:net");
-const { spawn } = require("node:child_process");
-if (process.platform !== "win32") { console.log("SKIP: Windows FTP publisher"); process.exit(0); }
-const temp = fs.mkdtempSync(path.join(os.tmpdir(), "ais-ftp-test-"));
-const source = path.join(__dirname, "deploy-lms.ps1");
-const psQuote = value => "'" + value.replace(/'/g, "''") + "'";
-const files = new Map([["/site/existing.txt", Buffer.from("old")], ["/site/rollback.txt", Buffer.from("original")], ["/site/unicode.txt", Buffer.from("\ufeffТест: АИС")]]);
-const directories = new Set(["/", "/site"]);
-const sockets = new Set(), dataServers = new Set();
-let logins = 0, connections = 0;
-const server = net.createServer(control => {
-  connections++;
-  sockets.add(control);
-  control.on("close", () => sockets.delete(control));
-  control.on("error", () => {});
-  const reply = value => control.write(value + "\r\n");
-  let cwd = "/", renameFrom, dataConnection, dataServer, buffer = "", chain = Promise.resolve();
-  const resolve = value => path.posix.resolve(cwd, value);
-  reply("220 local test fixture");
-  async function command(line) {
-    const [verb, ...parts] = line.split(" ");
-    const arg = parts.join(" "), remote = resolve(arg);
-    switch (verb) {
-      case "USER": reply("331 Password required"); break;
-      case "PASS": logins++; reply("230 Logged in"); break;
-      case "OPTS": case "TYPE": case "NOOP": case "STRU": reply("200 OK"); break;
-      case "FEAT": reply("211 No features"); break;
-      case "EPSV": reply("502 Use PASV"); break;
-      case "SYST": reply("215 UNIX Type: L8"); break;
-      case "PWD": reply(`257 "${cwd}"`); break;
-      case "CWD":
-        if (!directories.has(remote)) reply("550 Directory missing");
-        else { cwd = remote; reply("250 Directory changed"); }
-        break;
-      case "MKD":
-        if (directories.has(remote)) reply("550 Already exists");
-        else { directories.add(remote); reply(`257 "${remote}" created`); }
-        break;
-      case "PASV": {
-        dataServer = net.createServer(); dataServers.add(dataServer);
-        dataConnection = new Promise(resolveData => dataServer.once("connection", socket => {
-          sockets.add(socket); socket.on("close", () => sockets.delete(socket)); socket.on("error", () => {});
-          // Install readers before the client can send bytes.
-          const chunks = [];
-          const received = new Promise(done => { socket.on("data", b => chunks.push(b)); socket.on("end", () => done(Buffer.concat(chunks))); });
-          resolveData({ socket, received });
-        }));
-        await new Promise(done => dataServer.listen(0, "127.0.0.1", done));
-        const port = dataServer.address().port;
-        reply(`227 Entering Passive Mode (127,0,0,1,${port >> 8},${port & 255})`);
-        break;
-      }
-      case "STOR": {
-        reply("150 Opening data connection");
-        const { socket, received } = await dataConnection;
-        files.set(remote, await received); socket.end();
-        dataServer.close(); dataServers.delete(dataServer);
-        reply("226 Transfer complete"); break;
-      }
-      case "RETR": {
-        if (!files.has(remote)) {
-          reply("550 Missing");
-          const { socket } = await dataConnection; socket.destroy();
-          dataServer.close(); dataServers.delete(dataServer);
-          break;
-        }
-        reply("150 Opening data connection");
-        const { socket } = await dataConnection; socket.end(files.get(remote));
-        dataServer.close(); dataServers.delete(dataServer);
-        reply("226 Transfer complete"); break;
-      }
-      case "SIZE":
-        reply(files.has(remote) ? `213 ${files.get(remote).length + (remote === "/site/rollback.txt" ? 1 : 0)}` : "550 Missing"); break;
-      case "DELE": reply(files.delete(remote) ? "250 Deleted" : "550 Missing"); break;
-      case "RNFR":
-        if (!files.has(remote)) reply("550 Missing");
-        else { renameFrom = remote; reply("350 Ready for destination"); }
-        break;
-      case "RNTO":
-        files.set(remote, files.get(renameFrom)); files.delete(renameFrom); reply("250 Renamed"); break;
-      case "QUIT": reply("221 Bye"); control.end(); break;
-      default: throw new Error(`Unsupported fixture command: ${verb}`);
-    }
-  }
-  control.on("data", chunk => {
-    buffer += chunk.toString("utf8");
-    let end;
-    while ((end = buffer.indexOf("\r\n")) >= 0) {
-      const line = buffer.slice(0, end); buffer = buffer.slice(end + 2);
-      chain = chain.then(() => command(line)).catch(error => { console.error(error); control.destroy(); });
-    }
-  });
-});
-function runPowerShell(executable, script) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(executable, ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-OutputFormat", "Text", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], { windowsHide: true });
-    let output = "";
-    child.stdout.on("data", b => output += b); child.stderr.on("data", b => output += b);
-    const timeout = setTimeout(() => { child.kill(); reject(new Error("FTP fixture timed out: " + output)); }, 90000);
-    child.on("error", reject); child.on("close", code => { clearTimeout(timeout); resolve({ code, output }); });
-  });
-}
-async function main() {
-  await new Promise(done => server.listen(0, "127.0.0.1", done));
-  const port = server.address().port;
-  const extraction = `
-$ErrorActionPreference='Stop'; Set-StrictMode -Version Latest
-$ProgressPreference='SilentlyContinue'; [Console]::OutputEncoding=New-Object Text.UTF8Encoding($false)
-$errors=$null
-$ast=[Management.Automation.Language.Parser]::ParseFile(${psQuote(source)},[ref]$null,[ref]$errors)
-if ($errors.Count) { throw ($errors | Out-String) }
-foreach ($fn in $ast.FindAll({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst]},$false)) {
-  Invoke-Expression $fn.Extent.Text
-}
-`;
-  const script = extraction + `
-$appRoot=${psQuote(temp)}
-$ftpProfile=[pscustomobject]@{Server='127.0.0.1:${port}';Credential=(New-Object Net.NetworkCredential('fixture','fixture'))}
-$script:ensuredFtpDirectories=@{}
-$script:ftpWorker=$null
-$script:ftpWorkerPath=${psQuote(path.join(__dirname, "ftp-publisher.js"))}
-try {
-  foreach ($name in @('existing.txt','new.txt','nested/one.txt','nested/two.txt','Тест # и &.txt','rollback.txt')) {
-    $local=Join-Path $appRoot $name
-    [IO.Directory]::CreateDirectory((Split-Path -Parent $local)) | Out-Null
-    [IO.File]::WriteAllText($local,('new content '+$name))
-    if ($name -eq 'rollback.txt') {
-      $failed=$false
-      try { Publish-FileTarget $name ('/site/'+$name) 'fixture' | Out-Null }
-      catch { if ($_.Exception.Message -notlike '*size verification failed*') { throw }; $failed=$true }
-      if (-not $failed) { throw 'Expected size mismatch' }
-    } else { Publish-FileTarget $name ('/site/'+$name) 'fixture' | Out-Null }
-  }
-  if ((Read-ProgramSitePrivateFile '/site/new.txt') -cne 'new content new.txt') { throw 'Download mismatch' }
-  if ((Read-ProgramSitePrivateFile '/site/unicode.txt') -cne 'Тест: АИС') { throw 'Unicode/BOM mismatch' }
-  if ($null -ne (Read-ProgramSitePrivateFile '/site/missing.txt')) { throw 'Missing file should return null' }
-  if ((Get-FtpFileSize '/site/missing.txt') -ne -1) { throw 'Missing file size should be -1' }
-} finally {
-  Close-FtpSession
-}
-exit 0
-`;
-  const result = await runPowerShell(path.join(process.env.SystemRoot, "System32/WindowsPowerShell/v1.0/powershell.exe"), script);
-  assert.equal(result.code, 0, result.output);
-  assert.equal(files.get("/site/rollback.txt").toString(), "original", "Rollback must preserve the old file");
-  for (const name of ["existing.txt", "new.txt", "nested/one.txt", "nested/two.txt", "Тест # и &.txt"]) {
-    assert.equal(files.get("/site/" + name).toString(), "new content " + name);
-  }
-  assert.equal([...files.keys()].some(name => name.includes(".codex-")), false, "Temporary uploads must be cleaned");
-  assert.equal(logins, 1, `Expected one login for all FTP operations; saw ${logins} logins / ${connections} connections`);
-  console.log("PASS: Windows PowerShell: one FTP login; upload/download/rename/SIZE; expected 550 responses; rollback");
-  const beforeCore = logins;
-  const core = await runPowerShell(process.env.AIS_TEST_PWSH || "pwsh.exe", script);
-  assert.equal(core.code, 0, core.output);
-  assert.equal(logins - beforeCore, 1, "PowerShell Core must reuse the same FTP session too");
-  console.log("PASS: PowerShell Core: one FTP login for the full publication and rollback");
+const { EventEmitter } = require("node:events");
+const { PassThrough, Writable } = require("node:stream");
+const { spawnSync } = require("node:child_process");
+const path = require("node:path");
+const fs = require("node:fs"), vm = require("node:vm");
+const { createPublisher, createBridge } = require("./ftp-publisher");
 
-  const { createPublisher } = require("./ftp-publisher");
-  const { FTPError } = require("./vendor/basic-ftp");
-  const waits = []; let calls = 0, clock = 0;
-  const client = { closed: true, ftp: {}, close() { this.closed = true; }, async access() {
-    calls++; throw Object.assign(new Error("unavailable"), { code: "ECONNREFUSED" });
-  } };
-  const retrying = createPublisher({ client, wait: async ms => { if (ms) waits.push(ms); clock += ms; }, now: () => clock });
-  await retrying.execute({ op: "init", server: "localhost", user: "fixture", password: "fixture-secret" });
-  await assert.rejects(retrying.execute({ op: "size", path: "/missing" }));
-  assert.equal(calls, 3); assert.deepEqual(waits, [60000, 120000]);
-  await assert.rejects(retrying.execute({ op: "size", path: "/missing" }));
-  assert.equal(calls, 3, "Connection budget applies across the whole publication");
-  calls = 0; client.access = async () => { calls++; throw new FTPError({ code: 530, message: "Login failed" }); };
-  const rejected = createPublisher({ client, wait: async () => {} });
-  await rejected.execute({ op: "init", server: "localhost", user: "fixture", password: "fixture-secret" });
-  await assert.rejects(rejected.execute({ op: "size", path: "/missing" }));
-  await assert.rejects(rejected.execute({ op: "size", path: "/missing" }));
-  assert.equal(calls, 1, "Authentication errors must never be retried");
-  assert.equal(rejected.redact("fixture-secret fixture"), "[redacted] [redacted]");
-  console.log("PASS: retries wait 60/120 seconds; maximum 3 logins per run; no authentication retries; secret redaction");
+const init = { op: "init", server: "vh486.timeweb.ru", user: "fixture-user", password: "fixture-secret", localRoot: "D:/Jupiter/fixture/Тест" };
+function fixture(responder = request => request.action === "read" ? { ok: true, base64: Buffer.from("\ufeffАИС").toString("base64") } : { ok: true, value: 42 }) {
+  const calls = []; let created = 0, closed = 0;
+  const publisher = createPublisher({ makeBridge() { created++; return {
+    async request(request) { calls.push(request); return responder(request); },
+    close() { closed++; }
+  }; } });
+  return { publisher, calls, counts: () => ({ created, closed }) };
 }
-main().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => {
-  for (const socket of sockets) socket.destroy();
-  for (const listener of dataServers) listener.close();
-  server.close();
-  if (path.dirname(path.resolve(temp)) !== path.resolve(os.tmpdir()) || !path.basename(temp).startsWith("ais-ftp-test-")) throw new Error("Unsafe test cleanup path");
-  fs.rmSync(temp, { recursive: true, force: true });
+test("62 files share one governed session, initialization stays lazy, private read stays Unicode", async () => {
+  const f = fixture(); await f.publisher.execute(init); assert.equal(f.counts().created, 0);
+  for (let i = 0; i < 62; i++) await f.publisher.execute({ op: "upload", path: "/edu-plus.ru/app/file" + i, local: "D:/Jupiter/fixture/file" });
+  assert.equal(await f.publisher.execute({ op: "read", path: "/edu-plus.ru/private.json" }), "АИС");
+  assert.equal(f.counts().created, 1); assert.equal(f.calls[0].credentials.password, init.password);
+  assert.equal(f.calls[0].localRoot, init.localRoot); assert.equal(f.calls[0].parentPid, process.pid);
+  assert.deepEqual(await f.publisher.execute({ op: "stats" }), { connectionAttempts: 1 });
+  await f.publisher.execute({ op: "close" });
+});
+test("expected 550 preserves the same session and does not reconnect", async () => {
+  const f = fixture(request => request.path === "/missing" ? { ok: false, code: 550 } : { ok: true });
+  await f.publisher.execute(init);
+  await assert.rejects(f.publisher.execute({ op: "size", path: "/missing" }), error => error.code === 550);
+  await f.publisher.execute({ op: "upload", path: "/edu-plus.ru/app/new", local: "D:/Jupiter/fixture/file" });
+  assert.equal(f.counts().created, 1); assert.equal(f.counts().closed, 0); f.publisher.close();
+});
+for (const error of [{ ok: false, code: 421 }, { ok: false, code: 530 }, { ok: false, code: 532 }, { ok: false, deferred: "cooldown", retryAt: 12345 }]) {
+  test("shared refusal never retries or reconnects: " + (error.code || error.deferred), async () => {
+    const f = fixture(() => error); await f.publisher.execute(init);
+    await assert.rejects(f.publisher.execute({ op: "size", path: "/fixture" }));
+    await assert.rejects(f.publisher.execute({ op: "size", path: "/fixture" }));
+    assert.equal(f.counts().created, 1); assert.equal(f.calls.length, 1);
+    assert.equal(f.publisher.redact("fixture-secret fixture-user"), "[redacted] [redacted]");
+  });
+}
+test("absolute rename remains intact for the governor's same-project validation", async () => {
+  const f = fixture(); await f.publisher.execute(init);
+  await f.publisher.execute({ op: "rename", path: "/edu-plus.ru/public_html/app.js", name: "/edu-plus.ru/lms-runtime/backup/app.js" });
+  assert.equal(f.calls.at(-1).name, "/edu-plus.ru/lms-runtime/backup/app.js"); f.publisher.close();
+});
+test("missing shared runtime fails closed without spawning or fallback", () => {
+  let spawned = 0;
+  assert.throws(() => createBridge({ platform: "win32", exists: () => false, spawnProcess() { spawned++; } }), /not installed/);
+  assert.equal(spawned, 0);
+});
+test("private bridge sends ASCII JSON through stdin, never credentials in argv or environment", async () => {
+  let args, options, executable, wire;
+  const child = new EventEmitter(); child.exitCode = null;
+  child.stdout = new PassThrough(); child.stderr = new PassThrough();
+  child.stdin = new Writable({
+    write(chunk, encoding, done) { wire = chunk.toString(); done(); queueMicrotask(() => child.stdout.write('{"ok":true}\n')); },
+    final(done) { done(); child.exitCode = 0; queueMicrotask(() => child.emit("close", 0)); }
+  }); child.kill = () => { child.exitCode = 1; child.emit("close", 1); };
+  const bridge = createBridge({ platform: "win32", exists: () => true,
+    spawnProcess(command, argv, config) { executable = command; args = argv; options = config; return child; } });
+  await bridge.request({ credentials: { password: init.password }, localRoot: init.localRoot });
+  assert.doesNotMatch(wire, /[^\x00-\x7f]/); assert.equal(JSON.parse(wire).localRoot, init.localRoot);
+  assert.doesNotMatch(JSON.stringify([executable, args, options.env]), /fixture-secret/);
+  assert.equal(options.windowsHide, true); assert.equal(options.env.TEMP, "D:/Jupiter/VITU-Jupiter/data/hosting-ftp");
+  bridge.close();
+});
+test("child termination rejects pending work without any new process", async () => {
+  let starts = 0; const child = new EventEmitter(); child.exitCode = null;
+  child.stdout = new PassThrough(); child.stderr = new PassThrough(); child.stdin = new PassThrough(); child.kill = () => {};
+  const bridge = createBridge({ platform: "win32", exists: () => true, spawnProcess() { starts++; return child; } });
+  const pending = bridge.request({ action: "size" }); child.exitCode = 1; child.emit("close", 1);
+  await assert.rejects(pending, /stopped/); await assert.rejects(bridge.request({ action: "size" }), /unavailable/);
+  assert.equal(starts, 1); bridge.close();
+});
+test("PowerShell atomic publication keeps verified rollback in both supported shells", () => {
+  if (process.platform !== "win32") return;
+  for (const shell of [path.join(process.env.SystemRoot, "System32/WindowsPowerShell/v1.0/powershell.exe"), process.env.AIS_TEST_PWSH || "pwsh.exe"]) {
+    const result = spawnSync(shell, ["-NoProfile", "-NonInteractive", "-File", path.join(__dirname, "test-hosting-ftp-policy.ps1")],
+      { encoding: "utf8", windowsHide: true, env: { ...process.env, AIS_TEST_TEMP: process.env.AIS_TEST_TEMP || "D:/Jupiter/AIS-Tests" } });
+    assert.equal(result.status, 0, result.stdout + result.stderr + String(result.error || ""));
+    assert.match(result.stdout, /PASS: atomic publish/);
+  }
+});
+test("central publisher records an error, never a published revision, after governor refusal", async () => {
+  const temporary = process.env.AIS_TEST_TEMP || "D:/Jupiter/AIS-Tests"; fs.mkdirSync(temporary, { recursive: true });
+  const root = fs.mkdtempSync(path.join(temporary, "ais-central-policy-"));
+  try {
+    const checkout = path.join(root, "central-checkout"); fs.mkdirSync(checkout);
+    const candidate = "b".repeat(40), published = { version: "1.0.0", commit: "a".repeat(40) }; let fetches = 0;
+    const moduleObject = { exports: {} };
+    function fakeSpawn(file, args) {
+      let output = "";
+      if (args.includes("remote")) output = "https://github.com/simakrss/ais_dopobr.git";
+      if (args.includes("rev-parse")) output = candidate;
+      if (args.includes("show")) output = 'const APPLICATION_RELEASE = Object.freeze({ version: "1.0.1" });';
+      if (args.includes("diff")) output = "web-ais/app.js";
+      if (args.includes("-ListDeployable")) output = "app.js";
+      if (args.includes("-EncodedCommand")) return { status: 1, stdout: "FTP deferred by shared policy", stderr: "" };
+      return { status: 0, stdout: output, stderr: "" };
+    }
+    const customRequire = name => name === "node:child_process" ? { spawnSync: fakeSpawn }
+      : name === "../local-update.js" ? { validateEnvelope: value => value } : require(name);
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, "central-publisher.js"), "utf8"), {
+      module: moduleObject, require: customRequire, Buffer, process, URL, AbortSignal, console,
+      fetch: async () => { fetches++; return { ok: true, arrayBuffer: async () => Buffer.from(JSON.stringify(published)) }; }
+    });
+    const config = { repository: "https://github.com/simakrss/ais_dopobr.git", branch: "codex/harden-static-serving", checkout,
+      git: path.join(root, "git.exe"), node: process.execPath, powershell: path.join(root, "powershell.exe"),
+      profileDirectory: path.join(root, "profile"), signingKeyPath: path.join(root, "key"),
+      stateDirectory: path.join(root, "state"), localRoot: path.join(root, "local") };
+    await assert.rejects(moduleObject.exports.run(config), /failed/);
+    const status = JSON.parse(fs.readFileSync(path.join(config.stateDirectory, "status.json"), "utf8"));
+    assert.equal(status.phase, "error"); assert.equal(status.publishedVersion, undefined);
+    assert.equal(fetches, 1, "No publication confirmation or local update request after FTP refusal");
+    assert.equal(fs.existsSync(path.join(config.stateDirectory, "publisher.lock")), false);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });

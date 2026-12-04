@@ -337,7 +337,7 @@ function Start-FtpSession {
   $script:ftpWriter.AutoFlush = $true
   # The existing shortcut is the only credential source. Nothing is put in argv.
   Invoke-FtpCommand @{
-    op='init'; server=$ftpProfile.Server
+    op='init'; server=$ftpProfile.Server; localRoot=$appRoot
     user=$ftpProfile.Credential.UserName; password=$ftpProfile.Credential.Password
   } | Out-Null
 }

@@ -1,74 +1,104 @@
 "use strict";
-// Workstation-only helper. Credentials arrive through stdin and never enter argv/logs.
-const { Client, FTPError } = require("./vendor/basic-ftp");
-const { Writable } = require("node:stream");
+// Private pipe only: the shared SERVER governor owns every FTP connection.
+const fs = require("node:fs");
+const { spawn } = require("node:child_process");
 const readline = require("node:readline");
-const posix = require("node:path").posix;
-const transientCodes = new Set([421, 425, 426, 450, 451, 452, "ETIMEDOUT", "ECONNRESET", "ECONNREFUSED", "EPIPE", "EAI_AGAIN", "ENETUNREACH", "EHOSTUNREACH"]);
+const python = "C:/Python314/python.exe";
+const helper = "D:/Jupiter/VITU-Jupiter/runtime/hosting-ftp/rpc.py";
+const state = "D:/Jupiter/VITU-Jupiter/data/hosting-ftp";
 
-function createPublisher({ client = new Client(300000), wait = ms => new Promise(done => setTimeout(done, ms)), now = Date.now } = {}) {
-  let credentials, connectionAttempts = 0, lastConnect = -Infinity, fatal = false;
-  client.ftp.verbose = false;
-  function isTransient(error) {
-    return transientCodes.has(error.code) || (!(error instanceof FTPError) && /timeout|socket closed|client is closed/i.test(error.message));
+function createBridge({ spawnProcess = spawn, exists = fs.existsSync, platform = process.platform } = {}) {
+  if (platform !== "win32" || !exists(python) || !exists(helper)) {
+    throw new Error("Shared Jupiter FTP policy is not installed on the publishing owner; publication stopped.");
+  }
+  const child = spawnProcess(python, ["-I", "-B", helper], {
+    windowsHide: true, stdio: ["pipe", "pipe", "pipe"],
+    env: { ...process.env, TEMP: state, TMP: state }
+  });
+  let pending, stopped = false, closing = false;
+  const input = readline.createInterface({ input: child.stdout, crlfDelay: Infinity });
+  const fail = () => {
+    stopped = true;
+    if (pending) { const current = pending; pending = undefined; current.reject(new Error("Shared FTP worker stopped; reconnect disabled.")); }
+  };
+  child.stderr.resume(); // Never expose protocol replies or credentials.
+  child.on("error", fail); child.on("close", fail);
+  child.stdin.on("error", fail); child.stdout.on("error", fail);
+  input.on("line", line => {
+    if (!pending) return;
+    const current = pending; pending = undefined;
+    try { current.resolve(JSON.parse(line)); }
+    catch { current.reject(new Error("Invalid shared FTP worker reply.")); }
+  });
+  return {
+    request(value) {
+      if (stopped || closing || pending) return Promise.reject(new Error("Shared FTP pipe unavailable; reconnect disabled."));
+      return new Promise((resolve, reject) => {
+        pending = { resolve, reject };
+        // ASCII escapes preserve Cyrillic irrespective of Windows pipe encoding.
+        const line = JSON.stringify(value).replace(/[^\x00-\x7f]/g, c => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"));
+        child.stdin.write(line + "\n", error => { if (error) fail(); });
+      });
+    },
+    close() {
+      if (closing) return;
+      closing = true; fail(); input.close(); child.stdin.end();
+      const timer = setTimeout(() => { if (child.exitCode === null) child.kill(); }, 5000);
+      timer.unref(); child.once("close", () => clearTimeout(timer));
+    }
+  };
+}
+
+function createPublisher({ makeBridge = createBridge } = {}) {
+  let credentials, localRoot, bridge, started = false, fatal = false, busy = false, attempts = 0;
+  async function exchange(request) {
+    const reply = await bridge.request(request);
+    if (!reply || !reply.ok) {
+      const code = Number(reply?.code) || 0;
+      const error = Object.assign(new Error(reply?.deferred ? "FTP deferred by shared policy: " + reply.deferred : "FTP operation stopped by shared policy."), { code });
+      if (code !== 550) { fatal = true; bridge.close(); }
+      throw error;
+    }
+    return reply;
   }
   async function connect() {
-    if (!client.closed) return;
-    if (fatal || connectionAttempts >= 3) throw new Error("FTP connection attempts exhausted; stop and check connectivity before restarting.");
-    await wait(Math.max(0, 60000 - (now() - lastConnect)));
-    connectionAttempts++; lastConnect = now();
-    client.ftp.timeout = 20000;
-    try { await client.access(credentials); }
-    catch (error) { if (!isTransient(error)) fatal = true; throw error; }
-    finally { client.ftp.timeout = 300000; }
+    if (fatal) throw new Error("FTP publication stopped; reconnect disabled.");
+    if (started) return;
+    started = true;
+    try {
+      bridge = makeBridge(); attempts++;
+      await exchange({ parentPid: process.pid, localRoot, credentials });
+    } catch (error) { fatal = true; if (bridge) bridge.close(); throw error; }
   }
   async function execute(request) {
-    if (request.op === "init") {
-      if (credentials) throw new Error("FTP session already initialized.");
-      const server = new URL("ftp://" + request.server);
-      credentials = { host: server.hostname, port: Number(server.port || 21), user: request.user, password: request.password, secure: false };
-      return true; // Lazy connection: no login until an operation is needed.
-    }
-    if (request.op === "close") { client.close(); credentials = undefined; return true; }
-    if (request.op === "stats") return { connectionAttempts };
-    if (!credentials) throw new Error("FTP session is not initialized.");
-    for (const field of ["path", "name"]) {
-      if (typeof request[field] === "string" && /[\r\n\0]/.test(request[field])) throw new Error("Invalid FTP path.");
-    }
-    for (let attempt = 1; attempt <= 3; attempt++) {
-      try {
-        await connect();
-        switch (request.op) {
-          case "size": return await client.size(request.path);
-          case "mkdir": await client.send("MKD " + request.path); return true;
-          case "delete": await client.remove(request.path); return true;
-          case "rename":
-            await client.rename(request.path, request.name.startsWith("/") ? request.name : posix.join(posix.dirname(request.path), request.name));
-            return true;
-          case "upload": await client.uploadFrom(request.local, request.path); return true;
-          case "read": {
-            const chunks = []; let length = 0;
-            const stream = new Writable({ write(chunk, encoding, done) {
-              length += chunk.length;
-              if (length > 16 * 1024 * 1024) return done(new Error("Private file exceeds the read limit."));
-              chunks.push(chunk); done();
-            } });
-            await client.downloadTo(stream, request.path);
-            return Buffer.concat(chunks).toString("utf8").replace(/^\uFEFF/, "");
-          }
-          default: throw new Error("Unknown FTP operation.");
-        }
-      } catch (error) {
-        // A rename may already have completed remotely. Never replay it blindly.
-        if (!isTransient(error) || request.op === "rename" || attempt === 3 || connectionAttempts >= 3) throw error;
-        client.close();
-        await wait(60000 * attempt);
+    if (busy) throw new Error("FTP operations must be sequential.");
+    busy = true;
+    try {
+      if (request.op === "init") {
+        if (credentials || started || fatal || !request.localRoot) throw new Error("Invalid FTP initialization.");
+        credentials = { host: request.server, username: request.user, password: request.password, tls: false };
+        localRoot = request.localRoot; return true;
       }
-    }
+      if (request.op === "stats") return { connectionAttempts: attempts };
+      if (request.op === "close") {
+        if (bridge && !fatal) await exchange({ action: "close" });
+        close(); return true;
+      }
+      if (!credentials || !["size", "mkdir", "delete", "rename", "upload", "read"].includes(request.op)) throw new Error("Invalid FTP operation.");
+      await connect();
+      const reply = await exchange({ action: request.op, path: request.path, name: request.name, local: request.local });
+      if (request.op === "size") return reply.value;
+      if (request.op === "read") return Buffer.from(reply.base64, "base64").toString("utf8").replace(/^\uFEFF/, "");
+      return true;
+    } catch (error) {
+      if (started && Number(error.code) !== 550) { fatal = true; if (bridge) bridge.close(); }
+      throw error;
+    } finally { busy = false; }
   }
-  return { execute, close: () => client.close(), redact(message) {
+  function close() { fatal = true; if (bridge) bridge.close(); }
+  return { execute, close, redact(message) {
     let value = String(message);
-    for (const secret of [credentials?.password, credentials?.user]) if (secret) value = value.split(secret).join("[redacted]");
+    for (const secret of [credentials?.password, credentials?.username]) if (secret) value = value.split(secret).join("[redacted]");
     return value;
   } };
 }
@@ -91,4 +121,4 @@ async function main() {
   } finally { publisher.close(); }
 }
 if (require.main === module) main().catch(() => { process.exitCode = 1; });
-module.exports = { createPublisher };
+module.exports = { createPublisher, createBridge };
