@@ -24,10 +24,11 @@ async function main() {
   fs.copyFileSync(path.join(__dirname,"../services/wordpress/ais-document-relay.php"),path.join(publicRoot,"wp-content","mu-plugins","ais-document-relay.php"));
   const net = require("node:net"); const probe = net.createServer();
   await new Promise(r => probe.listen(0, "127.0.0.1", r)); const port = probe.address().port; await new Promise(r => probe.close(r));
-  const child = spawn(php, ["-S", `127.0.0.1:${port}`, ...(direct ? ["-t",publicRoot] : [path.join(__dirname, "test-document-relay.php")])], {env: {...process.env, AIS_RELAY_TEST_ROOT: temp}, windowsHide: true, stdio: "ignore"});
+  const child = spawn(php, ["-n","-S", `127.0.0.1:${port}`, ...(direct ? ["-t",publicRoot] : [path.join(__dirname, "test-document-relay.php")])], {env: {...process.env, AIS_RELAY_TEST_ROOT: temp}, windowsHide: true, stdio: "ignore"});
   let startupError = null;
   child.on("error", error => { startupError = error; });
-  const clientOptions = {base: `http://127.0.0.1:${port}${direct ? "/wp-content/mu-plugins/ais-document-relay.php" : "/wp-json/ais-document-relay/v1"}`, fetch: (url,options) => new Promise((resolve,reject) => {
+  const fixturePolicy={begin:async()=>({}),success:async()=>{},failed:async()=>{},nextClaimDelay:()=>0};
+  const clientOptions = {networkPolicy:fixturePolicy,base: `http://127.0.0.1:${port}${direct ? "/wp-content/mu-plugins/ais-document-relay.php" : "/wp-json/ais-document-relay/v1"}`, fetch: (url,options) => new Promise((resolve,reject) => {
     const request = require("node:http").request(url,{method:options.method,signal:options.signal,headers:{...options.headers,Host:"zifra-plus.ru"}}, response => {
       const chunks=[]; response.on("data",chunk=>chunks.push(chunk)); response.on("end",()=>resolve(new Response(Buffer.concat(chunks),{status:response.statusCode}))); response.on("error",reject);
     }); request.on("error",reject); request.end(options.body);
@@ -60,7 +61,8 @@ async function main() {
     const controller = new AbortController();
     const cancelled = client.run("ocr", {index: 99, cancel: true}, {signal:controller.signal});
     const rejected = assert.rejects(cancelled);
-    for (let n=0;n<100&&!handled.some(x=>x.index===99);n++) await new Promise(r=>setTimeout(r,100));
+    // The idle worker now claims at 30-60 seconds; retain the cancellation assertion.
+    for (let n=0;n<650&&!handled.some(x=>x.index===99);n++) await new Promise(r=>setTimeout(r,100));
     assert.ok(handled.some(x=>x.index===99)); controller.abort(new Error("test cancel")); await rejected;
     assert.equal(fs.readdirSync(privateRoot).filter(file=>/\.(input|output)$/.test(file)).length,0);
     console.log(`Relay ${direct ? "direct" : "WordPress"} end-to-end: PHP/Node signatures, encrypted multi-chunk transfer, two concurrent workers, balanced jobs, result cleanup, cancellation and stable order OK`);

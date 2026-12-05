@@ -4,11 +4,125 @@ const crypto = require("node:crypto");
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const os = require("node:os");
+const {execFile} = require("node:child_process");
 const BASE = "https://zifra-plus.ru/wp-content/mu-plugins/ais-document-relay.php";
 const POLL_MS = 3000;
 const CHUNK_BYTES = 384 * 1024;
 const MAX_BYTES = 48 * 1024 * 1024;
 const KINDS = ["pdf", "ocr", "vitu-emails"];
+// Windows background clients share the existing backup/restore mutex. This
+// bridge accepts only fixed operations and numeric values; no URL/key/payload.
+const NETWORK_STATE_HELPER = String.raw`
+import importlib.util,json,math,os,sys,time
+from pathlib import Path
+ROOT=Path('D:/Jupiter/VITU-Jupiter/data/hosting-ftp')
+MODULE=Path('D:/Jupiter/VITU-Jupiter/runtime/hosting-ftp/transport.py')
+now=time.time()*1000
+try:
+ action=sys.argv[1];ident=int(sys.argv[2]);claim=int(sys.argv[3]);idle=int(sys.argv[4]);retry=float(sys.argv[5])
+ if action not in ('read','reserve','success','failure') or not 0<=ident<2**53 or claim not in (0,1) or idle not in (0,1) or not math.isfinite(retry) or not 0<=retry<1e15:raise ValueError()
+ spec=importlib.util.spec_from_file_location('ais_shared_ftp_lock',MODULE);mod=importlib.util.module_from_spec(spec);spec.loader.exec_module(mod)
+ with mod.WindowsMutex(ROOT):
+  mod._safe_root(ROOT)
+  target=ROOT/'ais-relay.json'
+  state=json.loads(target.read_text('utf-8')) if target.exists() else {'version':1,'failures':0,'cooldownUntil':0,'nextClaimAt':0,'idle':0,'operationId':0}
+  if set(state)!={'version','failures','cooldownUntil','nextClaimAt','idle','operationId'} or state['version']!=1 or any(type(v) not in (int,float) or not math.isfinite(v) or not 0<=v<1e15 for v in state.values()):raise ValueError()
+  if any(type(state[k]) is not int for k in ('version','failures','idle','operationId')) or state['failures']>16 or state['idle']>3 or state['operationId']>=2**53:raise ValueError()
+  shared=0
+  for file in (ROOT/'timeweb.json',ROOT/'https/timeweb.json'):
+   if not file.exists():continue
+   value=json.loads(file.read_text('utf-8-sig'))
+   if value.get('version')!=1 or value.get('reviewRequired') or value.get('authenticationStopped'):raise ValueError()
+   until=value.get('cooldownUntil',0)
+   if type(until) not in (int,float) or not math.isfinite(until) or until<0:raise ValueError()
+   shared=max(shared,until*1000)
+  blocked=max(shared,state['cooldownUntil'],state['nextClaimAt'] if claim else 0)
+  if action in ('read','reserve') and now<blocked:
+   result={'allowed':False,'retryAt':blocked}
+  else:
+   if action=='reserve':
+    state['failures']=min(16,state['failures']+1)
+    state['cooldownUntil']=now+min(900000,60000*2**(state['failures']-1))
+    state['operationId']=ident
+    if claim:state['nextClaimAt']=max(state['nextClaimAt'],now+60000)
+   elif action in ('success','failure'):
+    if state['operationId']!=ident:raise ValueError()
+    if action=='success':
+     state['failures']=0;state['cooldownUntil']=0
+     if claim:
+      state['idle']=min(3,state['idle']+1) if idle else 0
+      state['nextClaimAt']=now+(60000 if state['idle']>=3 else 30000) if idle else now
+    else:state['cooldownUntil']=max(state['cooldownUntil'],now+min(900000,60000*2**max(0,state['failures']-1)),retry)
+   if action!='read':
+    temporary=target.with_suffix('.json.tmp')
+    with temporary.open('w',encoding='utf-8') as stream:json.dump(state,stream,sort_keys=True);stream.flush();os.fsync(stream.fileno())
+    os.replace(temporary,target)
+   result={'allowed':True,'retryAt':max(shared,state['cooldownUntil'],state['nextClaimAt'] if claim else 0)}
+ print(json.dumps(result))
+except Exception:
+ print(json.dumps({'allowed':False,'retryAt':now+300000,'review':True}))
+`;
+function deferred(retryAt, review = false) {
+  return Object.assign(failure(review ? "Состояние сетевой паузы требует проверки." : "Соединение с хостингом отложено."), {retryAt, deliveryDeferred:true});
+}
+function retryAfter(value, now=Date.now()) {
+  if (!value) return 0;
+  const text=String(value).trim();
+  if (/^\d+$/.test(text)) {
+    const seconds=Number(text);
+    return Number.isSafeInteger(seconds) && seconds<1e11 ? now+seconds*1000 : 9e14;
+  }
+  const date=Date.parse(text);return Number.isFinite(date)?Math.max(now,date):0;
+}
+function stateCommand(action, ident, claim, idle, retry) {
+  return new Promise((resolve,reject)=>{
+    execFile("C:/Python314/python.exe",["-I","-B","-c",NETWORK_STATE_HELPER,action,String(ident),claim?"1":"0",idle?"1":"0",String(retry||0)],
+      {windowsHide:true,timeout:10000,maxBuffer:16384},(error,stdout)=>{
+        if(error){reject(deferred(Date.now()+300000,true));return;}
+        try { const result=JSON.parse(stdout);if(typeof result.allowed!=="boolean"||!Number.isFinite(result.retryAt))throw new Error();resolve(result); }
+        catch {reject(deferred(Date.now()+300000,true));}
+      });
+  });
+}
+function createNetworkPolicy(options={}) {
+  const clock=options.clock||Date.now;
+  // Only the managed hosting owner SERVER depends on Jupiter's durable policy.
+  // Ordinary Windows/Linux clients retain memory pacing without a new install.
+  // Missing/corrupt policy on SERVER must never silently select that fallback.
+  const managed=(options.platform||process.platform)==="win32"&&String(options.hostname||os.hostname()).toLowerCase()==="server";
+  let state={failures:0,cooldownUntil:0,nextClaimAt:0,idle:0,operationId:0};
+  const command=options.command||(managed?(options.managedCommand||stateCommand):async(action,id,claim,idle,retry)=>{
+    const now=clock(),until=Math.max(state.cooldownUntil,claim?state.nextClaimAt:0);
+    if((action==="reserve"||action==="read")&&now<until)return {allowed:false,retryAt:until};
+    if(action==="reserve"){state.failures++;state.cooldownUntil=now+Math.min(900000,60000*2**Math.min(15,state.failures-1));state.operationId=id;if(claim)state.nextClaimAt=now+60000;}
+    if(action==="success"||action==="failure"){
+      if(state.operationId!==id)throw deferred(now+300000,true);
+      if(action==="success"){state.failures=0;state.cooldownUntil=0;if(claim){state.idle=idle?Math.min(3,state.idle+1):0;state.nextClaimAt=idle?now+(state.idle>=3?60000:30000):now;}}
+      else state.cooldownUntil=Math.max(state.cooldownUntil,now+Math.min(900000,60000*2**Math.max(0,Math.min(15,state.failures-1))),retry||0);
+    }
+    return {allowed:true,retryAt:Math.max(state.cooldownUntil,claim?state.nextClaimAt:0)};
+  });
+  let nextClaim=0;
+  return {
+    async begin(action){
+      const id=crypto.randomInt(1,2**48),claim=action==="claim";
+      const result=await command("reserve",id,claim,false,0);
+      if(!result.allowed)throw deferred(result.retryAt,result.review);
+      return {id,claim};
+    },
+    async success(ticket,result){
+      const value=await command("success",ticket.id,ticket.claim,ticket.claim&&!result.job,0);
+      if(!value.allowed)throw deferred(value.retryAt,value.review);
+      if(ticket.claim)nextClaim=value.retryAt;
+    },
+    async failed(ticket,error){
+      const value=await command("failure",ticket.id,ticket.claim,false,error.retryAt||0);
+      if(!value.allowed)throw deferred(value.retryAt,value.review);
+      error.retryAt=Math.max(error.retryAt||0,value.retryAt);error.deliveryDeferred=true;
+    },
+    nextClaimDelay(){return Math.max(0,nextClaim-clock());}
+  };
+}
 const hash = bytes => crypto.createHash("sha256").update(bytes).digest("hex");
 const derive = (secret, purpose) => crypto.createHmac("sha256", secret).update(`ais-document-relay-v1:${purpose}`).digest();
 function failure(message, status = 503) { return Object.assign(new Error(message), { statusCode: status }); }
@@ -35,17 +149,64 @@ function pause(ms, signal) {
     if (signal?.aborted) abort(); else signal?.addEventListener("abort", abort, {once: true});
   });
 }
+// Every client in this process shares one reservation/HTTP/completion turn.
+// Waiting is local and abortable; no competing call can replace operationId.
+const networkTurns = [];
+let networkTurnActive = false;
+function acquireNetworkTurn(signal, action, deadlineAt = Infinity) {
+  return new Promise((resolve, reject) => {
+    let timer;
+    const entry = {priority: action === "renew", grant() {
+      clearTimeout(timer); signal?.removeEventListener("abort", abort);
+      networkTurnActive = true;
+      let released = false;
+      resolve(() => { if (!released) { released = true; networkTurnActive = false; advance(); } });
+    }};
+    const remove = error => {
+      const index = networkTurns.indexOf(entry);
+      if (index >= 0) networkTurns.splice(index, 1);
+      clearTimeout(timer); signal?.removeEventListener("abort", abort); reject(error);
+    };
+    const abort = () => remove(signal.reason || failure("Обработка отменена.", 499));
+    function advance() {
+      if (!networkTurnActive && networkTurns.length) {
+        const urgent = networkTurns.findIndex(item => item.priority);
+        networkTurns.splice(urgent < 0 ? 0 : urgent, 1)[0].grant();
+      }
+    }
+    if (signal?.aborted) { abort(); return; }
+    const wait = Math.min(30000, deadlineAt - Date.now());
+    if (wait <= 0) { remove(deferred(Date.now() + 30000)); return; }
+    timer = setTimeout(() => remove(deferred(Date.now() + 30000)), wait);
+    signal?.addEventListener("abort", abort, {once:true});
+    networkTurns.push(entry); advance();
+  });
+}
 function createClient(secret, options = {}) {
   if (!/^[a-f0-9]{64}$/.test(secret || "")) throw failure("Ключ защищённой очереди не настроен.");
   const fetcher = options.fetch || fetch;
   const base = options.base || BASE;
-  async function call(action, payload = {}, signal) {
+  const networkPolicy=options.networkPolicy||createNetworkPolicy();
+  async function call(action, payload = {}, signal, timing = {}) {
+    const deadlineAt = Number.isFinite(timing.deadlineAt) ? timing.deadlineAt : Infinity;
+    const release = await acquireNetworkTurn(signal, action, deadlineAt);
+    try {
+    signal?.throwIfAborted();
+    // Reserve+HTTP share the existing 20-second request budget. A worker also
+    // supplies its last confirmed lease deadline; queuing never extends it.
+    const requestDeadline = Math.min(Date.now() + 20000, deadlineAt);
+    const ticket=await networkPolicy.begin(action);
+    try {
+    signal?.throwIfAborted();
     const body = JSON.stringify(payload), resource = `/wp-json/ais-document-relay/v1/${action}`;
     const timestamp = String(Math.floor(Date.now() / 1000)), nonce = crypto.randomBytes(16).toString("hex");
     const proof = crypto.createHmac("sha256", derive(secret, "authentication"))
       .update(["POST", resource, timestamp, nonce, hash(body)].join("\n")).digest("hex");
-    const requestSignal = signal ? AbortSignal.any([signal, AbortSignal.timeout(20000)]) : AbortSignal.timeout(20000);
+    const remaining = requestDeadline - Date.now();
+    if (remaining <= 0) throw failure("Истекло время ожидания сетевого запроса.");
+    const requestSignal = signal ? AbortSignal.any([signal, AbortSignal.timeout(remaining)]) : AbortSignal.timeout(remaining);
     const endpoint = base.endsWith(".php") ? `${base}?action=${action}` : `${base}/${action}`;
+    timing.onSent?.(Date.now());
     const response = await fetcher(endpoint, {method: "POST", redirect: "error", signal: requestSignal,
       headers: {"Content-Type": "application/json", "X-AIS-Timestamp": timestamp, "X-AIS-Nonce": nonce, "X-AIS-Signature": proof}, body});
     // Read incrementally so a broken endpoint cannot exhaust the worker's memory.
@@ -56,20 +217,25 @@ function createClient(secret, options = {}) {
       chunks.push(chunk);
     }
     let result;
-    try { result = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch { throw failure(`Очередь zifra-plus.ru недоступна (HTTP ${response.status}).`); }
-    if (!response.ok) throw failure(String(result?.message || "Очередь отклонила запрос.").slice(0, 500), response.status);
+    try { result = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch { throw Object.assign(failure(`Очередь zifra-plus.ru недоступна (HTTP ${response.status}).`),{retryAt:retryAfter(response.headers.get("Retry-After"))}); }
+    if (!response.ok) throw Object.assign(failure("Очередь отклонила запрос.", response.status),{retryAt:retryAfter(response.headers.get("Retry-After"))});
+    await networkPolicy.success(ticket,result);
     return result;
+    } catch(error) {
+      // An explicit caller cancellation is not a provider/network failure. Its
+      // separate owner-authenticated cancel still observes shared cooldowns.
+      if(signal?.aborted)await networkPolicy.success(ticket,{});
+      else await networkPolicy.failed(ticket,error);
+      throw error;
+    }
+    } finally { release(); }
   }
   async function put(action, identity, bytes, signal) {
     for (let offset = 0; offset < bytes.length; offset += CHUNK_BYTES) {
       const data = bytes.subarray(offset, offset + CHUNK_BYTES).toString("base64");
-      // Same offset and bytes are idempotent if an acknowledgement was lost.
-      let last;
-      for (let attempt = 0; attempt < 3; attempt++) {
-        try { await call(action, {...identity, offset, data}, signal); last = null; break; }
-        catch (error) { last = error; if (signal?.aborted || error.statusCode < 500) throw error; }
-      }
-      if (last) throw last;
+      // Preserve exact offset/bytes, but never replay after an unknown response.
+      // The server lease/checkpoint remains the authority for later recovery.
+      await call(action, {...identity, offset, data}, signal);
     }
   }
   async function read(identity, size, digest, signal) {
@@ -119,7 +285,7 @@ function createClient(secret, options = {}) {
       if (submitted) await call("cancel", identity).catch(() => null);
     }
   }
-  return {call, put, read, run, encrypt: (value, id, direction) => encrypt(secret, value, id, direction), decrypt: (bytes, id, direction) => decrypt(secret, bytes, id, direction)};
+  return {call, put, read, run, nextClaimDelay:()=>networkPolicy.nextClaimDelay(), encrypt: (value, id, direction) => encrypt(secret, value, id, direction), decrypt: (bytes, id, direction) => decrypt(secret, bytes, id, direction)};
 }
 async function fromStorage(storageRoot, options) {
   const keys = JSON.parse(await fs.readFile(path.join(storageRoot, "program-site-keys.json"), "utf8"));
@@ -131,21 +297,37 @@ function startWorker({getClient, getCapabilities, execute, isPaused = () => fals
   async function tick() {
     if (stopped || busy) return;
     busy = true;
-    let renewal = null;
+    let renewal = null, leaseTimer = null;
+    let nextPollMs=POLL_MS;
     try {
       const client = await getClient();
       const capabilities = isPaused() ? [] : await getCapabilities();
-      const claim = await client.call("claim", {worker, capabilities});
-      if (!claim.job || stopped) return;
+      let claimSentAt = Date.now();
+      const claim = await client.call("claim", {worker, capabilities}, undefined, {onSent:at=>{claimSentAt=at;}});
+      if (!claim.job || stopped) {nextPollMs=Math.max(30000,client.nextClaimDelay?.()||30000);return;}
       const {id, lease, kind, size, digest} = claim.job;
       const identity = {id, lease, worker};
       const controller = new AbortController(); current = controller;
-      let renewBusy = false, lastRenewed = Date.now();
+      let renewBusy = false, leaseActive = true, leaseDeadline = claimSentAt + 40000;
+      const armLease = () => {
+        clearTimeout(leaseTimer);
+        const remaining = leaseDeadline - Date.now();
+        if (remaining <= 0) controller.abort(failure("Срок задания очереди истёк.", 409));
+        else leaseTimer = setTimeout(() => controller.abort(failure("Срок задания очереди истёк.", 409)), remaining);
+      };
+      armLease();
       renewal = setInterval(async () => {
         if (renewBusy || controller.signal.aborted) return;
         renewBusy = true;
-        try { await client.call("renew", identity, controller.signal); lastRenewed = Date.now(); }
-        catch (error) { if (error.statusCode === 409 || Date.now() - lastRenewed > 25000) controller.abort(error); }
+        try {
+          let sentAt = 0;
+          await client.call("renew", identity, controller.signal, {deadlineAt:leaseDeadline,onSent:at=>{sentAt=at;}});
+          if (!leaseActive || controller.signal.aborted) return;
+          // Use request start, not response time: a slow response cannot grant
+          // a fictitious extension beyond the server's 40-second lease.
+          leaseDeadline = sentAt + 40000; armLease();
+        }
+        catch (error) { if (error.statusCode === 409 || Date.now() >= leaseDeadline) controller.abort(error); }
         finally { renewBusy = false; }
       }, 8000);
       try {
@@ -160,15 +342,16 @@ function startWorker({getClient, getCapabilities, execute, isPaused = () => fals
         await client.put("result-put", identity, output, controller.signal);
         await client.call("complete", identity, controller.signal);
         completed++;
-      } finally { current = null; }
+      } finally { leaseActive = false; clearTimeout(leaseTimer); current = null; }
       lastError = "";
     } catch (error) {
-      const message = String(error.message || error).slice(0, 300);
+      nextPollMs=Math.max(60000,(Number(error.retryAt)||0)-Date.now());
+      const message = error.deliveryDeferred?"Очередь документов: действует сетевая пауза.":"Очередь документов временно недоступна.";
       if (message !== lastError) onError(message);
       lastError = message;
     } finally {
-      clearInterval(renewal); busy = false;
-      if (!stopped) timer = setTimeout(tick, POLL_MS);
+      clearInterval(renewal); clearTimeout(leaseTimer); busy = false;
+      if (!stopped) timer = setTimeout(tick, Math.min(2147483647,nextPollMs));
     }
   }
   timer = setTimeout(tick, 0);
@@ -182,4 +365,4 @@ async function mapConcurrent(items, concurrency, processItem) {
   }));
   return results;
 }
-module.exports = {BASE, POLL_MS, CHUNK_BYTES, MAX_BYTES, hash, derive, encrypt, decrypt, createClient, fromStorage, startWorker, mapConcurrent};
+module.exports = {BASE, POLL_MS, CHUNK_BYTES, MAX_BYTES, hash, derive, encrypt, decrypt, createClient, fromStorage, startWorker, mapConcurrent, createNetworkPolicy, retryAfter, NETWORK_STATE_HELPER};
