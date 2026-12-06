@@ -105,6 +105,7 @@ function Test-DeployablePath([string]$PathValue) {
     "apple-touch-icon.png",
     ".htaccess",
     "app-server.js",
+    "mysql-host-migration.js",
     "document-relay.js",
     "vitu-email-source.js",
     "rusender.js",

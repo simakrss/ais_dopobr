@@ -67,6 +67,7 @@ vm.runInContext("let sharedAuthDirectRetryAt=0;\n" + ["readSharedAuthRolesThroug
   let password = "wrong", status = 0, sessions = 0;
   Object.assign(context, {
     readJsonBody: async () => ({ login: user.login, password }),
+    checkLocalMySqlHostMigration: async () => false,
     normalizeAuthLogin: value => String(value).trim().toLowerCase(),
     loadAuthUsers: async () => [{ ...user }, { id: "linked", login: "linked", authSource: "employee" }],
     authVerifyPassword: value => value === "valid-fixture",

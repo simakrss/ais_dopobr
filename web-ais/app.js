@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.657",
-    releasedAt: "2026-11-29"
+    version: "1.7.658",
+    releasedAt: "2026-12-06"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.658",
+      releasedAt: "2026-12-06",
+      changes: ["Локальные установки автоматически исправляют подтверждённые устаревшие адреса MySQL после получения подписанного обновления. Перед заменой проверяются подключение и общая база; пароли и прочие настройки сохраняются. Проверка выполняется до входа и повторяется при восстановлении сети."]
+    },
     {
       version: "1.7.657",
       releasedAt: "2026-11-29",

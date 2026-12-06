@@ -60,6 +60,7 @@ async function promoteCodexTrainingEndDateAssets() {
 
 const SERVER_CODE_ROOT = __dirname;
 const localUpdate = require("./local-update.js");
+const mysqlHostMigration = require("./mysql-host-migration.js");
 const pwaAssets = require("./pwa-assets.js");
 let localUpdateActiveRequests = 0;
 const documentWorkflow = require("./document-workflow.js");
@@ -591,6 +592,9 @@ const DEFAULT_ADVERTISING_EMAIL_SOURCES = Object.freeze([
 ]);
 let serverSettings = {};
 let serverSettingsSaveQueue = Promise.resolve();
+let localMySqlHostMigrator = null;
+let localMySqlHostMigrationPromise = null;
+let localMySqlHostMigrationAllowedRequests = 0;
 let advertisingSitesUpdateInProgress = false;
 const partnerFeedbackLastSentAt = new Map();
 const DOCUMENT_TEMPLATE_ROOT = path.join(STORAGE_ROOT, "document-templates");
@@ -2175,6 +2179,7 @@ function validateAuthPhone(value) {
 
 async function handleAuthLogin(req, res) {
   const body = await readJsonBody(req);
+  await checkLocalMySqlHostMigration(true);
   const login = normalizeAuthLogin(body.login);
   let users = await loadAuthUsers();
   let index = users.findIndex((user) => normalizeAuthLogin(user.login) === login);
@@ -2546,6 +2551,75 @@ async function saveServerSettings(patch) {
   });
   serverSettingsSaveQueue = operation.catch(() => {});
   return operation;
+}
+
+function localMySqlHostMigrationIdle() {
+  return localUpdateActiveRequests <= localMySqlHostMigrationAllowedRequests
+    && localUpdate.clientsReady(SERVER_CODE_ROOT)
+    && !localUpdate.BLOCKING.has(localUpdate.readStatus(SERVER_CODE_ROOT).phase)
+    && !sharedStateMirrorRefreshPromise && !sharedStateOfflineSyncPromise
+    && !automaticContractExpirationCheckPromise && !trainingEndNotificationJobPromise
+    && !documentRelayWorker?.status().busy
+    && ![...studentImportJobs.values(), ...studentExportJobs.values(), ...studentDocumentRecognitionJobs.values()]
+      .some(job => ["running", "queued", "pending"].includes(job.status));
+}
+
+async function commitLocalMySqlHostMigration(snapshot, environment, verified) {
+  const operation = serverSettingsSaveQueue.then(async () => {
+    if (!localMySqlHostMigrationIdle() || !mysqlHostMigration.unchanged(snapshot, serverSettings)
+      || mysqlHostMigration.ENV_FIELDS.some(key => environment[key] !== process.env[key])) return false;
+    // Another process/admin may have saved the file during the connection probes.
+    // Re-read it, retain unrelated changes and never overwrite a new connection.
+    const diskSettings = JSON.parse(await fs.readFile(SERVER_SETTINGS_PATH, "utf8"));
+    if (!mysqlHostMigration.unchanged(snapshot, { ...serverSettings, ...diskSettings })) return false;
+    if (verified.some(candidate => candidate.shared)
+      && (await readSharedApplicationStatePendingDocument()).operations.length) return false;
+    if (!localMySqlHostMigrationIdle()) return false;
+    const patch = Object.fromEntries(verified.filter(item => item.scope === "settings").map(item => [item.key, item.after]));
+    const next = { ...serverSettings, ...diskSettings, ...patch };
+    // A non-secret record suffices to undo a hostname-only change. Do not copy
+    // credentials to the release, logs or an extra synchronized backup file.
+    next.mysqlHostMigrations = [...(Array.isArray(next.mysqlHostMigrations) ? next.mysqlHostMigrations : []),
+      ...verified.map(item => ({ field: item.key, from: item.from, to: item.to, at: new Date().toISOString() }))].slice(-50);
+    await writeJsonAtomic(SERVER_SETTINGS_PATH, next);
+    serverSettings = next;
+    for (const item of verified.filter(item => item.scope === "env")) process.env[item.key] = item.after;
+    sharedStateMySqlUnavailableUntil = 0;
+    await Promise.all([
+      closeSharedRecordLocksStorage(), closeStudentApplicationsMySqlStorage(),
+      closeAssistantStatisticsMySqlStorage(), closeAdvertisingAbitMySqlStorage(), closeAdvertisingMoodleMySqlStorage()
+    ]);
+    return true;
+  });
+  serverSettingsSaveQueue = operation.catch(() => {});
+  return operation;
+}
+
+function checkLocalMySqlHostMigration(loginRequest = false) {
+  if (!localMySqlHostMigrator) return Promise.resolve(false);
+  if (localMySqlHostMigrationPromise) return localMySqlHostMigrationPromise;
+  localMySqlHostMigrationAllowedRequests = loginRequest ? 1 : 0;
+  localMySqlHostMigrationPromise = localMySqlHostMigrator.run()
+    .finally(() => { localMySqlHostMigrationPromise = null; localMySqlHostMigrationAllowedRequests = 0; });
+  return localMySqlHostMigrationPromise;
+}
+
+async function startLocalMySqlHostMigration() {
+  // Only the Windows local application owns these settings. Hosting processes,
+  // CLI imports and document workers must not independently rewrite them.
+  if (process.platform !== "win32" || process.env.AIS_SHARED_STATE_LOCAL_ONLY === "1"
+    || process.env.AIS_SHARED_STATE_TEST_MODE === "1") return;
+  localMySqlHostMigrator = mysqlHostMigration.createMigrator({
+    settings: () => serverSettings,
+    idle: localMySqlHostMigrationIdle,
+    hasPendingChanges: async () => (await readSharedApplicationStatePendingDocument()).operations.length > 0,
+    probe: candidate => mysqlHostMigration.probe(require(MYSQL2_BUNDLE_PATH), candidate, SHARED_STATE_MYSQL_KEY),
+    commit: commitLocalMySqlHostMigration,
+    report: result => console.info("[MySQL host migration] " + JSON.stringify(result))
+  });
+  await checkLocalMySqlHostMigration();
+  const timer = setInterval(() => { void checkLocalMySqlHostMigration(); }, 60000);
+  timer.unref();
 }
 
 function isDatabaseDemoModeEnabled() {
@@ -42001,6 +42075,7 @@ if (isMainThread && require.main === module) {
   } else {
     promoteCodexTrainingEndDateAssets()
       .then(() => ensureStorage())
+      .then(() => startLocalMySqlHostMigration())
       .then(() => {
         startOcrRuntimePreparation(true);
         startSharedApplicationStateMirror();
@@ -42013,7 +42088,7 @@ if (isMainThread && require.main === module) {
             if (!requestHasConfiguredGatewaySecret(req)) {sendError(res,404,"Not found");return;}
             const jobs=[...studentImportJobs.values(),...studentExportJobs.values(),...studentDocumentRecognitionJobs.values()]
               .filter(job=>["running","queued","pending"].includes(job.status)).length;
-            sendJson(res,200,{activeRequests:localUpdateActiveRequests,jobs:jobs+Number(Boolean(documentRelayWorker?.status().busy))+Number(Boolean(trainingEndNotificationJobPromise))+Number(Boolean(automaticContractExpirationCheckPromise))+Number(Boolean(sharedStateMirrorRefreshPromise))+Number(Boolean(sharedStateOfflineSyncPromise)),relay:documentRelayWorker?.status() || null,version:localUpdate.version(SERVER_CODE_ROOT)});return;
+            sendJson(res,200,{activeRequests:localUpdateActiveRequests,jobs:jobs+Number(Boolean(localMySqlHostMigrationPromise))+Number(Boolean(documentRelayWorker?.status().busy))+Number(Boolean(trainingEndNotificationJobPromise))+Number(Boolean(automaticContractExpirationCheckPromise))+Number(Boolean(sharedStateMirrorRefreshPromise))+Number(Boolean(sharedStateOfflineSyncPromise)),relay:documentRelayWorker?.status() || null,version:localUpdate.version(SERVER_CODE_ROOT)});return;
           }
           if (!["/api/health","/local-update-client.js"].includes(pathname) && localUpdate.BLOCKING.has(localUpdate.readStatus(SERVER_CODE_ROOT).phase)) {
             sendError(res,503,"Выполняется обновление системы. Дождитесь завершения.");return;

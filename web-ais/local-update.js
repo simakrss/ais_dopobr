@@ -12,6 +12,7 @@ const FILES = Object.freeze([
   "app.js", "app-server.js", "auth-bootstrap.js", "index.html", "styles.css", "favicon.ico",
   "pk-reporting.js", "pk-report-templates.js",
   "rusender.js",
+  "mysql-host-migration.js",
   "student-enrollment.js", "student-portal.js",
   "student-feedback-history.js", "student-cabinet.js", "student-shop-sso.js",
   "field-html-links.js", "document-workflow.js", "demo-mode-privacy.js", "local-server.js",
@@ -108,6 +109,7 @@ function validateEnvelope(envelope, publicKey = PUBLIC_KEY) {
     && (name !== "vitu-email-source.js" || compareVersions(release.version, "1.7.575") >= 0)
     && (!name.startsWith("pk-report") || compareVersions(release.version, "1.7.586") >= 0)
     && (name !== "rusender.js" || compareVersions(release.version, "1.7.592") >= 0)
+    && (name !== "mysql-host-migration.js" || compareVersions(release.version, "1.7.658") >= 0)
     && (!["student-enrollment.js", "student-portal.js"].includes(name) || compareVersions(release.version, "1.7.619") >= 0)
     && (!["student-feedback-history.js", "student-cabinet.js"].includes(name) || compareVersions(release.version, "1.7.625") >= 0)
     && (name !== "student-shop-sso.js" || compareVersions(release.version, "1.7.634") >= 0)
