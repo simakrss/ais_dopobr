@@ -86,6 +86,9 @@ function fixture(settings = { studentApplicationsMySqlConnectionString: connecti
 
   // Exercise the real application commit queue, not a second implementation.
   const source = fs.readFileSync(path.join(__dirname, "../app-server.js"), "utf8");
+  const deploy = fs.readFileSync(path.join(__dirname, "deploy-lms.ps1"), "utf8");
+  const runtimeFiles = deploy.match(/\$runtimeMirrorFiles = @\(([\s\S]*?)\r?\n\)/)[1];
+  assert.ok(runtimeFiles.includes('"mysql-host-migration.js"'), "The cloud worker must receive the new dependency in its private runtime too");
   const extract = name => source.match(new RegExp(`^async function ${name}\\([^]*?^}`, "m"))[0];
   const snapshot = { studentApplicationsMySqlConnectionString: connection, unrelated: "memory" };
   let disk = { ...snapshot, unrelated: "new disk value" }, written = null, poolClosures = 0;

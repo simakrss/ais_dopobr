@@ -47,6 +47,7 @@ $runtimeMirrorFiles = @(
   "student-feedback-history.js", "student-cabinet.js", "student-shop-sso.js",
   "pwa-assets.js",
   "app-server.js",
+  "mysql-host-migration.js",
   "document-relay.js",
   "vitu-email-source.js",
   "rusender.js",
