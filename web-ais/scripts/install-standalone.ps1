@@ -1,5 +1,5 @@
 ﻿[CmdletBinding()]
-param([switch]$ValidateOnly, [switch]$Resume)
+param([switch]$ValidateOnly, [switch]$Resume, [string]$SourceDirectory = '')
 
 # This source is published ONLY after Authenticode signing. The BAT pins its publisher.
 Set-StrictMode -Version Latest
@@ -21,6 +21,7 @@ function Get-StandaloneInstallBase($Drives = [IO.DriveInfo]::GetDrives(), [strin
 # Resume from the exact directory registered before reboot, even if drive availability changes.
 $installBase = if ($Resume) { $PSScriptRoot } else { Get-StandaloneInstallBase }
 $publisherPin = 'FAB72DC25B08084C8E7D2782D65D3ECF0A1D7ABDEB36A91790641D515DA26EC2'
+$installRecordPath = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'AisDopobrBootstrap\installation.json'
 $resumeScriptPath = Join-Path $installBase 'resume-install.ps1'
 $resumeLauncherPath = Join-Path $installBase 'resume-launcher.ps1'
 $resumeStatePath = Join-Path $installBase 'resume-install.json'
@@ -33,11 +34,13 @@ if ($ValidateOnly) {
   Write-Output "Standalone installer syntax and configuration: OK"
   exit 0
 }
+$resumeAppRoot = ''
 if ($Resume) {
   # A stale or manually opened shortcut must never start a completed installation.
   if (-not (Test-Path -LiteralPath $resumeStatePath -PathType Leaf)) { exit 0 }
   $resumeState = Get-Content -LiteralPath $resumeStatePath -Raw -Encoding UTF8 | ConvertFrom-Json
   if ($resumeState.protocol -ne 1 -or $resumeState.reason -ne 'reboot') { throw 'Некорректное состояние продолжения установки АИС.' }
+  $resumeAppRoot = if ($resumeState.PSObject.Properties['appRoot']) { [string]$resumeState.appRoot } else { $appRoot }
 }
 if (-not [Environment]::Is64BitOperatingSystem) { throw 'Нужна 64-битная Windows. Общая АИС доступна на https://edu-plus.ru/lms/.' }
 
@@ -110,6 +113,92 @@ function Assert-LocalPath([string]$PathValue) {
   }
 }
 
+function Resolve-InstallDirectory([string]$PathValue, $Drives = [IO.DriveInfo]::GetDrives()) {
+  $value = $PathValue.Trim().Trim('"')
+  if ($value -notmatch '^[A-Za-z]:[\\/]') { throw 'Выберите папку на локальном диске, например D:\AIS.' }
+  $full = [IO.Path]::GetFullPath($value).TrimEnd('\')
+  $root = [IO.Path]::GetPathRoot($full)
+  if ($full.TrimEnd('\') -ieq $root.TrimEnd('\')) { throw 'Укажите отдельную папку, например D:\AIS, а не корень диска.' }
+  $drive = $Drives | Where-Object { $_.Name -ieq $root -and $_.DriveType -eq [IO.DriveType]::Fixed -and $_.IsReady } | Select-Object -First 1
+  if (-not $drive) { throw 'Папка АИС должна находиться на доступном локальном диске.' }
+  if (-not $PSBoundParameters.ContainsKey('Drives')) {
+    # SUBST aliases look Fixed to DriveInfo; reject them as installation targets.
+    $volume = Get-CimInstance Win32_Volume -Filter ("DriveLetter='" + $root.TrimEnd('\') + "'") -ErrorAction Stop
+    if (-not $volume -or [int]$volume.DriveType -ne 3) { throw 'Выберите физический локальный диск, а не подключённый или виртуальный путь.' }
+  }
+  if ($full -match '(?i)(^|[\\/])(YandexDisk|Яндекс[ ._-]?Диск|OneDrive(?: - [^\\/]+)?|Dropbox|Google Drive|GoogleDrive|iCloudDrive)([\\/]|$)') {
+    throw 'Выберите папку вне облачной синхронизации, например D:\AIS.'
+  }
+  foreach ($syncRoot in @($env:OneDrive, $env:OneDriveConsumer, $env:OneDriveCommercial)) {
+    if ($syncRoot -and ($full -ieq $syncRoot.TrimEnd('\') -or $full.StartsWith($syncRoot.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase))) {
+      throw 'Выберите папку вне облачной синхронизации, например D:\AIS.'
+    }
+  }
+  Assert-LocalPath $full
+  return $full
+}
+
+function Set-InstallDirectory([string]$Directory) {
+  $script:installBase = $Directory
+  $script:appRoot = Join-Path $Directory 'web-ais'
+  $script:resumeScriptPath = Join-Path $Directory 'resume-install.ps1'
+  $script:resumeLauncherPath = Join-Path $Directory 'resume-launcher.ps1'
+  $script:resumeStatePath = Join-Path $Directory 'resume-install.json'
+  $script:diagnosticPath = Join-Path $Directory ('installation-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.log')
+}
+
+function Select-InstallDirectory([string]$DefaultDirectory) {
+  $dialog = New-Object Windows.Forms.Form
+  $dialog.Text = 'Папка установки АИС'
+  $dialog.ClientSize = New-Object Drawing.Size(600, 190)
+  $dialog.Font = New-Object Drawing.Font('Segoe UI', 10)
+  $dialog.StartPosition = 'CenterScreen'
+  $dialog.FormBorderStyle = 'FixedDialog'
+  $dialog.MaximizeBox = $false; $dialog.MinimizeBox = $false
+  $caption = New-Object Windows.Forms.Label
+  $caption.SetBounds(18, 15, 560, 25); $caption.Text = 'Выберите папку для установки АИС на этом компьютере:'
+  $pathBox = New-Object Windows.Forms.TextBox
+  $pathBox.SetBounds(18, 47, 448, 28); $pathBox.Text = $DefaultDirectory
+  $browse = New-Object Windows.Forms.Button
+  $browse.SetBounds(476, 45, 106, 32); $browse.Text = 'Обзор…'
+  $browse.Add_Click({
+    $picker = New-Object Windows.Forms.FolderBrowserDialog
+    try {
+      $picker.Description = 'Отдельная локальная папка АИС вне облачных сервисов'
+      $picker.SelectedPath = $pathBox.Text
+      if ($picker.ShowDialog($dialog) -eq [Windows.Forms.DialogResult]::OK) { $pathBox.Text = $picker.SelectedPath }
+    } finally { $picker.Dispose() }
+  })
+  $hint = New-Object Windows.Forms.Label
+  $hint.SetBounds(18, 87, 564, 42)
+  $hint.Text = 'Рабочие файлы будут в подпапке web-ais. Не выбирайте Яндекс Диск, OneDrive или сетевой диск.'
+  $continue = New-Object Windows.Forms.Button
+  $continue.SetBounds(344, 142, 120, 32); $continue.Text = 'Продолжить'
+  $continue.Add_Click({
+    try {
+      $dialog.Tag = Resolve-InstallDirectory $pathBox.Text
+      $dialog.DialogResult = [Windows.Forms.DialogResult]::OK
+      $dialog.Close()
+    } catch { [void][Windows.Forms.MessageBox]::Show($dialog, $_.Exception.Message, 'Папка установки', 'OK', 'Warning') }
+  })
+  $cancel = New-Object Windows.Forms.Button
+  $cancel.SetBounds(476, 142, 106, 32); $cancel.Text = 'Отмена'
+  $cancel.DialogResult = [Windows.Forms.DialogResult]::Cancel
+  $dialog.AcceptButton = $continue; $dialog.CancelButton = $cancel
+  $dialog.Controls.AddRange(@($caption, $pathBox, $browse, $hint, $continue, $cancel))
+  try {
+    if ($dialog.ShowDialog() -eq [Windows.Forms.DialogResult]::OK) { return [string]$dialog.Tag }
+    return $null
+  } finally { $dialog.Dispose() }
+}
+
+function Remember-StandaloneInstallation {
+  if (-not (Test-Path -LiteralPath (Join-Path $appRoot '.runtime\standalone-install.json'))) { return }
+  Assert-LocalPath $installRecordPath
+  [void][IO.Directory]::CreateDirectory((Split-Path -Parent $installRecordPath))
+  [IO.File]::WriteAllText($installRecordPath, (@{protocol=1; appRoot=$appRoot} | ConvertTo-Json -Compress), $utf8)
+}
+
 function Assert-ResumeInstallerSignature([string]$FilePath) {
   $signature = Get-AuthenticodeSignature -LiteralPath $FilePath
   if ($signature.Status -ne 'Valid' -or -not $signature.SignerCertificate) { throw 'Подпись установщика для продолжения установки не подтверждена.' }
@@ -165,7 +254,7 @@ function Register-InstallationResume([string]$InstallerPath) {
     [IO.File]::Copy($InstallerPath, $resumeScriptPath, $true)
   }
   Assert-ResumeInstallerSignature $resumeScriptPath
-  [IO.File]::WriteAllText($resumeStatePath, (@{protocol=1; reason='reboot'; createdAt=[DateTime]::UtcNow.ToString('o')} | ConvertTo-Json -Compress), $utf8)
+  [IO.File]::WriteAllText($resumeStatePath, (@{protocol=1; reason='reboot'; appRoot=$appRoot; createdAt=[DateTime]::UtcNow.ToString('o')} | ConvertTo-Json -Compress), $utf8)
   $shell = $null; $shortcut = $null
   try {
     # Keep the shortcut command short: Windows may truncate long inline scripts.
@@ -268,7 +357,14 @@ function Get-Node {
 function Get-LocalHealth {
   try { return Invoke-RestMethod -Uri 'http://127.0.0.1:8081/api/local-document-services/health' -TimeoutSec 4 -UseBasicParsing } catch { return $null }
 }
-function Find-ExistingRoot {
+function Find-ExistingRoot([string]$ResumeRoot = '') {
+  if ($ResumeRoot) {
+    Assert-LocalPath $ResumeRoot
+    if (-not (Test-Path -LiteralPath (Join-Path $ResumeRoot 'scripts\bootstrap-local-system.ps1') -PathType Leaf)) {
+      throw 'Папка незавершённой установки недоступна. Восстановите доступ к ней и повторите продолжение установки.'
+    }
+    return $ResumeRoot
+  }
   $configPath = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'AisDopobrWeb\service-config.json'
   if (Test-Path -LiteralPath $configPath) {
     $config = Get-Content -LiteralPath $configPath -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -284,6 +380,15 @@ function Find-ExistingRoot {
     (Join-Path ([IO.Path]::GetPathRoot([Environment]::SystemDirectory)) 'AIS\web-ais'),
     (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'AisDopobrLocal\web-ais')
   )
+  if (Test-Path -LiteralPath $installRecordPath -PathType Leaf) {
+    try {
+      $record = Get-Content -LiteralPath $installRecordPath -Raw -Encoding UTF8 | ConvertFrom-Json
+      if ($record.protocol -eq 1 -and $record.appRoot -match '^[A-Za-z]:[\\/]') {
+        Assert-LocalPath $record.appRoot
+        $candidates = @([string]$record.appRoot) + $candidates
+      }
+    } catch { } # A stale record must not prevent use of an existing standard installation.
+  }
   foreach ($candidate in $candidates | Select-Object -Unique) {
     if (Test-Path -LiteralPath (Join-Path $candidate '.runtime\standalone-install.json')) { return $candidate }
   }
@@ -341,33 +446,45 @@ function Add-ClientTray {
 }
 
 $exitCode = 0
+$cancelled = $false
 try {
-  Clear-InstallationResume
-  $form.Show(); Update-Ui
-  if ($Resume) { Step 'Продолжение установки после перезагрузки Windows…' }
   $health = Get-LocalHealth
   if ($health -and $health.appServerAvailable -and $health.ocrAvailable -and $health.documentEditingAvailable) {
+    Clear-InstallationResume
     Start-Process $cloudUrl
   } else {
+    $existing = Find-ExistingRoot $resumeAppRoot
+    $registeredService = Get-Service -Name 'AisDopobrWeb' -ErrorAction SilentlyContinue
+    if ($registeredService -and -not $existing) { throw 'Найдена служба АИС, но папка её установки недоступна. Восстановите доступ к ней. Второй сервер не запущен.' }
+    if ($health -and $health.appServerAvailable -and -not $existing) { throw 'АИС уже работает, но её папка не определена. Второй сервер не запущен. Откройте общую АИС или запустите подготовку из имеющегося дистрибутива.' }
+    if (-not ($health -and $health.appServerAvailable) -and -not $registeredService -and ((Test-LocalPortBusy 8081) -or (Test-LocalPortBusy 19081))) { throw 'Локальный адрес занят или АИС ещё запускается. Подождите и повторите BAT. Работающий процесс не остановлен.' }
+    if (-not $existing -and -not $Resume) {
+      $selectedDirectory = Select-InstallDirectory $installBase
+      if (-not $selectedDirectory) { $cancelled = $true; throw [OperationCanceledException]::new('Установка отменена.') }
+      Set-InstallDirectory $selectedDirectory
+    } elseif ($existing -and -not $registeredService -and -not $Resume) {
+      Set-InstallDirectory (Split-Path -Parent $existing)
+    }
+    Clear-InstallationResume
+    $form.Show(); Update-Ui
+    if ($Resume) { Step 'Продолжение установки после перезагрузки Windows…' }
     Assert-LocalPath $installBase
     [void][IO.Directory]::CreateDirectory($installBase)
     $os = Get-CimInstance Win32_OperatingSystem
     Step ("Windows: $($os.Caption), сборка $($os.BuildNumber). Журнал: $diagnosticPath")
     $node = Get-Node
     $env:AIS_NODE_PATH = $node
-    $existing = Find-ExistingRoot
-    $registeredService = Get-Service -Name 'AisDopobrWeb' -ErrorAction SilentlyContinue
-    if ($registeredService -and -not $existing) { throw 'Найдена служба АИС, но папка её установки недоступна. Восстановите доступ к ней. Второй сервер не запущен.' }
-    if ($health -and $health.appServerAvailable -and -not $existing) { throw 'АИС уже работает, но её папка не определена. Второй сервер не запущен. Откройте общую АИС или запустите подготовку из имеющегося дистрибутива.' }
-    if (-not ($health -and $health.appServerAvailable) -and -not $registeredService -and ((Test-LocalPortBusy 8081) -or (Test-LocalPortBusy 19081))) { throw 'Локальный адрес занят или АИС ещё запускается. Подождите и повторите BAT. Работающий процесс не остановлен.' }
     if ($existing) { $appRoot = $existing } else {
       if ($packageInstaller -like '@@*') { throw 'Установщик не подготовлен издателем.' }
-      Step 'Загрузка подписанного пакета АИС. База данных и пароли не загружаются.'
+      Step $(if ($SourceDirectory) { 'Установка проверенных файлов АИС из комплекта.' } else { 'Загрузка подписанного пакета АИС. База данных и пароли не загружаются.' })
       $helperPath = Join-Path $installBase ('package-' + [Guid]::NewGuid().ToString('N') + '.js')
       [IO.File]::WriteAllBytes($helperPath, [Convert]::FromBase64String($packageInstaller))
-      try { $code = Run-Process $node @($helperPath, $appRoot) } finally { Remove-Item -LiteralPath $helperPath -Force }
+      $packageArguments = @($helperPath, $appRoot)
+      if ($SourceDirectory) { $packageArguments += [IO.Path]::GetFullPath($SourceDirectory) }
+      try { $code = Run-Process $node $packageArguments } finally { Remove-Item -LiteralPath $helperPath -Force }
       if ($code -ne 0) { throw 'Не удалось установить проверенный пакет АИС.' }
     }
+    Remember-StandaloneInstallation
     Step ("Рабочая папка АИС: $appRoot")
     Step 'Подготовка Docker и WSL. При необходимости Windows запросит разрешение администратора.'
     Step 'Установка Docker означает принятие условий https://www.docker.com/legal/docker-subscription-service-agreement/ .'
@@ -420,10 +537,12 @@ try {
     Start-Process $cloudUrl
   }
 } catch {
+  if (-not $cancelled) {
   $exitCode = if ($script:restartNeeded) { 3010 } else { 1 }
   $form.Show()
   $prefix = if ($script:restartNeeded) { 'Требуется перезагрузка. ' } else { 'Ошибка: ' }
   Step ($prefix + $_.Exception.Message)
+  }
 } finally {
   $script:working = $false; $close.Enabled = $true; $bar.Style = 'Blocks'
   $bar.Value = if ($exitCode -eq 0) { 100 } else { 0 }

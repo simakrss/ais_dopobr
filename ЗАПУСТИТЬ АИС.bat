@@ -23,6 +23,28 @@ function Test-AisPublisher([string]$File) {
   $sha = [Security.Cryptography.SHA256]::Create()
   try { return [BitConverter]::ToString($sha.ComputeHash($signature.SignerCertificate.RawData)).Replace('-','') -ceq $publisherPin } finally { $sha.Dispose() }
 }
+function Assert-AisBundleManifest([string]$File) {
+  # Shape preflight only. The signed installer verifies Ed25519 before using files.
+  $stream = [IO.File]::Open($File, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+  try {
+    $bytes = New-Object IO.MemoryStream
+    try {
+      if ($stream.Length -gt 200000) { throw 'Превышен размер списка файлов комплекта АИС.' }
+      $buffer = New-Object byte[] 16384
+      while (($count = $stream.Read($buffer, 0, $buffer.Length)) -gt 0) {
+        if ($bytes.Length + $count -gt 200000) { throw 'Превышен размер списка файлов комплекта АИС.' }
+        $bytes.Write($buffer, 0, $count)
+      }
+      $json = [Text.Encoding]::UTF8.GetString($bytes.ToArray())
+      try { $envelope = $json | ConvertFrom-Json } catch { throw 'Некорректный список файлов комплекта АИС.' }
+      if (-not $json.TrimStart().StartsWith('{') -or $envelope -isnot [pscustomobject] -or
+          $envelope.payload -isnot [string] -or [string]::IsNullOrWhiteSpace($envelope.payload) -or
+          $envelope.signature -isnot [string] -or [string]::IsNullOrWhiteSpace($envelope.signature)) {
+        throw 'Некорректный список файлов комплекта АИС.'
+      }
+    } finally { $bytes.Dispose() }
+  } finally { $stream.Dispose() }
+}
 try {
   $directory = [IO.Path]::GetFullPath($cache)
   while ($directory) {
@@ -34,18 +56,29 @@ try {
   $installer = Join-Path $cache 'install-ais.ps1'
   $temporary = Join-Path $cache ('download-' + [Guid]::NewGuid().ToString('N') + '.ps1')
   $downloaded = $false
-  try {
+  $sourceDirectory = ''
+  $bundleDirectory = Join-Path (Split-Path -Parent $env:AIS_LAUNCHER_FILE) '_Ресурсы\AIS'
+  $bundledInstaller = Join-Path $bundleDirectory 'install-ais.ps1'
+  if (Test-Path -LiteralPath $bundleDirectory -PathType Container) {
+    if (-not (Test-Path -LiteralPath (Join-Path $bundleDirectory 'latest.json') -PathType Leaf)) { throw 'Комплект установки АИС неполон: отсутствует подписанный список файлов.' }
+    Assert-AisBundleManifest (Join-Path $bundleDirectory 'latest.json')
+    if (-not (Test-AisPublisher $bundledInstaller)) { throw 'Подпись установщика в комплекте не подтверждена. Файл не запущен.' }
+    # Execute only a reverified local copy; the shared folder supplies signed data.
+    Copy-Item -LiteralPath $bundledInstaller -Destination $temporary
+    $downloaded = $true
+    $sourceDirectory = $bundleDirectory
+  } else { try {
     Invoke-WebRequest -UseBasicParsing -Uri 'https://edu-plus.ru/lms/updates/launcher/install-ais.ps1' -OutFile $temporary -TimeoutSec 60
     $downloaded = $true
   } catch {
     if (-not (Test-AisPublisher $installer)) { throw 'Не удалось загрузить подписанный установщик. Проверьте интернет и повторите запуск.' }
-  }
+  } }
   if ($downloaded) {
     if (-not (Test-AisPublisher $temporary)) { throw 'Цифровая подпись или издатель установщика не подтверждены. Файл не запущен.' }
     Move-Item -LiteralPath $temporary -Destination $installer -Force
   }
   if (-not (Test-AisPublisher $installer)) { throw 'Подпись установщика не прошла повторную проверку.' }
-  & $installer
+  if ($sourceDirectory) { & $installer -SourceDirectory $sourceDirectory } else { & $installer }
   exit $LASTEXITCODE
 } catch {
   Add-Type -AssemblyName System.Windows.Forms

@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.659",
+    version: "1.7.660",
     releasedAt: "2026-12-10"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.660",
+      releasedAt: "2026-12-10",
+      changes: ["При новой установке можно выбрать папку, по умолчанию D:\\AIS или AIS на системном диске. Общий дистрибутив содержит подписанный установщик и проверяемые файлы программы: их установка не зависит от доступности сайта. Выбранная папка сохраняется для повторного запуска и продолжения после перезагрузки."]
+    },
     {
       version: "1.7.659",
       releasedAt: "2026-12-10",

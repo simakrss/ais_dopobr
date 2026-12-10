@@ -23,6 +23,7 @@ foreach ($name in @('Quote-Argument','Assert-LocalPath','Assert-ResumeInstallerS
   Invoke-Expression $fn.Extent.Text
 }
 $installBase=${quote(fixture)}
+$appRoot=Join-Path $installBase 'web-ais'
 $resumeScriptPath=Join-Path $installBase 'resume-install.ps1'
 $resumeLauncherPath=Join-Path $installBase 'resume-launcher.ps1'
 $resumeStatePath=Join-Path $installBase 'resume-install.json'
@@ -40,8 +41,8 @@ try { Register-InstallationResume ${quote(stub)}; throw 'Wrong publisher accepte
 $script:certificateBytes=$raw
 Register-InstallationResume ${quote(stub)}
 if ([Convert]::ToBase64String([IO.File]::ReadAllBytes($resumeScriptPath)) -ne [Convert]::ToBase64String([IO.File]::ReadAllBytes(${quote(stub)}))) { throw 'Cached installer differs' }
-$state=Get-Content -LiteralPath $resumeStatePath -Raw | ConvertFrom-Json
-if ($state.protocol -ne 1 -or $state.reason -ne 'reboot') { throw 'Pending reboot state missing' }
+$state=Get-Content -LiteralPath $resumeStatePath -Raw -Encoding UTF8 | ConvertFrom-Json
+if ($state.protocol -ne 1 -or $state.reason -ne 'reboot' -or $state.appRoot -ne $appRoot) { throw 'Pending reboot state or selected application root missing' }
 $unrelated=Join-Path (Split-Path $resumeShortcutPath) 'Other app.lnk'
 [IO.File]::WriteAllText($unrelated, 'leave unchanged')
 $shell=New-Object -ComObject WScript.Shell

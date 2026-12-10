@@ -46,6 +46,32 @@ async function download(url, limit, fetcher = fetch) {
   return Buffer.concat(chunks);
 }
 
+async function readLocalFile(directory, relative, limit) {
+  // Only latest.json and signed content-addressed payloads reach this reader.
+  // Read through one handle and enforce the limit even if the share changes.
+  let file;
+  try {
+    file = await fs.promises.open(path.join(directory, relative), "r");
+    const stat = await file.stat();
+    if (!stat.isFile()) throw Error("Недопустимый файл локального комплекта АИС: " + relative);
+    if (stat.size > limit) throw Error("Превышен размер файла локального комплекта АИС: " + relative);
+    const chunks = [], buffer = Buffer.alloc(Math.min(limit + 1, 65536));
+    let size = 0;
+    while (true) {
+      const { bytesRead } = await file.read(buffer, 0, Math.min(buffer.length, limit + 1 - size), null);
+      if (!bytesRead) break;
+      size += bytesRead;
+      if (size > limit) throw Error("Превышен размер файла локального комплекта АИС: " + relative);
+      chunks.push(Buffer.from(buffer.subarray(0, bytesRead)));
+    }
+    return Buffer.concat(chunks, size);
+  } catch (error) {
+    // Do not expose arbitrary share paths or file contents in installation logs.
+    if (error.code) throw Error("Не удалось прочитать файл локального комплекта АИС: " + relative + " (" + error.code + ").");
+    throw error;
+  } finally { if (file) await file.close(); }
+}
+
 function assertLocalDirectory(directory) {
   let current = path.resolve(directory);
   while (true) {
@@ -63,8 +89,16 @@ async function install(root, options = {}) {
     if (!fs.existsSync(marker) || !fs.existsSync(path.join(root, "scripts", "start-lan-system.js"))) throw Error("Папка уже занята. Существующие данные не изменены.");
     return { reused: true };
   }
-  const read = options.download || download;
-  const { release, files } = validate(JSON.parse(await read(BASE + "latest.json", 200000)));
+  if (options.sourceDirectory !== undefined && (typeof options.sourceDirectory !== "string" || !options.sourceDirectory.trim())) throw Error("Не указана папка локального комплекта АИС.");
+  const source = options.sourceDirectory === undefined ? null : path.resolve(options.sourceDirectory);
+  // A selected local bundle is authoritative: missing/corrupt files never
+  // trigger an online fallback or combine releases from different sources.
+  const read = source ? (relative, limit) => readLocalFile(source, relative, limit)
+    : (relative, limit) => (options.download || download)(BASE + relative, limit);
+  const manifest = await read("latest.json", 200000);
+  let envelope;
+  try { envelope = JSON.parse(manifest); } catch { throw Error("Некорректное описание установки."); }
+  const { release, files } = validate(envelope);
   const parent = path.dirname(root);
   fs.mkdirSync(parent, { recursive: true });
   const stage = fs.mkdtempSync(path.join(parent, "ais-install-"));
@@ -74,7 +108,7 @@ async function install(root, options = {}) {
     // Wait for every worker before cleaning up a failed stage.
     const workers = await Promise.allSettled(Array.from({ length: 4 }, async () => {
       for (let i; (i = next++) < files.length;) {
-        const file = files[i], bytes = await read(BASE + "files/" + file.sha256 + ".bin", file.size);
+        const file = files[i], bytes = await read("files/" + file.sha256 + ".bin", file.size);
         if (bytes.length !== file.size || hash(bytes) !== file.sha256) throw Error("Контрольная сумма не совпала: " + file.path);
         const target = path.join(stage, file.path);
         fs.mkdirSync(path.dirname(target), { recursive: true });
@@ -96,7 +130,7 @@ async function install(root, options = {}) {
   }
 }
 
-if (require.main === module) install(process.argv[2], { progress: (done, total) => console.log(`Файлы АИС: ${done} из ${total}`) })
+if (require.main === module) install(process.argv[2], { sourceDirectory: process.argv[3], progress: (done, total) => console.log(`Файлы АИС: ${done} из ${total}`) })
   .then(result => console.log(result.reused ? "Установленная копия АИС найдена." : `АИС ${result.version} загружена и проверена.`))
   .catch(error => { console.error(error.message); process.exitCode = 1; });
 module.exports = { validate, download, install, assertLocalDirectory };
