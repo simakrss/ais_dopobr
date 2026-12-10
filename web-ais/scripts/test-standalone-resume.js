@@ -8,7 +8,7 @@ const temp = fs.mkdtempSync(path.join(os.tmpdir(), "ais-resume-"));
 const quote = value => "'" + value.replace(/'/g, "''") + "'";
 try {
   const localAppData = path.join(temp, "Установка 'АИС' & документы");
-  const fixture = path.join(localAppData, "AisDopobrLocal");
+  const fixture = path.join(localAppData, "AIS");
   fs.mkdirSync(fixture, { recursive: true });
   // A harmless stand-in for the signed installer; no services, reboot or real Startup writes.
   const stub = path.join(fixture, "installer.ps1");
@@ -57,7 +57,7 @@ Clear-InstallationResume
 if ((Test-Path -LiteralPath $resumeShortcutPath) -or (Test-Path -LiteralPath $resumeStatePath) -or -not (Test-Path -LiteralPath $unrelated)) { throw 'Cleanup removed unrelated Startup or left our entry' }
 Register-InstallationResume ${quote(stub)}
 $command=Get-InstallationResumeCommand
-$command=$command.Replace("([Environment]::GetFolderPath('LocalApplicationData'))", ${quote("(" + quote(localAppData) + ")")})
+# The resume launcher resolves its own directory, not LocalAppData or today's drive preference.
 $command=$command.Replace("([Environment]::GetFolderPath('Startup'))", ${quote("(" + quote(path.join(fixture, "Startup")) + ")")})
 # Execute the saved shortcut arguments, including Cyrillic, spaces, apostrophe and &.
 # Replace only the error dialog in this noninteractive test harness.

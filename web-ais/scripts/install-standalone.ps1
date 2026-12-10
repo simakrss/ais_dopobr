@@ -8,7 +8,18 @@ $utf8 = New-Object Text.UTF8Encoding($false)
 [Console]::OutputEncoding = $utf8
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 $cloudUrl = "https://edu-plus.ru/lms/"
-$installBase = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'AisDopobrLocal'
+function Get-StandaloneInstallBase($Drives = [IO.DriveInfo]::GetDrives(), [string]$SystemDirectory = [Environment]::SystemDirectory) {
+  # Runtime caches and logs must not live beside a BAT copied into a cloud folder.
+  # Prefer a separate data disk; computers without D: use the Windows disk.
+  $systemDrive = [IO.Path]::GetPathRoot($SystemDirectory)
+  foreach ($root in @('D:\', $systemDrive) | Select-Object -Unique) {
+    $drive = $Drives | Where-Object { $_.Name -ieq $root -and $_.DriveType -eq [IO.DriveType]::Fixed -and $_.IsReady } | Select-Object -First 1
+    if ($drive) { return [IO.Path]::Combine($root, 'AIS') }
+  }
+  throw 'Не найден локальный диск для отдельной папки АИС. Общая АИС доступна на https://edu-plus.ru/lms/.'
+}
+# Resume from the exact directory registered before reboot, even if drive availability changes.
+$installBase = if ($Resume) { $PSScriptRoot } else { Get-StandaloneInstallBase }
 $publisherPin = 'FAB72DC25B08084C8E7D2782D65D3ECF0A1D7ABDEB36A91790641D515DA26EC2'
 $resumeScriptPath = Join-Path $installBase 'resume-install.ps1'
 $resumeLauncherPath = Join-Path $installBase 'resume-launcher.ps1'
@@ -112,7 +123,7 @@ function Get-InstallationResumeCommand {
   # Consume the shortcut, then check Authenticode AND the pinned publisher.
   $command = @'
 $ErrorActionPreference = 'Stop'
-$directory = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'AisDopobrLocal'
+$directory = $PSScriptRoot
 $shortcut = Join-Path ([Environment]::GetFolderPath('Startup')) 'АИС — продолжение установки.lnk'
 try {
   if (Test-Path -LiteralPath $shortcut) { Remove-Item -LiteralPath $shortcut -Force }
@@ -266,7 +277,16 @@ function Find-ExistingRoot {
       if ($candidate -and (Test-Path -LiteralPath (Join-Path $candidate 'scripts\bootstrap-local-system.ps1'))) { return [string]$candidate }
     }
   }
-  if (Test-Path -LiteralPath (Join-Path $appRoot '.runtime\standalone-install.json')) { return $appRoot }
+  # Keep existing standalone installations usable; changing defaults must not create
+  # a second server or discard an interrupted installation from an earlier release.
+  $candidates = @(
+    $appRoot,
+    (Join-Path ([IO.Path]::GetPathRoot([Environment]::SystemDirectory)) 'AIS\web-ais'),
+    (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'AisDopobrLocal\web-ais')
+  )
+  foreach ($candidate in $candidates | Select-Object -Unique) {
+    if (Test-Path -LiteralPath (Join-Path $candidate '.runtime\standalone-install.json')) { return $candidate }
+  }
   return ''
 }
 function Import-DockerPath {
@@ -348,6 +368,7 @@ try {
       try { $code = Run-Process $node @($helperPath, $appRoot) } finally { Remove-Item -LiteralPath $helperPath -Force }
       if ($code -ne 0) { throw 'Не удалось установить проверенный пакет АИС.' }
     }
+    Step ("Рабочая папка АИС: $appRoot")
     Step 'Подготовка Docker и WSL. При необходимости Windows запросит разрешение администратора.'
     Step 'Установка Docker означает принятие условий https://www.docker.com/legal/docker-subscription-service-agreement/ .'
     # Use the preparer from THIS signed installer, including after a failed older install.

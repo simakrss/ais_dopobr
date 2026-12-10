@@ -377,7 +377,16 @@ function Ensure-ServiceDriveMapping([string]$Drive, [string]$Target) {
   if (-not $logicalDisk -or [int]$logicalDisk.DriveType -ne 3) {
     throw "Для служебного диска разрешена только локальная папка NTFS: $targetPath"
   }
-  $existing = @(& subst.exe 2>$null) | Where-Object { $_ -match "^$([regex]::Escape($driveName))\\:\s*=>\s*" } | Select-Object -First 1
+  # SUBST emits the Windows ANSI code page even when this worker uses UTF-8 logs.
+  # Capture with the system code page in Windows PowerShell, then restore logging.
+  $previousOutputEncoding = [Console]::OutputEncoding
+  try {
+    [Console]::OutputEncoding = [Text.Encoding]::Default
+    $driveMappings = @(& subst.exe 2>$null)
+  } finally {
+    [Console]::OutputEncoding = $previousOutputEncoding
+  }
+  $existing = $driveMappings | Where-Object { $_ -match "^$([regex]::Escape($driveName))\\:\s*=>\s*" } | Select-Object -First 1
   if ($existing) {
     $existingTarget = ([regex]::Replace([string]$existing, '^\S+\s*=>\s*', '')).Trim()
     if ([IO.Path]::GetFullPath($existingTarget).TrimEnd('\') -ine $targetPath.TrimEnd('\')) {
@@ -439,7 +448,9 @@ $componentUpdatePath = Join-Path $programDataRoot 'signed-msi-status.json'
 if (Test-Path -LiteralPath $componentUpdatePath) {
   try { $componentUpdate = Get-Content -LiteralPath $componentUpdatePath -Raw | ConvertFrom-Json } catch { }
 }
-if ($componentUpdate -and (
+if (-not (Test-Path -LiteralPath (Join-Path (Split-Path -Parent $resolvedAppRoot) '.git'))) {
+  Write-ServiceStep 'Рабочая установка без Git: обновления устанавливаются штатным механизмом подписанных пакетов.'
+} elseif ($componentUpdate -and (
     ($componentUpdate.phase -eq 'installing' -and $componentUpdate.updatedAt -gt ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - 180000)) -or
     ($componentUpdate.PSObject.Properties['completedAt'] -and $componentUpdate.completedAt -gt ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - 180000)))) {
   Write-ServiceStep 'Запускается подписанный выпуск: повторное изменение файлов через Git/FTP отложено.'

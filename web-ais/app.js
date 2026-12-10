@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.658",
-    releasedAt: "2026-12-06"
+    version: "1.7.659",
+    releasedAt: "2026-12-10"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.659",
+      releasedAt: "2026-12-10",
+      changes: ["Новые установки используют отдельную папку D:\\AIS (при отсутствии локального диска D — AIS на системном диске), вне папки запуска и облачной синхронизации. Продолжение установки после перезагрузки сохраняет выбранную папку. Исправлен запуск службы при подключении диска документов к папке с русским именем."]
+    },
     {
       version: "1.7.658",
       releasedAt: "2026-12-06",
