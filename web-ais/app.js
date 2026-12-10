@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.660",
+    version: "1.7.661",
     releasedAt: "2026-12-10"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.661",
+      releasedAt: "2026-12-10",
+      changes: ["В предпросмотре PDF можно листать страницы колесиком мыши: после нижнего края открывается следующая страница, после верхнего — предыдущая. Прокрутка внутри увеличенной страницы сохраняется; быстрые движения колесика не ставят переходы в очередь."]
+    },
     {
       version: "1.7.660",
       releasedAt: "2026-12-10",
@@ -57575,7 +57580,7 @@ MAX - https://bizvmax.ru/zifra_plus
           }
           const pdfBlob = await response.blob();
           if (!pdfBlob.size) throw new Error("PDF-файл пуст.");
-          await import(new URL("pdf-preview.js?v=20260924-file-pdf-v2", APP_BASE_URL).href);
+          await import(new URL("pdf-preview.js?v=20261210-preview-wheel", APP_BASE_URL).href);
           if (
             requestToken !== previewRequestToken
             || selectedEntryPath !== entry.path
@@ -75093,7 +75098,7 @@ MAX - https://bizvmax.ru/zifra_plus
   async function requestGeneratedDocumentPreview(generationRequest, processingOrigin, generationTaskId = "") {
     // Load the renderer while the server is generating; never delay the document request.
     if (typeof window !== "undefined" && typeof APP_BASE_URL !== "undefined") {
-      import(new URL("pdf-preview.js?v=20260924-file-pdf-v2", APP_BASE_URL).href)
+      import(new URL("pdf-preview.js?v=20261210-preview-wheel", APP_BASE_URL).href)
         .then(() => window.AisPdfPreview.preload(APP_BASE_URL.href)).catch(() => null);
     }
     return fetchWithTimeout(documentProcessingApiUrl(
@@ -75445,7 +75450,7 @@ MAX - https://bizvmax.ru/zifra_plus
         pdfViewer?.destroy(); pdfViewer = null;
         pdfHost.hidden = false;
         try {
-          await import(new URL("pdf-preview.js?v=20260924-file-pdf-v2", APP_BASE_URL).href);
+          await import(new URL("pdf-preview.js?v=20261210-preview-wheel", APP_BASE_URL).href);
           if (settled || current !== pdfViewerSequence) return;
           pdfViewer = window.AisPdfPreview.mount(pdfHost, previewBlob, {fileName, baseUrl: APP_BASE_URL.href});
         } catch {

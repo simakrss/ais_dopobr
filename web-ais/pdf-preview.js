@@ -10,6 +10,7 @@
     let closed = false, loading = null, pdf = null, renderTask = null, sequence = 0, pageNumber = 1, zoom = 1;
     let rotation = 0;
     let running = false, rerender = false;
+    let pageScrollEdge = null, wheelDistance = 0, wheelDirection = 0, lastWheelAt = 0, wheelReadyAt = 0;
     host.dataset.pdfState = "loading";
     const url = URL.createObjectURL(new Blob([blob], {type: "application/pdf"}));
     host.innerHTML = `<div class="pdf-preview-toolbar" role="toolbar" aria-label="Просмотр PDF">
@@ -28,6 +29,7 @@
     host.querySelector("[data-pdf-open]").href = url;
     const download = host.querySelector("[data-pdf-download]"); download.href = url; download.download = fileName.replace(/\.(?:docx|pdf)$/i, "") + ".pdf";
     function controls() { prev.disabled = !pdf || pageNumber <= 1; next.disabled = !pdf || pageNumber >= pdf.numPages; }
+    function resetWheel() { wheelDistance = 0; wheelDirection = 0; lastWheelAt = 0; }
     controls();
     function error(message) {
       if (closed) return;
@@ -37,6 +39,7 @@
     }
     async function render() {
       if (closed || !pdf) return;
+      resetWheel();
       if (running) { rerender = true; sequence++; renderTask?.cancel(); return; }
       running = true;
       do {
@@ -58,6 +61,11 @@
           await renderTask.promise;
           if (!closed && current === sequence) {
             label.textContent = `${number} / ${pdf.numPages}`; status.hidden = true;
+            // Apply after the new page has its final height (and the status is hidden).
+            if (pageScrollEdge !== null) {
+              scroll.scrollTop = pageScrollEdge === "end" ? scroll.scrollHeight : 0;
+              pageScrollEdge = null;
+            }
             host.dataset.pdfState = "ready";
             onRender();
           }
@@ -67,8 +75,36 @@
       } while (rerender && !closed);
       running = false;
     }
-    prev.onclick = () => { if (pdf && pageNumber > 1) { pageNumber--; scroll.scrollTop = 0; render(); } };
-    next.onclick = () => { if (pdf && pageNumber < pdf.numPages) { pageNumber++; scroll.scrollTop = 0; render(); } };
+    function changePage(number, edge = "start") {
+      if (closed || !pdf || number < 1 || number > pdf.numPages || number === pageNumber) return;
+      pageNumber = number; pageScrollEdge = edge; render();
+    }
+    prev.onclick = () => changePage(pageNumber - 1);
+    next.onclick = () => changePage(pageNumber + 1);
+    function onWheel(event) {
+      // Keep browser zoom and horizontal/modified gestures available.
+      if (closed || event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey
+        || !event.deltaY || Math.abs(event.deltaX) >= Math.abs(event.deltaY)) { resetWheel(); return; }
+      if (!pdf || running || host.dataset.pdfState !== "ready") { event.preventDefault(); resetWheel(); return; }
+      const direction = Math.sign(event.deltaY);
+      const atEdge = direction > 0
+        ? scroll.scrollTop >= scroll.scrollHeight - scroll.clientHeight - 1
+        : scroll.scrollTop <= 1;
+      // Let the browser scroll the current page; turn only on a subsequent event at its edge.
+      if (!atEdge) { resetWheel(); return; }
+      event.preventDefault();
+      const now = performance.now();
+      if (now < wheelReadyAt || (direction < 0 ? pageNumber <= 1 : pageNumber >= pdf.numPages)) { resetWheel(); return; }
+      if (direction !== wheelDirection || now - lastWheelAt > 180) wheelDistance = 0;
+      wheelDirection = direction; lastWheelAt = now;
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? scroll.clientHeight : 1;
+      wheelDistance += Math.abs(event.deltaY) * unit;
+      if (wheelDistance < 40) return;
+      // A wheel burst must not queue pages while PDF.js is painting the next canvas.
+      wheelReadyAt = now + 300;
+      changePage(pageNumber + direction, direction < 0 ? "end" : "start");
+    }
+    scroll.addEventListener("wheel", onWheel, { passive: false });
     host.querySelector("[data-pdf-minus]").onclick = () => { zoom = Math.max(0.75, zoom - 0.25); render(); };
     host.querySelector("[data-pdf-plus]").onclick = () => { zoom = Math.min(3, zoom + 0.25); render(); };
     let width = 0;
@@ -96,6 +132,7 @@
       render();
     }, destroy() {
       if (closed) return; closed = true; sequence++; observer?.disconnect(); renderTask?.cancel();
+      scroll.removeEventListener("wheel", onWheel); resetWheel();
       loading?.destroy().catch(() => {}); canvas.width = canvas.height = 0;
       // Let a user-initiated new tab/download consume its blob before releasing it.
       setTimeout(() => URL.revokeObjectURL(url), 60000);
