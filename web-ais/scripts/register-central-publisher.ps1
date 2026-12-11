@@ -6,7 +6,7 @@ param(
   [Parameter(Mandatory=$true)][string]$LocalRoot,
   [Parameter(Mandatory=$true)][string]$NodePath,
   [string]$Branch = 'codex/harden-static-serving',
-  [ValidatePattern('^(?:vh[0-9]+\.timeweb\.ru)?$')][string]$FtpServer = '',
+  [ValidatePattern('\A(?:(?:vh[0-9]+|bitrix426)\.timeweb\.ru)?\z')][string]$FtpServer = '',
   [switch]$AtStartup
 )
 Set-StrictMode -Version Latest

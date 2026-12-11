@@ -13,8 +13,13 @@ assert.equal(publisher.psQuote("a' $(command)"), "'a'' $(command)'");
 const config = {repository:"https://github.com/simakrss/ais_dopobr.git",branch:"codex/harden-static-serving",checkout:path.resolve("central-checkout")};
 for (const key of ["git","node","powershell","profileDirectory","signingKeyPath","stateDirectory","localRoot"]) config[key]=path.resolve("fixture",key);
 assert.equal(publisher.validateConfig(config),config);
-assert.equal(publisher.validateConfig({...config,ftpServer:"vh486.timeweb.ru"}).ftpServer,"vh486.timeweb.ru");
-for(const ftpServer of ["ftp://vh486.timeweb.ru","evil.test","vh486.timeweb.ru/other","vh486.timeweb.ru; command","vh486.timeweb.ru.evil.test"]) assert.throws(()=>publisher.validateConfig({...config,ftpServer}));
+const acceptedFtpServers = ["", "vh458.timeweb.ru", "vh486.timeweb.ru", "bitrix426.timeweb.ru"];
+const rejectedFtpServers = ["ftp://bitrix426.timeweb.ru", "evil.test", "bitrix426.timeweb.ru/other", "bitrix426.timeweb.ru; command",
+  "bitrix426.timeweb.ru.evil.test", "user@bitrix426.timeweb.ru", "bitrix426.timeweb.ru:21", "bitrix426.timeweb.ru#x",
+  "bitrix426.timeweb.ru?x", " bitrix426.timeweb.ru", "bitrix426.timeweb.ru\n", "bitrix426.timeweb.ru\r\n", "bitrix427.timeweb.ru",
+  "ftp://vh486.timeweb.ru", "vh486.timeweb.ru/other", "vh486.timeweb.ru.evil.test", "vh486.timeweb.ru\n"];
+for (const ftpServer of acceptedFtpServers) assert.equal(publisher.validateConfig({...config,ftpServer}).ftpServer,ftpServer);
+for (const ftpServer of rejectedFtpServers) assert.throws(()=>publisher.validateConfig({...config,ftpServer}));
 for(const changes of [{repository:"https://example.test/fork.git"},{branch:"../other"},{branch:"x; command"},{checkout:config.localRoot},{signingKeyPath:"relative.pem"}]) assert.throws(()=>publisher.validateConfig({...config,...changes}));
 assert.throws(()=>publisher.validateConfig({...config,startupMode:true,localRoot:"\\\\server\\share\\app"}));
 
@@ -45,6 +50,26 @@ const quote=publisher.psQuote;
 try {
   const script=`
     $ErrorActionPreference='Stop'
+    # Exercise the actual parameter declarations without invoking registration or a real FTP profile.
+    $hostCases = @'
+${JSON.stringify({accepted:acceptedFtpServers,rejected:rejectedFtpServers})}
+'@ | ConvertFrom-Json
+    foreach ($scriptName in @('deploy-lms.ps1','register-central-publisher.ps1')) {
+      $tokens=$null; $parseErrors=$null
+      $ast=[Management.Automation.Language.Parser]::ParseFile((Join-Path ${quote(__dirname)} $scriptName),[ref]$tokens,[ref]$parseErrors)
+      if($parseErrors.Count){throw ('Invalid PowerShell syntax: '+$scriptName)}
+      $parameter=$ast.ParamBlock.Parameters|Where-Object {$_.Name.VariablePath.UserPath -eq 'FtpServer'}
+      if(-not $parameter){throw ('Missing FtpServer parameter: '+$scriptName)}
+      $bind=[scriptblock]::Create('param('+$parameter.Extent.Text+'); $FtpServer')
+      foreach ($hostName in $hostCases.accepted) {
+        if((& $bind -FtpServer $hostName) -cne $hostName){throw ('Approved host rejected by '+$scriptName)}
+      }
+      foreach ($hostName in $hostCases.rejected) {
+        $rejected=$false; try{& $bind -FtpServer $hostName|Out-Null}catch{$rejected=$true}
+        if(-not $rejected){throw ('Unapproved host accepted by '+$scriptName)}
+      }
+    }
+    Write-Output 'FTP host validation: manual deploy, task registration and central publisher accept bitrix426 and reject credentials, ports, paths and trailing data.'
     . ${quote(path.join(__dirname,"publisher-startup.ps1"))}
     $definition=New-AisPublisherTaskDefinition -User ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -PowerShell "$env:WINDIR\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Launcher ${quote(path.join(temp,"run.ps1"))} -WorkingDirectory ${quote(temp)} -AtStartup
     if ([string]$definition.Principal.LogonType -ne 'S4U' -or [string]$definition.Principal.RunLevel -ne 'Limited') { throw 'Startup task must use a limited non-interactive user logon' }

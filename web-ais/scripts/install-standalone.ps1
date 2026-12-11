@@ -74,7 +74,8 @@ $close.SetBounds(523, 342, 120, 32); $close.Text = 'Закрыть'; $close.Enab
 $close.Add_Click({ $form.Close() })
 $diagnostics = New-Object Windows.Forms.Button
 $diagnostics.SetBounds(230, 342, 200, 32); $diagnostics.Text = 'Открыть журнал'; $diagnostics.Enabled = $false
-$diagnosticPath = Join-Path $installBase ('installation-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.log')
+$diagnosticDirectory = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'AisDopobrBootstrap\logs'
+$diagnosticPath = Join-Path $diagnosticDirectory ('installation-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff') + '-' + $PID + '.log')
 $diagnostics.Add_Click({ if (Test-Path -LiteralPath $diagnosticPath) { Start-Process notepad.exe -ArgumentList (Quote-Argument $diagnosticPath) } })
 $form.Controls.AddRange(@($label, $bar, $log, $open, $diagnostics, $close))
 $script:restartNeeded = $false
@@ -82,7 +83,9 @@ $script:lastProcessLine = ''
 $script:working = $true
 $script:exiting = $false
 $script:worker = $null
-$form.Add_FormClosing({ param($sender, $event) if ($script:working) { $event.Cancel = $true; $form.Hide() } })
+# Before the tray exists, hiding this form leaves an invisible installer running.
+# Minimize is available, but closing a busy installer must keep progress visible.
+$form.Add_FormClosing({ param($sender, $event) if ($script:working) { $event.Cancel = $true } })
 $clock = [Diagnostics.Stopwatch]::StartNew()
 $script:tray = $null
 
@@ -94,7 +97,7 @@ function Step([string]$Text) {
   $label.Text = $Text
   if ($log.TextLength -gt 30000) { $log.Text = $log.Text.Substring($log.TextLength - 15000) }
   $log.AppendText($Text + "`r`n")
-  if (Test-Path -LiteralPath $installBase -PathType Container) {
+  if (Test-Path -LiteralPath $diagnosticDirectory -PathType Container) {
     try { [IO.File]::AppendAllText($diagnosticPath, $Text + "`r`n", $utf8); $diagnostics.Enabled = $true } catch { }
   }
   Update-Ui
@@ -144,7 +147,27 @@ function Set-InstallDirectory([string]$Directory) {
   $script:resumeScriptPath = Join-Path $Directory 'resume-install.ps1'
   $script:resumeLauncherPath = Join-Path $Directory 'resume-launcher.ps1'
   $script:resumeStatePath = Join-Path $Directory 'resume-install.json'
-  $script:diagnosticPath = Join-Path $Directory ('installation-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.log')
+}
+
+function Initialize-InstallationDiagnostics {
+  Assert-LocalPath $diagnosticPath
+  [void][IO.Directory]::CreateDirectory($diagnosticDirectory)
+  [IO.File]::WriteAllText($diagnosticPath, ('Запуск установки АИС. Журнал: ' + $diagnosticPath + "`r`n"), $utf8)
+  $diagnostics.Enabled = $true
+}
+
+function Initialize-InstallDirectory {
+  Assert-LocalPath $installBase
+  try {
+    [void][IO.Directory]::CreateDirectory($installBase)
+    # Check write access before starting downloads, without leaving a probe file.
+    $probePath = Join-Path $installBase ('ais-write-check-' + [Guid]::NewGuid().ToString('N') + '.tmp')
+    $probe = New-Object IO.FileStream($probePath, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None, 1, [IO.FileOptions]::DeleteOnClose)
+    $probe.Dispose()
+  } catch {
+    throw ("Не удалось создать папку АИС или записать в неё: $installBase. $($_.Exception.Message) Выберите доступную локальную папку при повторном запуске.")
+  }
+  Step ("Папка установки создана и доступна для записи: $installBase")
 }
 
 function Select-InstallDirectory([string]$DefaultDirectory) {
@@ -187,7 +210,7 @@ function Select-InstallDirectory([string]$DefaultDirectory) {
   $dialog.AcceptButton = $continue; $dialog.CancelButton = $cancel
   $dialog.Controls.AddRange(@($caption, $pathBox, $browse, $hint, $continue, $cancel))
   try {
-    if ($dialog.ShowDialog() -eq [Windows.Forms.DialogResult]::OK) { return [string]$dialog.Tag }
+    if ($dialog.ShowDialog($form) -eq [Windows.Forms.DialogResult]::OK) { return [string]$dialog.Tag }
     return $null
   } finally { $dialog.Dispose() }
 }
@@ -448,6 +471,9 @@ function Add-ClientTray {
 $exitCode = 0
 $cancelled = $false
 try {
+  Initialize-InstallationDiagnostics
+  $form.Show(); Update-Ui
+  Step ("Проверка компьютера. Журнал: $diagnosticPath")
   $health = Get-LocalHealth
   if ($health -and $health.appServerAvailable -and $health.ocrAvailable -and $health.documentEditingAvailable) {
     Clear-InstallationResume
@@ -462,14 +488,14 @@ try {
       $selectedDirectory = Select-InstallDirectory $installBase
       if (-not $selectedDirectory) { $cancelled = $true; throw [OperationCanceledException]::new('Установка отменена.') }
       Set-InstallDirectory $selectedDirectory
+      Step ("Выбрана папка установки: $installBase")
     } elseif ($existing -and -not $registeredService -and -not $Resume) {
       Set-InstallDirectory (Split-Path -Parent $existing)
     }
     Clear-InstallationResume
     $form.Show(); Update-Ui
     if ($Resume) { Step 'Продолжение установки после перезагрузки Windows…' }
-    Assert-LocalPath $installBase
-    [void][IO.Directory]::CreateDirectory($installBase)
+    Initialize-InstallDirectory
     $os = Get-CimInstance Win32_OperatingSystem
     Step ("Windows: $($os.Caption), сборка $($os.BuildNumber). Журнал: $diagnosticPath")
     $node = Get-Node

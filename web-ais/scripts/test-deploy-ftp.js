@@ -9,7 +9,7 @@ const path = require("node:path");
 const fs = require("node:fs"), vm = require("node:vm");
 const { createPublisher, createBridge } = require("./ftp-publisher");
 
-const init = { op: "init", server: "vh486.timeweb.ru", user: "fixture-user", password: "fixture-secret", localRoot: "D:/Jupiter/fixture/Тест" };
+const init = { op: "init", server: "bitrix426.timeweb.ru", user: "fixture-user", password: "fixture-secret", localRoot: "D:/Jupiter/fixture/Тест" };
 function fixture(responder = request => request.action === "read" ? { ok: true, base64: Buffer.from("\ufeffАИС").toString("base64") } : { ok: true, value: 42 }) {
   const calls = []; let created = 0, closed = 0;
   const publisher = createPublisher({ makeBridge() { created++; return {

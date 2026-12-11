@@ -10,7 +10,7 @@ param(
   # Locate the existing local FTP shortcut without copying or exposing its secrets.
   [string]$ProfileDirectory = "",
   # Use only the host confirmed in the Timeweb panel after an account migration.
-  [ValidatePattern('^(?:vh[0-9]+\.timeweb\.ru)?$')][string]$FtpServer = "",
+  [ValidatePattern('\A(?:(?:vh[0-9]+|bitrix426)\.timeweb\.ru)?\z')][string]$FtpServer = "",
   # Existing private key may live in the desktop application's redirected LocalAppData.
   [string]$SigningKeyPath = "",
   [switch]$Unattended,

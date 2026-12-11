@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.661",
-    releasedAt: "2026-12-10"
+    version: "1.7.662",
+    releasedAt: "2026-12-11"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.662",
+      releasedAt: "2026-12-11",
+      changes: ["Установщик проверяет создание и запись в выбранную папку до загрузки компонентов, сохраняет ранний журнал и показывает ошибку вместо скрытой работы. Окно подготовки не исчезает во время установки, терминал запуска закрывается. Публикация переведена на новый FTP-сервер Timeweb bitrix426."]
+    },
     {
       version: "1.7.661",
       releasedAt: "2026-12-10",

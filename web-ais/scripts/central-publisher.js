@@ -18,7 +18,7 @@ function compareVersions(a, b) {
   return 0;
 }
 function validateConfig(config) {
-  if (config.ftpServer && !/^vh[0-9]+\.timeweb\.ru$/.test(config.ftpServer)) throw Error("Unapproved FTP server override.");
+  if (config.ftpServer && !/^(?:vh[0-9]+|bitrix426)\.timeweb\.ru(?![\s\S])/.test(config.ftpServer)) throw Error("Unapproved FTP server override.");
   if (config.repository !== REPOSITORY || !/^[a-zA-Z0-9][a-zA-Z0-9_/-]{0,160}$/.test(config.branch || "") || config.branch.includes("..")) throw Error("Unapproved repository or branch.");
   for (const key of ["checkout", "git", "node", "powershell", "profileDirectory", "signingKeyPath", "stateDirectory", "localRoot"]) {
     if (!path.isAbsolute(config[key] || "")) throw Error("Missing absolute publisher path: " + key);
