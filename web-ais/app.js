@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.662",
-    releasedAt: "2026-12-11"
+    version: "1.7.663",
+    releasedAt: "2026-12-14"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.663",
+      releasedAt: "2026-12-14",
+      changes: ["После переноса MySQL на bitrix426 локальная АИС проверяет новую базу и восстанавливает синхронизацию данных и компоновки. Очередь изменений сохраняется при подтверждённом переносе той же базы."]
+    },
     {
       version: "1.7.662",
       releasedAt: "2026-12-11",

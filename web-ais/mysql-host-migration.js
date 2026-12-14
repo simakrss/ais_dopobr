@@ -4,7 +4,8 @@
 // Add confirmed moves here before publishing the next release. Never infer a
 // database destination from DNS failures, FTP settings or an unsigned response.
 const MOVES = Object.freeze([
-  Object.freeze({ from: "vh458.timeweb.ru", to: "vh486.timeweb.ru" })
+  Object.freeze({ from: "vh458.timeweb.ru", to: "vh486.timeweb.ru" }),
+  Object.freeze({ from: "vh486.timeweb.ru", to: "bitrix426.timeweb.ru" })
 ]);
 const CONNECTION_FIELDS = Object.freeze([
   "studentApplicationsMySqlConnectionString", "sharedRecordLocksMySqlConnectionString",
@@ -103,11 +104,21 @@ async function probe(mysql, candidate, stateKey = "main") {
       const [rows] = await connection.query({ sql: "SELECT revision FROM ais_shared_state_meta WHERE state_key = ?", timeout: 2500 }, [stateKey]);
       if (!rows.length || Number(rows[0].revision) < 1) throw Error("MYSQL_HOST_SHARED_STATE_MISSING");
       await connection.query({ sql: "SELECT 1 FROM ais_auth_roles LIMIT 1", timeout: 2500 });
+      return Number(rows[0].revision);
     }
   } finally {
     // Close even after a timeout; no new pool or schema is created by a probe.
     connection?.destroy();
   }
+}
+
+// Never replay full snapshots or a queue from a different database on a new host.
+function canCarryQueue(candidate, pending, backendId) {
+  return candidate.shared && candidate.from !== candidate.to && destination(candidate.from) === candidate.to
+    && Boolean(backendId) && pending.backendId === backendId
+    && Number.isSafeInteger(candidate.verifiedRevision) && candidate.verifiedRevision > 0
+    && candidate.verifiedRevision >= Number(pending.operations[0]?.baseRevision)
+    && pending.operations.every(op => op.patch && !op.data);
 }
 
 function unchanged(snapshot, current) {
@@ -131,8 +142,10 @@ function createMigrator(hooks) {
       for (let offset = 0; offset < candidates.length; offset += 2) {
         await Promise.all(candidates.slice(offset, offset + 2).map(async candidate => {
           try {
-            if (candidate.shared && await hooks.hasPendingChanges()) throw Error("MYSQL_HOST_PENDING_CHANGES");
-            await hooks.probe(candidate);
+            const pending = candidate.shared && await hooks.hasPendingChanges();
+            if (pending && !hooks.canCarryQueue) throw Error("MYSQL_HOST_PENDING_CHANGES");
+            candidate.verifiedRevision = await hooks.probe(candidate);
+            if (pending && !await hooks.canCarryQueue(candidate)) throw Error("MYSQL_HOST_PENDING_CHANGES");
             verified.push(candidate);
           } catch (error) {
             hooks.report?.({ field: candidate.key, from: candidate.from, to: candidate.to,
@@ -157,4 +170,4 @@ function createMigrator(hooks) {
 }
 
 module.exports = { MOVES, CONNECTION_FIELDS, ENV_FIELDS, SETTINGS_FIELDS, destination,
-  parseConnection, moveConnection, sharedSource, plan, probe, unchanged, createMigrator };
+  parseConnection, moveConnection, sharedSource, plan, probe, canCarryQueue, unchanged, createMigrator };

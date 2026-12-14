@@ -2,7 +2,7 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs"), path = require("node:path"), vm = require("node:vm");
 const migration = require("../mysql-host-migration.js");
-const OLD = "vh458.timeweb.ru", NEW = "vh486.timeweb.ru";
+const OLD = "vh458.timeweb.ru", NEW = "bitrix426.timeweb.ru";
 const connection = `Driver={MySQL};Server={${OLD}};Port=3306;Database={fixture};Uid={fixture};Pwd={a;Server=${OLD};z};SslMode=Required`;
 const target = connection.replace(`Server={${OLD}}`, `Server={${NEW}}`);
 
@@ -48,6 +48,17 @@ function fixture(settings = { studentApplicationsMySqlConnectionString: connecti
   busy.hooks.idle = async () => true; await busy.migrator.run(); assert.equal(busy.commits, 1, "Busy windows do not consume retry interval");
   const pending = fixture(undefined, { hasPendingChanges: async () => true });
   await pending.migrator.run(); assert.equal(pending.commits, 0); assert.equal(pending.calls, 0, "Do not move an offline queue to another backend");
+
+  assert.equal(migration.destination("vh486.timeweb.ru"), NEW);
+  const queue = { backendId: "old", operations: [{ baseRevision: 10, patch: { meta: { test: true } } }] };
+  const safe = fixture(undefined, { hasPendingChanges: async () => true, probe: async () => 11,
+    canCarryQueue: candidate => migration.canCarryQueue(candidate, queue, "old") });
+  assert.equal(await safe.migrator.run(), true);
+  const verified = { ...migration.plan({studentApplicationsMySqlConnectionString:connection})[0], verifiedRevision: 11 };
+  assert.equal(migration.canCarryQueue(verified, queue, "other"), false);
+  assert.equal(migration.canCarryQueue({...verified, verifiedRevision:9}, queue, "old"), false);
+  assert.equal(migration.canCarryQueue({...verified, to:"other.test"}, queue, "old"), false);
+  assert.equal(migration.canCarryQueue(verified, {...queue, operations:[{baseRevision:10,data:{}}]}, "old"), false);
 
   const raced = fixture();
   raced.hooks.probe = async () => { raced.state.studentApplicationsMySqlConnectionString = "Server=custom.example;Pwd=other"; };
@@ -108,6 +119,20 @@ function fixture(settings = { studentApplicationsMySqlConnectionString: connecti
   context.serverSettings = { ...snapshot }; disk = { ...snapshot, studentApplicationsMySqlConnectionString: "Server=changed" }; written = null;
   assert.equal(await context.commitLocalMySqlHostMigration(snapshot, {}, migration.plan(snapshot)), false);
   assert.equal(written, null, "Changed on-disk connection is preserved");
+
+  context.crypto = require("node:crypto");
+  context.SHARED_STATE_MYSQL_KEY = "main";
+  context.parseSharedRecordLocksMySqlConnectionString = migration.parseConnection;
+  context.getSharedRecordLocksMySqlConnectionString = () => context.serverSettings.studentApplicationsMySqlConnectionString;
+  vm.runInContext(source.match(/^function sharedApplicationStateMySqlBackendId\([^]*?^}/m)[0],context);
+  disk = { ...snapshot }; context.serverSettings = { ...snapshot };
+  queue.backendId = context.sharedApplicationStateMySqlBackendId();
+  context.readSharedApplicationStatePendingDocument = async () => queue;
+  assert.equal(await context.commitLocalMySqlHostMigration(snapshot, {}, [verified]), true);
+  context.serverSettings = JSON.parse(JSON.stringify(written));
+  assert.equal(context.sharedApplicationStateMySqlBackendId(), queue.backendId);
+  context.serverSettings.studentApplicationsMySqlConnectionString = target.replace("Database={fixture}", "Database={another}");
+  assert.notEqual(context.sharedApplicationStateMySqlBackendId(), queue.backendId);
 
   console.log("MySQL migration: host-only changes, custom/ambiguous settings, all connection forms, read-only probes, timeouts, retry, single flight, idle/offline guards and real atomic commit/CAS: OK");
 })().catch(error => { console.error(error); process.exitCode = 1; });

@@ -2572,11 +2572,20 @@ async function commitLocalMySqlHostMigration(snapshot, environment, verified) {
     // Re-read it, retain unrelated changes and never overwrite a new connection.
     const diskSettings = JSON.parse(await fs.readFile(SERVER_SETTINGS_PATH, "utf8"));
     if (!mysqlHostMigration.unchanged(snapshot, { ...serverSettings, ...diskSettings })) return false;
-    if (verified.some(candidate => candidate.shared)
-      && (await readSharedApplicationStatePendingDocument()).operations.length) return false;
+    const shared = verified.find(candidate => candidate.shared);
+    const pending = shared && await readSharedApplicationStatePendingDocument();
+    const carry = Boolean(pending?.operations.length);
+    if (carry && !mysqlHostMigration.canCarryQueue(shared, pending, sharedApplicationStateMySqlBackendId())) return false;
     if (!localMySqlHostMigrationIdle()) return false;
     const patch = Object.fromEntries(verified.filter(item => item.scope === "settings").map(item => [item.key, item.after]));
     const next = { ...serverSettings, ...diskSettings, ...patch };
+    // Persist continuity atomically. The queue survives a restart before the first flush.
+    if (shared) {
+      delete next.mysqlQueueMigration;
+      if (carry) next.mysqlQueueMigration = {
+        from: shared.from, to: shared.to, backendId: pending.backendId
+      };
+    }
     // A non-secret record suffices to undo a hostname-only change. Do not copy
     // credentials to the release, logs or an extra synchronized backup file.
     next.mysqlHostMigrations = [...(Array.isArray(next.mysqlHostMigrations) ? next.mysqlHostMigrations : []),
@@ -2613,6 +2622,8 @@ async function startLocalMySqlHostMigration() {
     settings: () => serverSettings,
     idle: localMySqlHostMigrationIdle,
     hasPendingChanges: async () => (await readSharedApplicationStatePendingDocument()).operations.length > 0,
+    canCarryQueue: async candidate => mysqlHostMigration.canCarryQueue(candidate,
+      await readSharedApplicationStatePendingDocument(), sharedApplicationStateMySqlBackendId()),
     probe: candidate => mysqlHostMigration.probe(require(MYSQL2_BUNDLE_PATH), candidate, SHARED_STATE_MYSQL_KEY),
     commit: commitLocalMySqlHostMigration,
     report: result => console.info("[MySQL host migration] " + JSON.stringify(result))
@@ -10972,7 +10983,11 @@ function sharedApplicationStateMySqlBackendId() {
     user: String(connection.uid || connection.user || connection.userid || "").trim(),
     stateKey: SHARED_STATE_MYSQL_KEY
   };
-  return crypto.createHash("sha256").update(JSON.stringify(identity)).digest("hex");
+  const hashIdentity = value => crypto.createHash("sha256").update(JSON.stringify(value)).digest("hex");
+  const move = serverSettings.mysqlQueueMigration;
+  if (move && move.to === identity.host && mysqlHostMigration.destination(move.from) === identity.host
+    && hashIdentity({ ...identity, host: move.from }) === move.backendId) return move.backendId;
+  return hashIdentity(identity);
 }
 
 function publicSharedRecordLocksMySqlSettings() {
