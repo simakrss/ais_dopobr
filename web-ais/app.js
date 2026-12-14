@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.663",
+    version: "1.7.664",
     releasedAt: "2026-12-14"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.664",
+      releasedAt: "2026-12-14",
+      changes: ["После автоматического обновления проверка адреса MySQL повторяется в промежутках между фоновыми заданиями."]
+    },
     {
       version: "1.7.663",
       releasedAt: "2026-12-14",

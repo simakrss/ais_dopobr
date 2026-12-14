@@ -2629,7 +2629,10 @@ async function startLocalMySqlHostMigration() {
     report: result => console.info("[MySQL host migration] " + JSON.stringify(result))
   });
   await checkLocalMySqlHostMigration();
-  const timer = setInterval(() => { void checkLocalMySqlHostMigration(); }, 60000);
+  // Startup can be blocked by the updater. A 60s timer then collides on every
+  // attempt with both minute jobs, which acquire the old pool during the probe.
+  // Check for idle gaps independently. Failed network probes still back off for 60s.
+  const timer = setInterval(() => { void checkLocalMySqlHostMigration(); }, 7300);
   timer.unref();
 }
 
