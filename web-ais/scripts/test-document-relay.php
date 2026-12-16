@@ -50,6 +50,14 @@ status($call('submit', $input), 503);
 ok($call('claim', array('worker' => $worker1, 'capabilities' => array('pdf'))));
 ok($call('claim', array('worker' => $worker2, 'capabilities' => array('pdf', 'ocr'))));
 check($call('health')['pdf'] === 2 && $call('health')['ocr'] === 1, 'Capability counts');
+// A healthy idle client must be visible to both health and submission.
+check($call('health', [], $now + 60)['pdf'] === 2, 'Idle clients still visible');
+check($call('health', [], $now + 90)['pdf'] === 2, 'Last valid heartbeat');
+check($call('health', [], $now + 91)['pdf'] === 0, 'Disconnected clients expire');
+$idle = array_merge($input, ['id' => str_repeat('9', 32)]);
+status($call('submit', $idle, $now + 91), 503);
+ok($call('submit', $idle, $now + 55));
+ok($call('cancel', ['id' => $idle['id'], 'owner' => $owner], $now + 55));
 $vitu_input = array_merge($input, array('id' => str_repeat('6', 32), 'kind' => 'vitu-emails'));
 $unavailable = $call('submit', $vitu_input);
 status($unavailable, 503); check(str_contains($unavailable->message, 'базой ВИТУ'), 'Actionable missing VITU worker error');

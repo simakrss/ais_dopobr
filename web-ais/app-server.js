@@ -37184,6 +37184,51 @@ function getDocumentRelayClient() {
   return documentRelayClientPromise;
 }
 
+// On hosting the CGI process can have no soffice binary and still convert
+// through the encrypted queue. Cache only capability flags outside public_html.
+async function hostedDocumentCapabilities() {
+  const file = path.resolve(SERVER_CODE_ROOT, "..", "data", "document-capabilities.json");
+  try {
+    const cached = JSON.parse(await fs.readFile(file, "utf8"));
+    const age = Date.now() - cached.checkedAt;
+    if (age >= 0 && age < 8000 && typeof cached.pdf === "boolean" && typeof cached.ocr === "boolean") {
+      return cached;
+    }
+  } catch { /* Missing or incomplete cache. */ }
+  let status;
+  try {
+    const client = await getDocumentRelayClient();
+    status = await client.call("health", {}, AbortSignal.timeout(1800));
+  } catch { return null; }
+  if (status?.ok !== true) return null;
+  const flags = {
+    checkedAt: Date.now(),
+    pdf: Number.isInteger(status.pdf) && status.pdf > 0,
+    ocr: Number.isInteger(status.ocr) && status.ocr > 0
+  };
+  const temp = file + "." + process.pid + ".tmp";
+  try {
+    await fs.writeFile(temp, JSON.stringify(flags), { mode: 0o600, flag: "wx" });
+    await fs.rename(temp, file);
+  } catch { await fs.unlink(temp).catch(() => {}); }
+  return flags;
+}
+
+async function documentServiceHealth(includeOcr) {
+  const hosted = isHostedDocumentRelayClient();
+  const [binary, localDocuments, relay, ocr] = await Promise.all([
+    resolveLibreOfficeBinary(),
+    getLocalSystemDocumentsAvailability().catch(() => ({ available: false })),
+    hosted ? hostedDocumentCapabilities() : null,
+    includeOcr && !hosted ? readOcrHealthPayload().catch(() => null) : null
+  ]);
+  return {
+    backend: binary ? "local" : relay?.pdf ? "site-queue" : null,
+    ocr: hosted ? Boolean(relay?.ocr) : Boolean(ocr && ocr.ok !== false),
+    localDocuments: Boolean(localDocuments.available)
+  };
+}
+
 async function runDocumentRelayOcr(operation, payload) {
   const result = await (await getDocumentRelayClient()).run("ocr", {operation, payload}, {signal: documentGenerationContext.getStore()?.signal});
   if (!result?.ok) throw new Error("Исполнитель не подтвердил распознавание документа.");
@@ -41436,10 +41481,7 @@ async function route(req, res) {
   }
   if (req.method === "GET" && req.url === "/api/health") {
     const includeRuntimeSecrets = requestHasConfiguredGatewaySecret(req);
-    const [highQualityPdfConverterBinary, localDocuments] = await Promise.all([
-      resolveLibreOfficeBinary(),
-      getLocalSystemDocumentsAvailability().catch(() => ({ available: false }))
-    ]);
+    const services = await documentServiceHealth(false);
     const runtimeSecrets = includeRuntimeSecrets
       ? {
           gateway: runtimeSecretFingerprint(process.env.AIS_GATEWAY_SHARED_SECRET),
@@ -41453,9 +41495,10 @@ async function route(req, res) {
       sharedStateSnapshotMode: "revision-validated",
       offlineQueueStorage: "local",
       sharedStatePollIntervalMs: 1000,
-      highQualityPdfConversionAvailable: Boolean(highQualityPdfConverterBinary),
-      highQualityPdfConverter: highQualityPdfConverterBinary ? "libreoffice" : null,
-      localDocumentsAvailable: Boolean(localDocuments.available),
+      highQualityPdfConversionAvailable: Boolean(services.backend),
+      highQualityPdfConverter: services.backend ? "libreoffice" : null,
+      highQualityPdfConversionBackend: services.backend,
+      localDocumentsAvailable: services.localDocuments,
       studentAwardLocalUploadAvailable: true,
       openDocumentsLocally: serverSettings.openDocumentsLocally !== false,
       ...(runtimeSecrets ? { runtimeSecrets } : {})
@@ -41658,19 +41701,16 @@ async function route(req, res) {
     ["GET", "HEAD"].includes(req.method)
     && requestUrl.pathname === "/api/local-document-services/health"
   ) {
-    const [highQualityPdfConverterBinary, localDocuments, ocrHealth] = await Promise.all([
-      resolveLibreOfficeBinary(),
-      getLocalSystemDocumentsAvailability().catch(() => ({ available: false })),
-      readOcrHealthPayload().catch(() => null)
-    ]);
+    const services = await documentServiceHealth(true);
     sendJson(res, 200, {
       ok: true,
       appServerAvailable: true,
-      ocrAvailable: Boolean(ocrHealth && ocrHealth.ok !== false),
-      documentConversionAvailable: Boolean(highQualityPdfConverterBinary),
-      localDocumentsAvailable: Boolean(localDocuments.available),
+      ocrAvailable: services.ocr,
+      documentConversionAvailable: Boolean(services.backend),
+      documentConversionBackend: services.backend,
+      localDocumentsAvailable: services.localDocuments,
       openDocumentsLocally: serverSettings.openDocumentsLocally !== false
-    });
+    }, isHostedDocumentRelayClient() ? { "X-AIS-Processing": "site-queue" } : {});
     return;
   }
   if (requestUrl.pathname === "/api/shared-state/locks") {

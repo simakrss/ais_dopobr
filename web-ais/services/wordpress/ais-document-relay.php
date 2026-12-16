@@ -2,7 +2,7 @@
 /**
  * Plugin Name: АИС — защищённая очередь PDF, OCR и ВИТУ
  * Description: Исходящий обмен с исполнителями АИС; зашифрованные временные пакеты вне public_html.
- * Version: 1.2.0
+ * Version: 1.2.1
  */
 // Direct requests use the same signed protocol without booting WordPress/WooCommerce.
 // The file remains an MU plugin too, preserving compatibility with older desktops.
@@ -14,6 +14,9 @@ class AisDrStandaloneError {
 }
 const AIS_DR_MAX_BYTES = 50331648;
 const AIS_DR_CHUNK = 393216;
+// Idle clients poll after 60 s. Allow one request timeout and scheduling jitter.
+// This is presence only. Job leases still expire after 40 s without renewal.
+const AIS_DR_PRESENCE_SECONDS = 90;
 const AIS_DR_KINDS = array('pdf', 'ocr', 'vitu-emails');
 function ais_dr_error($message, $status = 400) { return class_exists('WP_Error') ? new WP_Error('ais_document_relay', $message, array('status' => $status)) : new AisDrStandaloneError($message, $status); }
 function ais_dr_is_error($value) { return $value instanceof AisDrStandaloneError || (function_exists('is_wp_error') && is_wp_error($value)); }
@@ -68,7 +71,7 @@ function ais_dr_workers($root, $now) {
     $result = array();
     foreach (glob($root . '/worker-*.json') ?: array() as $file) {
         $worker = ais_dr_json($file);
-        if ($worker && (int) ($worker['seen'] ?? 0) >= $now - 35) $result[] = $worker;
+        if ($worker && (int) ($worker['seen'] ?? 0) >= $now - AIS_DR_PRESENCE_SECONDS) $result[] = $worker;
     }
     return $result;
 }

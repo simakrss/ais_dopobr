@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.664",
-    releasedAt: "2026-12-14"
+    version: "1.7.665",
+    releasedAt: "2026-12-16"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.665",
+      releasedAt: "2026-12-16",
+      changes: ["Сайт проверяет доступность PDF через очередь документов. После простоя компьютер с LibreOffice остаётся доступным между опросами очереди."]
+    },
     {
       version: "1.7.664",
       releasedAt: "2026-12-14",
@@ -56620,7 +56625,9 @@ MAX - https://bizvmax.ru/zifra_plus
         signal: controller.signal
       });
       const payload = await response.json().catch(() => ({}));
-      if (!response.ok || response.headers.get("X-AIS-Processing") !== processingHeader) return null;
+      const actual = response.headers.get("X-AIS-Processing");
+      const viaQueue = processingHeader === "local-tunnel" && actual === "site-queue";
+      if (!response.ok || (actual !== processingHeader && !viaQueue)) return null;
       return {
         appServerAvailable: payload.appServerAvailable === true,
         ocrAvailable: payload.ocrAvailable === true,

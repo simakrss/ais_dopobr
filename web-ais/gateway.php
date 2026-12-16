@@ -172,6 +172,30 @@ function gateway_run_node(string $url, string $method, array $headers, string $b
         throw new RuntimeException('Серверный runtime не установлен.');
     }
 
+    $routePath = parse_url($url, PHP_URL_PATH);
+    $generation = $method === 'POST' && in_array($routePath, [
+        '/api/contracts/student-document',
+        '/api/contracts/student-document-preview/finalize',
+    ], true);
+    // One long generation per hosting account. Cancellation and editor control
+    // must always be able to run independently of the generation slot.
+    $slot = null;
+    if ($generation) {
+        $slot = @fopen($runtimeRoot . '/data/lms-document-generation.lock', 'c');
+        if (!$slot) throw new RuntimeException('Не удалось открыть очередь формирования документа.');
+        $deadline = microtime(true) + 2.0;
+        while (!flock($slot, LOCK_EX | LOCK_NB)) {
+            if (microtime(true) >= $deadline) {
+                fclose($slot);
+                return [
+                    'status' => 429,
+                    'headers' => ['Content-Type' => 'application/json; charset=utf-8', 'Retry-After' => '3', 'Cache-Control' => 'no-store'],
+                    'body' => json_encode(['error' => 'Другой документ ещё формируется. Повторите попытку через несколько секунд.']),
+                ];
+            }
+            usleep(100000);
+        }
+    }
     $requestPath = gateway_temp_file('ais-req-');
     $requestBodyPath = gateway_temp_file('ais-in-');
     $responsePath = gateway_temp_file('ais-res-');
@@ -202,7 +226,17 @@ function gateway_run_node(string $url, string $method, array $headers, string $b
         putenv('AIS_GATEWAY_SHARED_SECRET=' . $internalGatewaySecret);
         putenv('AIS_TRUST_GATEWAY=1');
         putenv('AIS_OCR_CLI=1');
-        $process = proc_open($command, $descriptors, $pipes, __DIR__, null, ['bypass_shell' => true]);
+        $pool = $generation || in_array($routePath, ['/api/health', '/api/local-document-services/health'], true) ? 1 : 2;
+        $oldUvPool = getenv('UV_THREADPOOL_SIZE');
+        $oldNodeOptions = getenv('NODE_OPTIONS');
+        putenv('UV_THREADPOOL_SIZE=' . $pool);
+        putenv('NODE_OPTIONS=' . trim((string)$oldNodeOptions . ' --v8-pool-size=' . $pool));
+        try {
+            $process = proc_open($command, $descriptors, $pipes, __DIR__, null, ['bypass_shell' => true]);
+        } finally {
+            putenv($oldUvPool === false ? 'UV_THREADPOOL_SIZE' : 'UV_THREADPOOL_SIZE=' . $oldUvPool);
+            putenv($oldNodeOptions === false ? 'NODE_OPTIONS' : 'NODE_OPTIONS=' . $oldNodeOptions);
+        }
         if (!is_resource($process)) {
             throw new RuntimeException('Не удалось запустить серверную обработку запроса.');
         }
@@ -237,6 +271,7 @@ function gateway_run_node(string $url, string $method, array $headers, string $b
             'body' => (string) @file_get_contents($responseBodyPath),
         ];
     } finally {
+        if (is_resource($slot)) fclose($slot);
         foreach ($paths as $path) {
             if (is_file($path)) {
                 @unlink($path);
