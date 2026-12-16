@@ -19,6 +19,7 @@ param(
   [switch]$StandaloneLauncher,
   # Explicit, separately approved installation only; never part of -All.
   [switch]$ProgramSites,
+  [switch]$ShopGeneratorOnly,
   [switch]$DocumentRelay,
   [switch]$MoodleSso,
   [switch]$MoodleCheckOnly,
@@ -29,6 +30,7 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
+if ($ShopGeneratorOnly -and -not $ProgramSites) { throw "Use -ShopGeneratorOnly with -ProgramSites." }
 if ($ValidateProfileConnection) { $ValidateProfile = $true }
 $utf8 = New-Object Text.UTF8Encoding($false)
 [Console]::OutputEncoding = $utf8
@@ -656,6 +658,8 @@ $results = if ($MoodleSso) {
   $localKeys = [IO.File]::ReadAllText((Join-Path $appRoot 'storage/program-site-keys.json')) | ConvertFrom-Json
   if (-not $remoteKey -or $remoteKey.Trim() -cne [string]$localKeys.shop) { throw 'Ключ связи с zifra-plus.ru не совпадает. Публикация остановлена без изменения ключей.' }
   Publish-FileTarget 'services/wordpress/ais-document-relay.php' '/zifra-plus.ru/public_html/wp-content/mu-plugins/ais-document-relay.php' 'private document queue module'
+} elseif ($ProgramSites -and $ShopGeneratorOnly) {
+  Publish-FileTarget "services/wordpress/ais-program-generator.php" "/zifra-plus.ru/public_html/wp-content/mu-plugins/ais-program-generator.php" "WordPress module zifra-plus.ru"
 } elseif ($ProgramSites) {
   Install-ProgramSiteModules
 } else { foreach ($relativeFile in ($pathsToDeploy | Sort-Object { if ($_ -in @('student-cabinet.js','student-feedback-history.js')) { -1 } elseif ($_ -eq 'student-enrollment.js') { 0 } else { 1 } }, { $_ })) {

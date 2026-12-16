@@ -746,11 +746,19 @@ function ais_pg_download_target($id) {
     $type = ais_pg_program_type(array('type' => get_post_meta($id, '_ais_program_type', true) ?: 'ПРО'));
     return $type === 'ПРО' ? ais_pg_join_url(get_post_meta($id, '_ais_webinar_join_url', true)) : 'https://zifra-plus.ru/edu_info';
 }
+// WordPress stores Cyrillic letters in existing permalinks as percent-encoded UTF-8.
+// These are valid URL components only, never local filenames or new slug suggestions.
+function ais_pg_existing_encoded_product_slug($id, $slug) {
+    return is_string($slug) && $slug === get_post_field('post_name', $id)
+        && strlen($slug) <= 200 && strpos($slug, '%') !== false
+        && preg_match('/^[a-z0-9%_-]+$/D', $slug)
+        && preg_match('/^[a-z0-9\p{Cyrillic}][a-z0-9\p{Cyrillic}_-]*$/uD', rawurldecode($slug));
+}
 function ais_pg_product_redirect_rules($id, $enabled, $overrides = array()) {
     $url = $overrides['landingUrl'] ?? get_post_meta($id, '_ais_landing_url', true);
     if (!preg_match('~^https://edu-plus\.ru/(?:other_course|courses-pk|courses-pp)/[a-z0-9][a-z0-9_-]{1,79}/$~D', $url)) throw new RuntimeException('Не указан корректный адрес лендинга товара.');
     $slug = $overrides['slug'] ?? get_post_field('post_name', $id);
-    if (!preg_match('/^[a-z0-9][a-z0-9_-]{1,79}$/D', $slug)) throw new RuntimeException('Не указан код товара.');
+    if (!preg_match('/^[a-z0-9][a-z0-9_-]{1,79}$/D', $slug) && !ais_pg_existing_encoded_product_slug($id, $slug)) throw new RuntimeException('Не указан код товара.');
     // PRO's wildcard converter rewrites every *, so regex repetitions use {0,}.
     // ID boundaries prevent 5112 matching 51120. Exact/drop never leaks order keys,
     // email addresses or query parameters into the destination meeting URL.
@@ -1181,7 +1189,9 @@ function ais_pg_webinar_file_locations($id, $extra_slug = '') {
     $legacy = get_post_meta($id, '_ais_webinar_legacy_slugs', true) ?: array();
     if (!is_array($legacy) || count($legacy) > 50) throw new RuntimeException('Проверьте список привязанных прежних файлов вебинара.');
     $linked = $legacy; $slugs = array_merge($slugs, $legacy);
-    foreach (array(get_post_field('post_name', $id), $extra_slug) as $slug) if ($slug) $slugs[] = $slug;
+    $product_slug = get_post_field('post_name', $id);
+    if ($product_slug && !ais_pg_existing_encoded_product_slug($id, $product_slug)) $slugs[] = $product_slug;
+    if ($extra_slug) $slugs[] = $extra_slug;
     $known = array_filter(array(get_post_meta($id, '_ais_download_file', true), get_post_meta($id, '_ais_webinar_file', true)));
     $product = wc_get_product($id);
     $selected = array();
@@ -1229,7 +1239,8 @@ function ais_pg_sync_links_plan($data, $snapshot) {
     $shop = ais_pg_role() === 'shop';
     $id = (int) $data[$shop ? 'productId' : 'landingId'];
     $slug = $model['slug'] ?? $snapshot['slug'];
-    ais_pg_slug($slug, $shop ? 'product' : get_post_type($id), $id);
+    $encoded = $shop && !isset($model['slug']) && ais_pg_existing_encoded_product_slug($id, $slug);
+    if (!$encoded) ais_pg_slug($slug, $shop ? 'product' : get_post_type($id), $id);
     if (!$shop) return array('slug' => $slug);
     $url = $model['landingUrl'] ?? '';
     if (!is_string($url) || !preg_match('~^https://edu-plus\.ru/(?:other_course|courses-pk|courses-pp)/[a-z0-9][a-z0-9_-]{1,79}/$~D', $url)) throw new RuntimeException('Не подтверждён новый адрес лендинга.');
@@ -1239,7 +1250,12 @@ function ais_pg_sync_links_plan($data, $snapshot) {
     ais_pg_save_product_redirects($id, $enabled, $overrides, true);
     $files = null;
     if ($model['type'] === 'ПРО') {
-        $files = ais_pg_webinar_file_locations($id, $slug);
+        $files = ais_pg_webinar_file_locations($id, $encoded ? '' : $slug);
+        if ($encoded) {
+            $bound = array_values(array_unique($files['linkedSlugs']));
+            if (count($bound) !== 1) throw new RuntimeException('Проверьте привязку HTML-файла вебинара в скачиваемых файлах товара.');
+            $files['primarySlug'] = $bound[0];
+        }
         foreach (array_merge(array($files['dir']), array_map('dirname', $files['private'])) as $dir) {
             if (is_link($dir) || is_link(dirname($dir))) throw new RuntimeException('Папка файла подключения является символической ссылкой. Файлы не изменены.');
         }
@@ -1266,10 +1282,11 @@ function ais_pg_sync_webinar_files($product, $plan, $name) {
         if (isset($files['legacy'][$slug])) ais_pg_sync_legacy_webinar_file($product->get_id(), $files, $slug, $files['legacy'][$slug], $plan['joinUrl']);
         else ais_pg_public_webinar_file($files['key'], $slug, $name, $plan['joinUrl']);
     }
-    $url = 'https://zifra-plus.ru/wp-content/uploads/dae-uploads/webinars/' . $plan['slug'] . '.html';
+    $file_slug = $files['primarySlug'] ?? $plan['slug'];
+    $url = 'https://zifra-plus.ru/wp-content/uploads/dae-uploads/webinars/' . $file_slug . '.html';
     // Old private HTML/TXT copies remain usable for already issued links.
     foreach ($files['private'] as $file) {
-        $content = substr($file, -5) === '.html' ? file_get_contents($files['dir'] . '/' . $plan['slug'] . '.html') : $name . "\r\n\r\nПодключение к вебинару:\r\n" . $plan['joinUrl'] . "\r\n";
+        $content = substr($file, -5) === '.html' ? file_get_contents($files['dir'] . '/' . $file_slug . '.html') : $name . "\r\n\r\nПодключение к вебинару:\r\n" . $plan['joinUrl'] . "\r\n";
         $temp = tempnam(dirname($file), '.ais-sync-');
         try {
             if (!$temp || file_put_contents($temp, $content, LOCK_EX) !== strlen($content) || !chmod($temp, 0600) || !rename($temp, $file)) throw new RuntimeException('Не удалось обновить прежний файл подключения. Повторите синхронизацию.');
@@ -1440,7 +1457,7 @@ function ais_pg_sync_existing($data, $check_only = false) {
             $product = wc_get_product($id);
             if ($links) {
                 ais_pg_sync_webinar_files($product, $links, sanitize_text_field($model['productName']));
-                $product->set_slug($links['slug']);
+                if ($links['slug'] !== $product->get_slug('edit')) $product->set_slug($links['slug']);
                 $product->update_meta_data('_ais_landing_url', $links['landingUrl']);
                 $product->update_meta_data('_ais_program_type', $model['type']);
                 $product->update_meta_data('_ais_landing_redirect', $links['enabled'] ? '1' : '0');

@@ -21,6 +21,18 @@ $product->set_downloads(array('old'=>$download,'extra'=>$extra)); $id = $product
 $model = array('id'=>'legacy-fixture','type'=>'ПРО','name'=>'Legacy webinar','productName'=>'Legacy webinar',
     'price'=>390,'oldPrice'=>1000,'hours'=>1,'joinUrl'=>$join,'landingUrl'=>'https://edu-plus.ru/other_course/legacy-product/');
 $request = array('model'=>$model,'productId'=>$id,'landingId'=>999,'landingStatus'=>'publish','version'=>ais_pg_sync_product($id)['version']);
+// A Cyrillic letter in the existing product permalink must not become a file path.
+$encoded_product = clone $product;
+$encoded_product->set_slug('web-0rin%d1%81');
+$encoded_product->save();
+$encoded_request = $request;
+$encoded_request['version'] = ais_pg_sync_product($id)['version'];
+check(ais_pg_sync_existing($encoded_request,true)['ok'] === true, 'Encoded product slug accepts bound filename');
+$encoded_plan = ais_pg_sync_links_plan($encoded_request, ais_pg_sync_product($id));
+check($encoded_plan['files']['primarySlug'] === 'legacy-source' && $encoded_plan['files']['slugs'] === array('legacy-source'), 'Only the linked HTML is used');
+check(!ais_pg_existing_encoded_product_slug($id, 'web-%2fsecret'), 'Encoded path separators are invalid');
+$product->save();
+$request['version'] = ais_pg_sync_product($id)['version'];
 $before = serialize(array($test_posts,$test_meta,$test_products,WF301_functions::$rules));
 check(ais_pg_sync_existing($request,true)['ok'] === true, 'Attached manual HTML is accepted without AIS metadata');
 check(file_get_contents($file) === $original && !file_exists($dir.'/legacy-product.html'), 'Preflight does not change or create files');
