@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.673",
+    version: "1.7.674",
     releasedAt: "2026-12-16"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.674",
+      releasedAt: "2026-12-16",
+      changes: ["В обоих напоминаниях из импорта показаны выделенные заявки, слушатели со статусом «На зачисление», повторы email и итоговое число уникальных слушателей."]
+    },
     {
       version: "1.7.673",
       releasedAt: "2026-12-16",
@@ -44862,28 +44867,34 @@ MAX - https://bizvmax.ru/zifra_plus
     const validEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/u;
     const importStudents = fromImport && audience === "students";
     const applicationRecords = new Set(selected);
-    const enrolled = fromImport && !includeEnrolled ? [] : (collections.students || []).filter((student) => (
+    const enrolled = (collections.students || []).filter((student) => (
       normalizeProgramName(student.status) === normalizeProgramName("На зачисление")
       && getWebinarProgramForStudent(student, programs)?.id === program.id
     ));
-    let registrations;
+    let registrations = enrolled;
+    let registrationStats = null;
     if (importStudents) {
       selected.sort((a, b) => (parseStudentApplicationSortDate(b.dateCreated) ?? parseStudentApplicationSortDate(b.date) ?? 0)
         - (parseStudentApplicationSortDate(a.dateCreated) ?? parseStudentApplicationSortDate(a.date) ?? 0)
         || String(b.orderId || b.id).localeCompare(String(a.orderId || a.id), "ru", { numeric: true }));
-      registrations = selected.concat(enrolled);
-    } else {
-      registrations = enrolled;
-      if (fromImport) {
-        const unique = new Map();
-        for (const record of [...registrations, ...selected]) {
-          const email = String(record.email || "").trim().toLowerCase();
-          if (validEmail.test(email)) unique.set(email, record);
-        }
-        registrations = [...unique.values()];
-      } else {
-        registrations.sort((a, b) => String(a.name || "").localeCompare(String(b.name || ""), "ru"));
+    }
+    if (fromImport) {
+      const included = includeEnrolled ? selected.concat(enrolled) : selected;
+      const unique = new Map();
+      let invalid = 0;
+      for (const record of included) {
+        const email = String(record.email || "").trim().toLowerCase();
+        if (!validEmail.test(email)) invalid++;
+        else if (!unique.has(email)) unique.set(email, record);
       }
+      registrationStats = {
+        selected: selected.length, enrolled: enrolled.length, invalid,
+        duplicates: included.length - invalid - unique.size, unique: unique.size
+      };
+      // Keep all rows for the student preview so it can explain skipped addresses.
+      registrations = importStudents ? included : [...unique.values()];
+    } else {
+      registrations.sort((a, b) => String(a.name || "").localeCompare(String(b.name || ""), "ru"));
     }
     const teacher = audience === "teacher"
       ? (collections.contracts || []).find((item) => String(item.id) === String(teacherId))
@@ -44934,13 +44945,13 @@ MAX - https://bizvmax.ru/zifra_plus
       ДатаВебинара: validDate ? `${isoDate.slice(8, 10)}.${isoDate.slice(5, 7)}.${isoDate.slice(0, 4)}` : "",
       ВремяВебинара: time.replace(":", "."),
       СсылкаПодключения: joinUrl,
-      КоличествоРегистраций: String(importStudents ? recipients.length : registrations.length),
+      КоличествоРегистраций: String(registrationStats?.unique ?? registrations.length),
       ИмяОтчество: teacher ? (getStudentCommunicationAddressee(teacher) || String(teacher.name || "коллега")) : "",
       ФИОПреподавателя: String(teacher?.name || "")
     };
     const fingerprint = JSON.stringify({ programId, audience, fields, recipients, skipped });
     return { programId, audience, teacherId, program, registrations, recipients, skipped, fields, errors, fingerprint,
-      fromImport, includeEnrolled, selectedCount: selected.length, otherApplications: applications.length - selected.length };
+      fromImport, includeEnrolled, registrationStats, otherApplications: applications.length - selected.length };
   }
 
   function renderWebinarMessage(template, fields) {
@@ -45169,14 +45180,18 @@ MAX - https://bizvmax.ru/zifra_plus
         control.value = renderWebinarMessage(template[key], context.fields);
       }
       previewErrors = [...context.errors, ...(templateError ? [templateError] : [])];
-      let countLabel = "Зарегистрировано со статусом «На зачисление»";
-      if (fromImport && audience === "students") countLabel = "Выделено заявок на этот вебинар";
-      if (fromImport && audience === "teacher") countLabel = context.includeEnrolled
-        ? "Зарегистрировано по уникальным email (выделенные заявки и «На зачисление»)"
-        : "Зарегистрировано по уникальным email выделенных заявок";
+      const stats = context.registrationStats;
       backdrop.querySelector("[data-webinar-preview-summary]").innerHTML = `
         <p><strong>${escapeHtml(context.fields.ДатаВебинара || "Дата не задана")} · ${escapeHtml(context.fields.ВремяВебинара || "Время не задано")} мск</strong>${context.fields.СсылкаПодключения ? ` · <a href="${escapeAttr(context.fields.СсылкаПодключения)}" target="_blank" rel="noopener noreferrer">Подключение к вебинару ↗</a>` : ""}</p>
-        <p>${countLabel}: <strong>${fromImport && audience === "students" ? context.selectedCount : context.registrations.length}</strong>. Получателей писем: <strong data-webinar-selected-count></strong> из ${context.recipients.length}.</p>
+        ${stats ? `
+          <dl class="webinar-registration-stats">
+            <div><dt>Выделено заявок</dt><dd>${stats.selected}</dd></div>
+            <div><dt>На зачисление${context.includeEnrolled ? "" : " (не учтены)"}</dt><dd>${stats.enrolled}</dd></div>
+            <div><dt>Повторы email</dt><dd>${stats.duplicates}</dd></div>
+            <div><dt>Уникальных слушателей</dt><dd>${stats.unique}</dd></div>
+          </dl>
+          ${stats.invalid ? `<p class="muted">Без корректного email: ${stats.invalid}. В итог не включены.</p>` : ""}
+        ` : `<p>Зарегистрировано со статусом «На зачисление»: <strong>${context.registrations.length}</strong>. Получателей писем: <strong data-webinar-selected-count></strong> из ${context.recipients.length}.</p>`}
         ${context.otherApplications ? `<p class="muted">Пропущено выделенных заявок вне этого вебинара: ${context.otherApplications}.</p>` : ""}
         <details class="webinar-message-recipients" ${audience === "students" ? "open" : ""}><summary>Получатели: <span data-webinar-selected-count></span> из ${context.recipients.length}${context.skipped.length ? ` · без отдельного письма: ${context.skipped.length}` : ""}</summary>
           ${audience === "students" ? `<label class="webinar-recipient-choice webinar-recipient-select-all"><input type="checkbox" data-webinar-select-all>Выбрать всех</label><p class="muted">Снимите флажок, чтобы исключить адрес из этой рассылки. Записи слушателей и число регистраций не изменятся. Одинаковые email получают одно письмо.</p>` : ""}

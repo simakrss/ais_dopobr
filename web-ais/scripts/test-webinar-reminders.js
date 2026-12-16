@@ -318,6 +318,12 @@ async function test() {
   assert.equal(students.recipients.filter(item => item.fromApplication).length, 2);
   assert.equal(importPreview(false).recipients.length, 2);
   const combined = teacherPreview();
+  for (const getPreview of [importPreview, teacherPreview]) {
+    assert.deepEqual({ ...getPreview().registrationStats },
+      { selected: 5, enrolled: 4, invalid: 2, duplicates: 4, unique: 3 });
+    assert.deepEqual({ ...getPreview(false).registrationStats },
+      { selected: 5, enrolled: 4, invalid: 1, duplicates: 2, unique: 2 });
+  }
   assert.equal(combined.fields.КоличествоРегистраций, "3");
   assert.equal(combined.otherApplications, 1);
   assert.equal(combined.recipients.length, 1);

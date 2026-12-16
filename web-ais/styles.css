@@ -26047,6 +26047,41 @@ body.orderable-tab-dragging [data-orderable-tabs] [data-orderable-tab] {
   margin: 0 0 8px;
 }
 
+.webinar-registration-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  margin: 0 0 8px;
+}
+
+.webinar-registration-stats > div {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 6px 9px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel-soft);
+  overflow-wrap: anywhere;
+}
+
+.webinar-registration-stats dd {
+  margin: 2px 0 0;
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.webinar-registration-stats > div:last-child {
+  color: var(--teal);
+  border-color: currentColor;
+}
+
+@media (max-width: 760px) {
+  .webinar-registration-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 .webinar-message-recipients ul,
 .webinar-message-results {
   max-height: 180px;
