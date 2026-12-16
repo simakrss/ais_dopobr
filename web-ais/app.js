@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.677",
+    version: "1.7.678",
     releasedAt: "2026-12-16"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.678",
+      releasedAt: "2026-12-16",
+      changes: ["Кнопка «Копировать email» в списках напоминаний копирует уникальные адреса через точку с запятой."]
+    },
     {
       version: "1.7.677",
       releasedAt: "2026-12-16",
@@ -44872,6 +44877,10 @@ MAX - https://bizvmax.ru/zifra_plus
     }
   }
 
+  function isWebinarEmail(email) {
+    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/u.test(email);
+  }
+
   function getWebinarMessageContext(programId, audience = "students", teacherId = "", collections = state.data.collections, fromImport = false, includeEnrolled = true) {
     const programs = collections.programs || [];
     const program = programs.find((item) => String(item.id) === String(programId));
@@ -44879,7 +44888,6 @@ MAX - https://bizvmax.ru/zifra_plus
     if (!["students", "teacher"].includes(audience)) throw new Error("Неизвестный вид сообщения.");
     const applications = fromImport ? getSelectedStudentContactRows(STUDENT_APPLICATIONS_IMPORT_TABLE_CONFIG_ID) : [];
     const selected = applications.filter(row => String(getStudentApplicationProgram(row)?.id) === String(program.id));
-    const validEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/u;
     const importStudents = fromImport && audience === "students";
     const applicationRecords = new Set(selected);
     const enrolled = (collections.students || []).filter((student) => (
@@ -44899,7 +44907,7 @@ MAX - https://bizvmax.ru/zifra_plus
       let invalid = 0;
       for (const record of included) {
         const email = String(record.email || "").trim().toLowerCase();
-        if (!validEmail.test(email)) invalid++;
+        if (!isWebinarEmail(email)) invalid++;
         else if (!unique.has(email)) unique.set(email, record);
         else {
           if (!duplicateEmails.has(email)) duplicateEmails.set(email, [unique.get(email)]);
@@ -44949,7 +44957,7 @@ MAX - https://bizvmax.ru/zifra_plus
     for (const record of audience === "teacher" ? (teacher ? [teacher] : []) : registrations) {
       const email = String(record.email || "").trim();
       const key = email.toLowerCase();
-      if (!validEmail.test(email)) {
+      if (!isWebinarEmail(email)) {
         skipped.push({ id: record.id, name: record.name, email, reason: "Нет корректного Email" });
       } else if (seenEmails.has(key)) {
         skipped.push({ id: record.id, name: record.name, email, reason: "Повтор Email — будет одно письмо" });
@@ -45120,6 +45128,17 @@ MAX - https://bizvmax.ru/zifra_plus
     else { menu.tabIndex = -1; menu.focus({ preventScroll: true }); }
   }
 
+  function formatWebinarListEmails(context, key) {
+    const rows = key === "duplicates" ? context.duplicateGroups : context.registrationLists[key];
+    const addresses = new Map();
+    for (const row of rows) {
+      const email = String(row.email || "").trim();
+      const normalized = email.toLowerCase();
+      if (isWebinarEmail(email) && !addresses.has(normalized)) addresses.set(normalized, email);
+    }
+    return [...addresses.values()].join("; ");
+  }
+
   function formatWebinarListContacts(context, key) {
     const rows = key === "duplicates"
       ? context.duplicateGroups.flatMap(group => group.entries.map(entry => ({ name: entry.name, email: group.email })))
@@ -45255,28 +45274,33 @@ MAX - https://bizvmax.ru/zifra_plus
             : `<ol>${context.registrationLists[key].map(row => `<li>${escapeHtml(String(row.name || "").trim() || "ФИО не указано")} — ${escapeHtml(String(row.email || "").trim() || "Email не указан")}</li>`).join("")}</ol>`;
           panel.innerHTML = `<div class="webinar-list-actions">
             <strong>${labels[key]}: ${stats[key]}</strong>
-            <button type="button" class="ghost-button" data-webinar-copy-contacts>Копировать контакты</button>
+            <div class="webinar-copy-buttons">
+              <button type="button" class="ghost-button" data-webinar-copy-contacts>Копировать контакты</button>
+              <button type="button" class="ghost-button" data-webinar-copy-emails>Копировать email</button>
+            </div>
             <span class="muted" role="status"></span>
           </div>${listMarkup}`;
-          const copyButton = panel.querySelector("[data-webinar-copy-contacts]");
+          const copyButtons = panel.querySelectorAll(".webinar-copy-buttons button");
           const copyStatus = panel.querySelector('[role="status"]');
-          copyButton.addEventListener("click", async () => {
-            const text = formatWebinarListContacts(context, key);
+          const copyList = async (event) => {
+            const emailsOnly = event.currentTarget.hasAttribute("data-webinar-copy-emails");
+            const text = emailsOnly ? formatWebinarListEmails(context, key) : formatWebinarListContacts(context, key);
             if (!text) {
-              copyStatus.textContent = "Нет заполненных контактов.";
+              copyStatus.textContent = emailsOnly ? "Нет корректных адресов email." : "Нет заполненных контактов.";
               return;
             }
-            copyButton.disabled = true;
+            copyButtons.forEach(button => { button.disabled = true; });
             copyStatus.textContent = "";
             try {
               if (await copyTextToClipboard(text) === false) throw new Error();
-              copyStatus.textContent = "Контакты скопированы";
+              copyStatus.textContent = emailsOnly ? "Адреса email скопированы" : "Контакты скопированы";
             } catch {
-              copyStatus.textContent = "Не удалось скопировать контакты. Проверьте доступ к буферу обмена.";
+              copyStatus.textContent = "Не удалось скопировать. Проверьте доступ к буферу обмена.";
             } finally {
-              copyButton.disabled = false;
+              copyButtons.forEach(button => { button.disabled = false; });
             }
-          });
+          };
+          copyButtons.forEach(button => button.addEventListener("click", copyList));
           panel.scrollTop = 0;
         };
         buttons.forEach(button => button.addEventListener("click", () => {

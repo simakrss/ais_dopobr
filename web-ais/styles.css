@@ -26111,8 +26111,12 @@ body.orderable-tab-dragging [data-orderable-tabs] [data-orderable-tab] {
   margin-bottom: 8px;
 }
 
-.webinar-list-actions .ghost-button {
+.webinar-copy-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
   margin-left: auto;
+  max-width: 100%;
 }
 
 .webinar-registration-list ol,

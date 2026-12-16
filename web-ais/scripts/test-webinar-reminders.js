@@ -15,7 +15,7 @@ const names = [
   "getStudentContextProgram", "getStudentProgramPromoMessage", "getStudentProgramMenuActions", "performStudentProgramMenuAction",
   "getWebinarTeacherOptions", "getSelectedWebinarRecipients",
   "getWebinarAuthorTeachers", "parseProgramAuthorPayments", "normalizeProgramAuthorPayments", "normalizePaymentPercent",
-  "formatContactDetailsText", "formatWebinarListContacts",
+  "formatContactDetailsText", "formatWebinarListContacts", "formatWebinarListEmails", "isWebinarEmail",
   "bindWebinarMessageActions", "showWebinarMessageMenu", "openWebinarMessageComposer",
   "hideFieldCopyPopup", "handleFieldCopyPopupOutside", "getStudentCommunicationAddressee",
   "getCardFieldFormulaBinding", "getCardFieldFormula", "setCardFieldFormula", "validateCardFieldFormula", "openCardFieldFormulaSettings",
@@ -332,6 +332,12 @@ async function test() {
       assert.deepEqual(emails, include ? ["first@example.test", "new@example.test", "second@example.test"]
         : ["first@example.test", "new@example.test"]);
     }
+    const emails = (key, include = true) => imported.c.formatWebinarListEmails(getPreview(include), key).toLowerCase();
+    assert.equal(emails("selected"), "first@example.test; new@example.test");
+    assert.equal(emails("duplicates"), "first@example.test; new@example.test");
+    assert.equal(emails("enrolled"), "first@example.test; second@example.test");
+    assert.equal(emails("unique"), "first@example.test; new@example.test; second@example.test");
+    assert.equal(emails("unique", false), emails("selected"));
     const contacts = key => imported.c.formatWebinarListContacts(getPreview(), key).split("\r\n\r\n");
     assert.equal(contacts("selected").length, 5);
     assert.equal(contacts("enrolled").length, 4);
