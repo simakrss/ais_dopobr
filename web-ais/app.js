@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.667",
+    version: "1.7.668",
     releasedAt: "2026-12-16"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.668",
+      releasedAt: "2026-12-16",
+      changes: ["Из контекстного меню заявки можно открыть карточку образовательной программы и вернуться к списку импорта с сохранённым выделением."]
+    },
     {
       version: "1.7.667",
       releasedAt: "2026-12-16",
@@ -15667,6 +15672,11 @@ MAX - https://bizvmax.ru/zifra_plus
     if (settingsDraftApplyInProgress) {
       return;
     }
+    const returnToImport = state.studentApplicationsImport.returnFromProgram;
+    if (returnToImport && !state.modal) {
+      state.studentApplicationsImport.open = returnToImport.view === state.view;
+      if (!state.studentApplicationsImport.open) delete state.studentApplicationsImport.returnFromProgram;
+    }
     if (mainRegistrySearchTimer) {
       window.clearTimeout(mainRegistrySearchTimer);
       mainRegistrySearchTimer = 0;
@@ -23189,6 +23199,11 @@ MAX - https://bizvmax.ru/zifra_plus
       .find((row) => String(row.id || "") === rowId);
     if (!application) return;
     const links = getStudentApplicationsImportContextLinks(application);
+    const program = getStudentApplicationProgram(application);
+    const programReason = !canAccessView("programs") ? "Нет доступа к разделу «Программы»"
+      : !program?.id ? "Сначала сопоставьте заявку с образовательной программой."
+      : state.studentApplicationsImport.importing || state.studentApplicationsImport.loading
+        ? "Дождитесь завершения загрузки или импорта." : "";
     const menu = document.createElement("div");
     menu.className = "field-copy-popup student-applications-import-context-menu";
     menu.setAttribute("data-student-applications-import-context-menu", "true");
@@ -23217,6 +23232,13 @@ MAX - https://bizvmax.ru/zifra_plus
       >
         ${renderExternalLinkIcon()}
         <span>Перейти к заявке в интернет-магазин</span>
+      </button>
+      <button data-student-application-import-link="program" type="button" role="menuitem" tabindex="-1"
+        title="${escapeAttr(programReason || program.name || "")}" ${programReason ? 'disabled aria-disabled="true"' : ""}>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="m2 9 10-5 10 5-10 5zM6 11v6q6 5 12 0v-6M22 9v7"/>
+        </svg>
+        <span>Перейти к образовательной программе</span>
       </button>
       <button data-student-application-import-link="select-program" type="button" role="menuitem" tabindex="-1"
         ${programKey ? "" : 'disabled aria-disabled="true" title="В заявке не указана программа"'}>
@@ -23248,6 +23270,13 @@ MAX - https://bizvmax.ru/zifra_plus
     menuItems.forEach((item) => {
       item.addEventListener("click", () => {
         const action = String(item.dataset.studentApplicationImportLink || "");
+        if (action === "program") {
+          if (programReason || item.disabled || !canAccessView("programs")) return;
+          closeStudentApplicationsImportContextMenu({ restoreFocus: true });
+          void openProgramCardById(program.id, state.studentApplicationsImport)
+            .catch(error => alert(error.message || "Не удалось открыть карточку программы."));
+          return;
+        }
         if (action === "select-unique") {
           closeStudentApplicationsImportContextMenu({ restoreFocus: true });
           selectUniqueStudentApplications(getVisibleStudentApplications());
@@ -25212,6 +25241,16 @@ MAX - https://bizvmax.ru/zifra_plus
       ? root
       : root.querySelector?.("[data-student-applications-import-backdrop]");
     if (!scope) return;
+    const position = state.studentApplicationsImport.returnFromProgram;
+    if (position) {
+      delete state.studentApplicationsImport.returnFromProgram;
+      const table = scope.querySelector(".student-applications-import-table-wrap");
+      if (table) {
+        table.scrollTop = position.top;
+        table.scrollLeft = position.left;
+      }
+      scope.querySelector("[data-student-application-row].is-active")?.focus({ preventScroll: true });
+    }
     const closeElements = [
       ...(scope.matches("[data-action='close-student-applications-import']") ? [scope] : []),
       ...scope.querySelectorAll("[data-action='close-student-applications-import']")
@@ -49832,11 +49871,18 @@ MAX - https://bizvmax.ru/zifra_plus
     return rows[index + (Number(direction) < 0 ? -1 : 1)] || null;
   }
 
-  async function openProgramCardById(id) {
+  async function openProgramCardById(id, sourceImport = null) {
     if (!id) return;
     await withCardLoadingIndicator("programs", id, async () => {
       const lockMode = await acquireRecordLockForCard("programs", id);
       if (!lockMode) return;
+      if (sourceImport && sourceImport === state.studentApplicationsImport && sourceImport.open) {
+        const table = document.querySelector(".student-applications-import-table-wrap");
+        sourceImport.returnFromProgram = {
+          view: state.view, top: table?.scrollTop || 0, left: table?.scrollLeft || 0
+        };
+        sourceImport.open = false;
+      }
       state.lastEditedRow = { config: "programs", id };
       setTablePageForRow("programs", id);
       state.modal = { config: "programs", id, ...getRecordLockModalState(lockMode) };
