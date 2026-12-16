@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.669",
+    version: "1.7.670",
     releasedAt: "2026-12-16"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.670",
+      releasedAt: "2026-12-16",
+      changes: ["Напоминания из импорта отправляются по выделенным заявкам вебинара, включая ещё не импортированные. На каждый email уходит одно письмо."]
+    },
     {
       version: "1.7.669",
       releasedAt: "2026-12-16",
@@ -23294,7 +23299,7 @@ MAX - https://bizvmax.ru/zifra_plus
         }
         if (programActions.some(item => item.action === action && !item.disabled)) {
           closeStudentApplicationsImportContextMenu({ restoreFocus: true });
-          void performStudentProgramMenuAction(program.id, action, rowElement)
+          void performStudentProgramMenuAction(program.id, action, rowElement, action === "students")
             .catch(error => alert(error.message || "Не удалось открыть сообщение программы."));
           return;
         }
@@ -44817,7 +44822,7 @@ MAX - https://bizvmax.ru/zifra_plus
     ];
   }
 
-  async function performStudentProgramMenuAction(programId, action, opener = null) {
+  async function performStudentProgramMenuAction(programId, action, opener = null, fromImport = false) {
     const program = (state.data.collections.programs || []).find((item) => String(item.id) === String(programId));
     if (!program) { alert("Программа больше не найдена. Обновите список слушателей."); return; }
     if (action === "copy-promo") {
@@ -44828,16 +44833,24 @@ MAX - https://bizvmax.ru/zifra_plus
       if (!canAccessView("programs")) { alert("Нет доступа к разделу «Программы»."); return; }
       await openProgramCardById(program.id);
     } else if (["students", "teacher"].includes(action)) {
-      openWebinarMessageComposer(program.id, action, opener);
+      openWebinarMessageComposer(program.id, action, opener, fromImport);
     }
   }
 
-  function getWebinarMessageContext(programId, audience = "students", teacherId = "", collections = state.data.collections) {
+  function getWebinarMessageContext(programId, audience = "students", teacherId = "", collections = state.data.collections, fromImport = false) {
     const programs = collections.programs || [];
     const program = programs.find((item) => String(item.id) === String(programId));
     if (!program || String(program.type || "").trim().toUpperCase() !== "ПРО") throw new Error("Напоминания доступны только для вебинаров ПРО.");
     if (!["students", "teacher"].includes(audience)) throw new Error("Неизвестный вид сообщения.");
-    const registrations = (collections.students || []).filter((student) => (
+    const applications = fromImport && audience === "students"
+      ? getSelectedStudentContactRows(STUDENT_APPLICATIONS_IMPORT_TABLE_CONFIG_ID)
+      : null;
+    const registrations = applications ? applications
+      .filter(row => String(getStudentApplicationProgram(row)?.id) === String(program.id))
+      .sort((a, b) => (parseStudentApplicationSortDate(b.dateCreated) ?? parseStudentApplicationSortDate(b.date) ?? 0)
+        - (parseStudentApplicationSortDate(a.dateCreated) ?? parseStudentApplicationSortDate(a.date) ?? 0)
+        || String(b.orderId || b.id).localeCompare(String(a.orderId || a.id), "ru", { numeric: true }))
+      : (collections.students || []).filter((student) => (
       normalizeProgramName(student.status) === normalizeProgramName("На зачисление")
       && getWebinarProgramForStudent(student, programs)?.id === program.id
     )).sort((a, b) => String(a.name || "").localeCompare(String(b.name || ""), "ru"));
@@ -44865,7 +44878,9 @@ MAX - https://bizvmax.ru/zifra_plus
     } catch { /* Missing or malformed connection URL is reported below. */ }
     if (!joinUrl) errors.push("На вкладке «Основное» программы в поле «Ссылка на отчет по оценкам / ссылка на подключение» укажите корректную HTTPS-ссылку подключения SberJazz.");
     if (audience === "teacher" && !teacher) errors.push("Выберите преподавателя из базы сотрудников.");
-    if (audience === "students" && !registrations.length) errors.push("У этой программы нет слушателей со статусом «На зачисление».");
+    if (audience === "students" && !registrations.length) errors.push(applications
+      ? "Выделите галочками заявки на этот вебинар в форме импорта."
+      : "У этой программы нет слушателей со статусом «На зачисление».");
     const seenEmails = new Set();
     const recipients = [];
     const skipped = [];
@@ -44892,7 +44907,8 @@ MAX - https://bizvmax.ru/zifra_plus
       ФИОПреподавателя: String(teacher?.name || "")
     };
     const fingerprint = JSON.stringify({ programId, audience, fields, recipients, skipped });
-    return { programId, audience, teacherId, program, registrations, recipients, skipped, fields, errors, fingerprint };
+    return { programId, audience, teacherId, program, registrations, recipients, skipped, fields, errors, fingerprint,
+      fromImport: Boolean(applications), otherApplications: applications ? applications.length - registrations.length : 0 };
   }
 
   function renderWebinarMessage(template, fields) {
@@ -44949,7 +44965,7 @@ MAX - https://bizvmax.ru/zifra_plus
       if (results.length && !options.shouldStop?.()) await new Promise((resolve) => setTimeout(resolve, 3500));
       if (options.shouldStop?.()) { stopped = "Отправка остановлена пользователем."; break; }
       let current;
-      try { current = getWebinarMessageContext(context.programId, context.audience, context.teacherId); }
+      try { current = getWebinarMessageContext(context.programId, context.audience, context.teacherId, state.data.collections, context.fromImport); }
       catch (error) { stopped = `${error.message} Оставшаяся рассылка остановлена.`; break; }
       if (current.errors.length || current.fingerprint !== context.fingerprint) {
         stopped = "Данные программы или получателей изменились. Обновите предпросмотр перед новой отправкой.";
@@ -44961,7 +44977,7 @@ MAX - https://bizvmax.ru/zifra_plus
         sent = await sendServerEmail({
           email: recipient.email, subject: content.subject, message: content.message,
           requestDeliveryAndReadReceipts: content.requestDeliveryAndReadReceipts,
-          entityType: context.audience === "teacher" ? "contracts" : "students",
+          entityType: context.fromImport ? "email" : context.audience === "teacher" ? "contracts" : "students",
           entityId: recipient.id, entityName: recipient.name,
           recipientMode: context.audience === "teacher" ? "employee" : "student",
           recipientLabel: context.audience === "teacher" ? "преподавателя" : "слушателя",
@@ -45035,10 +45051,10 @@ MAX - https://bizvmax.ru/zifra_plus
     else { menu.tabIndex = -1; menu.focus({ preventScroll: true }); }
   }
 
-  function openWebinarMessageComposer(programId, audience, opener = null) {
+  function openWebinarMessageComposer(programId, audience, opener = null, fromImport = false) {
     if (document.querySelector("[data-webinar-message-composer]")) return;
     let context;
-    try { context = getWebinarMessageContext(programId, audience); }
+    try { context = getWebinarMessageContext(programId, audience, "", state.data.collections, fromImport); }
     catch (error) { alert(error.message); return; }
     const teachers = getWebinarTeacherOptions();
     const suggested = getWebinarAuthorTeachers(context.program, teachers);
@@ -45094,7 +45110,7 @@ MAX - https://bizvmax.ru/zifra_plus
     };
     const updatePreview = ({ field = "" } = {}) => {
       if (sending || attempted) return;
-      try { context = getWebinarMessageContext(programId, audience, form.elements.teacherId?.value || ""); }
+      try { context = getWebinarMessageContext(programId, audience, form.elements.teacherId?.value || "", state.data.collections, fromImport); }
       catch (error) { status.textContent = error.message; sendButton.disabled = true; return; }
       const template = normalizeWebinarMessageTemplates(state.data.dictionaries.webinarMessageTemplates).find((item) => item.id === audience);
       const templateError = getWebinarTemplateError(template.subject, template.message);
@@ -45103,7 +45119,8 @@ MAX - https://bizvmax.ru/zifra_plus
       previewErrors = [...context.errors, ...(templateError ? [templateError] : [])];
       backdrop.querySelector("[data-webinar-preview-summary]").innerHTML = `
         <p><strong>${escapeHtml(context.fields.ДатаВебинара || "Дата не задана")} · ${escapeHtml(context.fields.ВремяВебинара || "Время не задано")} мск</strong>${context.fields.СсылкаПодключения ? ` · <a href="${escapeAttr(context.fields.СсылкаПодключения)}" target="_blank" rel="noopener noreferrer">Подключение к вебинару ↗</a>` : ""}</p>
-        <p>Зарегистрировано со статусом «На зачисление»: <strong>${context.registrations.length}</strong>. Получателей писем: <strong data-webinar-selected-count></strong> из ${context.recipients.length}.</p>
+        <p>${context.fromImport ? "Выделено заявок на этот вебинар" : "Зарегистрировано со статусом «На зачисление»"}: <strong>${context.registrations.length}</strong>. Получателей писем: <strong data-webinar-selected-count></strong> из ${context.recipients.length}.</p>
+        ${context.otherApplications ? `<p class="muted">Пропущено выделенных заявок вне этого вебинара: ${context.otherApplications}.</p>` : ""}
         <details class="webinar-message-recipients" ${audience === "students" ? "open" : ""}><summary>Получатели: <span data-webinar-selected-count></span> из ${context.recipients.length}${context.skipped.length ? ` · без отдельного письма: ${context.skipped.length}` : ""}</summary>
           ${audience === "students" ? `<label class="webinar-recipient-choice webinar-recipient-select-all"><input type="checkbox" data-webinar-select-all>Выбрать всех</label><p class="muted">Снимите флажок, чтобы исключить адрес из этой рассылки. Записи слушателей и число регистраций не изменятся. Одинаковые email получают одно письмо.</p>` : ""}
           <ul>${context.recipients.map((item) => `<li>${audience === "students" ? `<label class="webinar-recipient-choice"><input type="checkbox" data-webinar-recipient="${escapeAttr(item.email.toLowerCase())}" aria-label="${escapeAttr(`Отправить: ${item.name} — ${item.email}`)}"><span>${escapeHtml(item.name)} — ${escapeHtml(item.email)}</span></label>` : `${escapeHtml(item.name)} — ${escapeHtml(item.email)}`}</li>`).join("")}${context.skipped.map((item) => `<li class="muted">${escapeHtml(item.name)} — ${escapeHtml(item.email || "Email отсутствует")}: ${escapeHtml(item.reason)}</li>`).join("")}</ul>

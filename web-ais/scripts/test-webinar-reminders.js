@@ -9,7 +9,7 @@ const functions = new Map([...source.matchAll(
 )].map((match) => [match[1], match[0]]));
 const constants = source.slice(source.indexOf("  const WEBINAR_MESSAGE_FIELDS"), source.indexOf("  const PRO_STUDENT_ARCHIVE_ADDITIONAL_STATUS"));
 const names = [
-  "splitFullName",
+  "splitFullName", "getSelectedStudentContactRows", "parseStudentApplicationSortDate",
   "normalizeWebinarMessageTemplates", "renderWebinarMessageSettings", "getWebinarTemplateError", "saveWebinarMessageSettings",
   "getWebinarProgramForStudent", "getWebinarMessageContext", "renderWebinarMessage", "deliverWebinarMessages",
   "getStudentContextProgram", "getStudentProgramPromoMessage", "getStudentProgramMenuActions", "performStudentProgramMenuAction",
@@ -65,6 +65,8 @@ function harness() {
   const alerts = [];
   const context = {
     URL, Date, TextEncoder,
+    STUDENT_APPLICATIONS_IMPORT_TABLE_CONFIG_ID: "import",
+    getStudentApplicationProgram: row => ({ id: row.programId }),
     state: { data: fixtureData(), studentSearch: "Нет совпадений", selectedRows: [] },
     normalizeProgramName: value => String(value ?? "").trim().toLowerCase().replace(/\s+/g, " "),
     isChecked: value => value === true || value === "+",
@@ -273,6 +275,36 @@ async function test() {
   delete mainOnly.c.state.data.collections.programs[0].webinarJoinUrl;
   assert.equal(mainOnly.c.getWebinarMessageContext("pro").errors.length, 0, "No generator setup is required for a link from the main tab");
   const content = {subject:"Вебинар",message:rendered};
+  const imported = harness();
+  const data = imported.c.state.data.collections;
+  data.students = [];
+  const selection = imported.c.state.studentApplicationsImport = {
+    selected: ["1", "2", "3", "4", "5"],
+    rows: [
+      { id: 1, programId: "pro", email: "FIRST@example.test", date: "03.08.2026" },
+      { id: 2, programId: "pro", email: " first@example.test ", date: "04.08.2026" },
+      { id: 3, programId: "other", email: "other@example.test" },
+      { id: 4, programId: "pro", email: "invalid" },
+      { id: 5, programId: "pro", email: "second@example.test" },
+      { id: 6, programId: "pro", email: "unchecked@example.test" }
+    ]
+  };
+  const importPreview = () => imported.c.getWebinarMessageContext("pro", "students", "", data, true);
+  const preview = importPreview();
+  assert.equal(preview.otherApplications, 1);
+  assert.equal(preview.skipped.length, 2);
+  assert.equal(preview.recipients[0].id, "2");
+  const mail = { subject: "Тема", message: "Текст" };
+  await imported.c.deliverWebinarMessages(preview, mail);
+  assert.deepEqual(imported.calls.map(item => item.email), ["first@example.test", "second@example.test"]);
+  assert.ok(imported.calls.every(item => item.entityType === "email"));
+  selection.selected = [];
+  data.students = fixtureData().collections.students;
+  assert.ok(importPreview().errors.length);
+  assert.equal(importPreview().recipients.length, 0);
+  assert.ok((await imported.c.deliverWebinarMessages(preview, mail)).stopped);
+  assert.equal(imported.calls.length, 2);
+
   const selectedHarness = harness(); const selectionContext=selectedHarness.c.getWebinarMessageContext("pro");
   const excluded=[" FIRST@EXAMPLE.TEST "];
   assert.equal(selectedHarness.c.getSelectedWebinarRecipients(selectionContext,excluded).length,1);
