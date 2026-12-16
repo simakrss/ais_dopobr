@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.666",
+    version: "1.7.667",
     releasedAt: "2026-12-16"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.667",
+      releasedAt: "2026-12-16",
+      changes: ["При массовом выделении заявок на каждой программе выбирается последняя заявка слушателя. В меню строки добавлен выбор уникальных заявок."]
+    },
     {
       version: "1.7.666",
       releasedAt: "2026-12-16",
@@ -23218,7 +23223,14 @@ MAX - https://bizvmax.ru/zifra_plus
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <rect x="3" y="3" width="18" height="18" rx="3"/><path d="m7 12 3 3 7-7"/>
         </svg>
-        <span>Выделить всех на этой программе</span>
+        <span>Выделить уникальных на программе</span>
+      </button>
+      <button data-student-application-import-link="select-unique" type="button" role="menuitem" tabindex="-1"
+        title="Последняя заявка каждого слушателя на каждой программе с учётом фильтров">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="9" cy="7" r="4"/><path d="M2 21v-2a6 6 0 0 1 11-3m1-5 3 3 5-6"/>
+        </svg>
+        <span>Выделить уникальных в списке</span>
       </button>
     `;
     document.body.appendChild(menu);
@@ -23236,6 +23248,11 @@ MAX - https://bizvmax.ru/zifra_plus
     menuItems.forEach((item) => {
       item.addEventListener("click", () => {
         const action = String(item.dataset.studentApplicationImportLink || "");
+        if (action === "select-unique") {
+          closeStudentApplicationsImportContextMenu({ restoreFocus: true });
+          selectUniqueStudentApplications(getVisibleStudentApplications());
+          return;
+        }
         if (action === "select-program") {
           if (!programKey || item.disabled) return;
           closeStudentApplicationsImportContextMenu({ restoreFocus: true });
@@ -24186,7 +24203,7 @@ MAX - https://bizvmax.ru/zifra_plus
                 <span>⌕</span>
                 <input name="applicationSearch" value="${escapeAttr(filters.search)}" placeholder="Поиск в заявках" autocomplete="off">
               </label>
-              <button class="ghost-button" data-action="select-all-student-applications" type="button" ${visibleRows.length ? "" : "disabled"}>Выделить все</button>
+              <button class="ghost-button" data-action="select-all-student-applications" title="По одной последней заявке слушателя на каждой программе" type="button" ${visibleRows.length ? "" : "disabled"}>Выделить все</button>
               <button class="ghost-button" data-action="clear-student-applications-filters" type="button">Очистить фильтры</button>
               <button class="ghost-button icon-only table-options-button" data-action="toggle-student-applications-table-options" type="button" title="Опции таблицы" aria-label="Опции таблицы">⋯</button>
               <label class="student-applications-status-filter">
@@ -24454,25 +24471,58 @@ MAX - https://bizvmax.ru/zifra_plus
     refreshStudentApplicationsImportDialog();
   }
 
-  function toggleAllStudentApplications() {
-    const selectableIds = getVisibleStudentApplications()
-      .map((row) => String(row.id));
-    const selected = new Set(state.studentApplicationsImport.selected || []);
-    const allSelected = selectableIds.length && selectableIds.every((id) => selected.has(id));
-    selectableIds.forEach((id) => {
-      if (allSelected) selected.delete(id);
-      else selected.add(id);
+  function latestStudentApplicationIds(rows) {
+    const latest = new Map();
+    const compareId = new Intl.Collator("ru", { numeric: true });
+    const emailsByPhone = new Map();
+    const candidates = rows.map(row => {
+      const program = studentApplicationSelectionProgramKey(row);
+      const { email, phone, name } = getStudentApplicationCredentialIdentity(row);
+      const phoneKey = phone && JSON.stringify([program, phone]);
+      if (email && phoneKey) {
+        const previous = emailsByPhone.get(phoneKey);
+        emailsByPhone.set(phoneKey, previous === undefined || previous === email ? email : null);
+      }
+      return { row, program, email, phoneKey, name };
     });
+    for (const { row, program, email, phoneKey, name } of candidates) {
+      const id = String(row.id);
+      // A shared phone must not merge different email addresses.
+      const address = email || emailsByPhone.get(phoneKey);
+      const person = address ? "email:" + address : phoneKey || (name ? "name:" + name : "");
+      const key = program && person ? JSON.stringify([program, person]) : "row:" + id;
+      // Compare source wall times in the same frame as the Russian display date.
+      const created = String(row.dateCreated || "").trim();
+      const iso = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/u.test(created)
+        ? created.replace(" ", "T") + "Z" : created;
+      const time = parseStudentApplicationSortDate(iso) ?? parseStudentApplicationSortDate(row.date) ?? -Infinity;
+      const order = String(row.orderId || "");
+      const previous = latest.get(key);
+      if (!previous || time > previous.time || (time === previous.time
+        && (compareId.compare(order, previous.order) || compareId.compare(id, previous.id)) > 0)) {
+        latest.set(key, { id, time, order });
+      }
+    }
+    return new Set(Array.from(latest.values(), item => item.id));
+  }
+
+  function selectUniqueStudentApplications(rows, toggle = false) {
+    const latest = latestStudentApplicationIds(rows);
+    const selected = new Set(state.studentApplicationsImport.selected || []);
+    const clear = toggle && rows.every(row => selected.has(String(row.id)) === latest.has(String(row.id)));
+    for (const row of rows) selected.delete(String(row.id));
+    if (!clear) for (const id of latest) selected.add(id);
     applyStudentApplicationSelection(selected);
+  }
+
+  function toggleAllStudentApplications() {
+    selectUniqueStudentApplications(getVisibleStudentApplications(), true);
   }
 
   function selectStudentApplicationsByProgram(programKey) {
     if (!programKey) return;
-    const selected = new Set(state.studentApplicationsImport.selected || []);
-    for (const row of getVisibleStudentApplications()) {
-      if (studentApplicationSelectionProgramKey(row) === programKey) selected.add(String(row.id));
-    }
-    applyStudentApplicationSelection(selected);
+    selectUniqueStudentApplications(getVisibleStudentApplications()
+      .filter(row => studentApplicationSelectionProgramKey(row) === programKey));
   }
 
   function applyStudentApplicationSelection(selected) {

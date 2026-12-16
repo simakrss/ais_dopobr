@@ -188,7 +188,8 @@ assert.doesNotMatch(showSource, /(?:window\.)?location\s*=|window\.open\s*\(/u);
 assert.match(showSource, /pointerdown/u, "Щелчок вне меню должен закрывать его");
 assert.match(showSource, /(?:Escape|Tab)/u, "Меню должно закрываться с клавиатуры");
 
-assert.match(showSource, /Выделить всех на этой программе/u);
+assert.match(showSource, /Выделить уникальных на программе/u);
+assert.match(showSource, /Выделить уникальных в списке/u);
 const rows = [
   { id: 1, _programMatch: { kind: "stored", programId: "a" }, payment: 100 },
   { id: 2, _programMatch: { kind: "exact", programId: "b" }, payment: 200 },
@@ -205,6 +206,8 @@ const selection = vm.createContext({
   updateStudentApplicationsSelectionUi: options => { refresh = options.refreshAll; }
 });
 vm.runInContext(["getStudentApplicationProgramTitle", "studentApplicationSelectionProgramKey",
+  "normalizeStudentApplicationPersonName", "getStudentApplicationCredentialIdentity", "parseStudentApplicationSortDate",
+  "latestStudentApplicationIds", "selectUniqueStudentApplications", "toggleAllStudentApplications",
   "selectStudentApplicationsByProgram", "applyStudentApplicationSelection"].map(extractNamedFunction).join("\n"), selection);
 const key = selection.studentApplicationSelectionProgramKey;
 selection.selectStudentApplicationsByProgram(key(rows[0]));
@@ -216,6 +219,36 @@ assert.equal(key({}), "");
 assert.equal(key({program:" КУРС  300 ч "}), key(rows[3]));
 assert.notEqual(key({program:"Курс 600 ч"}), key(rows[3]));
 assert.notEqual(key({productId:42}), key({productId:43}));
+
+const duplicates = [
+  { id: 8, program: "Курс", email: "A@example.org ", dateCreated: "2026-12-01T10:01:01", payment: 1 },
+  { id: 7, program: "Курс", email: "a@example.org", dateCreated: "2026-12-01T10:01:22", payment: 2 },
+  { id: 6, program: "Курс", email: "a@example.org", date: "02.12.2026 10:01", hidden: true, payment: 4 },
+  { id: 5, program: "Другой", email: "a@example.org", date: "30.11.2026", payment: 8 },
+  { id: 4, program: "Курс", phone: "+7 999 123-45-67", date: "01.12.2026", orderId: "9", payment: 16 },
+  { id: 3, program: "Курс", phone: "89991234567", date: "01.12.2026", orderId: "10", payment: 32 },
+  { id: 2, program: "Курс", name: "Пётр Иванов", date: "01.11.2026", payment: 64 },
+  { id: 1, program: "Курс", name: "петр  иванов", date: "02.11.2026", payment: 128 }
+];
+rows.splice(0, rows.length, ...duplicates);
+form.selected = ["8", "5"];
+selection.selectStudentApplicationsByProgram(key(rows[0]));
+assert.deepEqual(Array.from(form.selected).sort(), ["1","3","5","7"]);
+assert.equal(form.selectedPayment, 170);
+rows.reverse();
+form.selected = [];
+selection.toggleAllStudentApplications();
+assert.deepEqual(Array.from(form.selected).sort(), ["1","3","5","7"]);
+selection.toggleAllStudentApplications();
+assert.equal(form.selected.length, 0);
+assert.equal(form.selectedPayment, 0);
+const mixed = [
+  { id: "1", program: "Курс", phone: "89991234567", email: "one@example.org", date: "01.12.2026" },
+  { id: "2", program: "Курс", phone: "+79991234567", date: "02.12.2026" }
+];
+assert.deepEqual(Array.from(selection.latestStudentApplicationIds(mixed)), ["2"]);
+mixed[1].email = "two@example.org";
+assert.equal(selection.latestStudentApplicationIds(mixed).size, 2);
 
 class FakeRow {
   constructor() {
