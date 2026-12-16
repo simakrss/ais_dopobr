@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.678",
+    version: "1.7.679",
     releasedAt: "2026-12-16"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.679",
+      releasedAt: "2026-12-16",
+      changes: ["Без выделения в импорте преподавателю показывается число уникальных регистраций на вебинар за весь период запроса. Для связи заявок с программой используется код товара магазина."]
+    },
     {
       version: "1.7.678",
       releasedAt: "2026-12-16",
@@ -22948,7 +22953,7 @@ MAX - https://bizvmax.ru/zifra_plus
     const entries = programs.map((program) => ({
       program,
       id: String(program.id || ""),
-      productId: String(program.landingCode || "").trim(),
+      productId: String(program.productId || "").trim(),
       hours: getStudentApplicationProgramHours(program.name, program.hours),
       names: unique([program.name, program.shortName].map((value) => String(value || "").trim()).filter(Boolean))
         .map((value) => ({ value, features: buildStudentApplicationProgramMatchFeatures(value) }))
@@ -22957,6 +22962,7 @@ MAX - https://bizvmax.ru/zifra_plus
     const byRawName = new Map();
     const byComparableName = new Map();
     const byProductId = new Map();
+    const byLandingCode = new Map();
     entries.forEach((entry) => entry.names.forEach((name) => {
       const key = normalizeProgramName(name.value);
       if (key) {
@@ -22971,10 +22977,12 @@ MAX - https://bizvmax.ru/zifra_plus
       }
     }));
     entries.forEach((entry) => {
-      if (!entry.productId) return;
-      const values = byProductId.get(entry.productId) || [];
-      values.push(entry);
-      byProductId.set(entry.productId, values);
+      for (const [index, code] of [[byProductId, entry.productId], [byLandingCode, String(entry.program.landingCode || "").trim()]]) {
+        if (!code) continue;
+        const values = index.get(code) || [];
+        values.push(entry);
+        index.set(code, values);
+      }
     });
     const mappings = normalizeStudentApplicationProgramMappings(
       state.data?.meta?.studentApplicationProgramMappings
@@ -22992,6 +23000,7 @@ MAX - https://bizvmax.ru/zifra_plus
       byRawName,
       byComparableName,
       byProductId,
+      byLandingCode,
       mappingsBySourceName
     };
   }
@@ -23030,6 +23039,8 @@ MAX - https://bizvmax.ru/zifra_plus
     const sourceTitle = getStudentApplicationProgramTitle(row);
     const rawMatches = filterEntriesByType(context.byRawName.get(normalizeProgramName(sourceTitle)));
     if (rawMatches.length === 1) return { programId: rawMatches[0].id, kind: "exact", score: 1 };
+    const legacy = filterEntriesByType(context.byLandingCode.get(source.sourceProductId));
+    if (legacy.length === 1) return { programId: legacy[0].id, kind: "product", score: 1 };
 
     const comparableTitle = normalizeStudentApplicationProgramName(sourceTitle);
     const sourceHours = getStudentApplicationProgramHours(sourceTitle);
@@ -23140,7 +23151,7 @@ MAX - https://bizvmax.ru/zifra_plus
     const productId = String(row?.productId || "").trim();
     const productMatches = productId
       ? (state.data.collections.programs || []).filter((program) => (
-        String(program.landingCode || "").trim() === productId
+        String(program.productId || "").trim() === productId
         && matchesInferredType(program)
       ))
       : [];
@@ -23152,6 +23163,10 @@ MAX - https://bizvmax.ru/zifra_plus
       && [program.name, program.shortName].some((name) => normalizeProgramName(name) === normalizedTitle)
     ));
     if (byProductId || byName) return byProductId || byName;
+    if (productId) {
+      const legacy = getProgramRows().filter(program => String(program.landingCode || "").trim() === productId && matchesInferredType(program));
+      if (legacy.length === 1) return legacy[0];
+    }
     const comparableTitle = normalizeStudentApplicationProgramName(title);
     const titleHours = getStudentApplicationProgramHours(title);
     const comparablePrograms = (state.data.collections.programs || []).filter((program) => (
@@ -24472,10 +24487,10 @@ MAX - https://bizvmax.ru/zifra_plus
           dateFrom: filters.dateFrom,
           dateTo: filters.dateTo,
           programName: programs.length === 1 ? String(programs[0]?.name || "") : "",
-          productId: programs.length === 1 ? String(programs[0]?.landingCode || "") : "",
+          productId: programs.length === 1 ? String(programs[0]?.productId || programs[0]?.landingCode || "") : "",
           programs: programs.map((program) => ({
             programName: String(program?.name || ""),
-            productId: String(program?.landingCode || "")
+            productId: String(program?.productId || program?.landingCode || "")
           })),
           onlyPaid: filters.onlyPaid
         })
@@ -44887,7 +44902,10 @@ MAX - https://bizvmax.ru/zifra_plus
     if (!program || String(program.type || "").trim().toUpperCase() !== "ПРО") throw new Error("Напоминания доступны только для вебинаров ПРО.");
     if (!["students", "teacher"].includes(audience)) throw new Error("Неизвестный вид сообщения.");
     const applications = fromImport ? getSelectedStudentContactRows(STUDENT_APPLICATIONS_IMPORT_TABLE_CONFIG_ID) : [];
-    const selected = applications.filter(row => String(getStudentApplicationProgram(row)?.id) === String(program.id));
+    // Only the teacher's count can use the entire query result. Never expand a mailing list implicitly.
+    const allInPeriod = fromImport && audience === "teacher" && !applications.length;
+    const sourceRows = allInPeriod ? state.studentApplicationsImport.rows || [] : applications;
+    const selected = sourceRows.filter(row => String(getStudentApplicationProgram(row)?.id) === String(program.id));
     const importStudents = fromImport && audience === "students";
     const applicationRecords = new Set(selected);
     const enrolled = (collections.students || []).filter((student) => (
@@ -44982,10 +45000,10 @@ MAX - https://bizvmax.ru/zifra_plus
       duplicateGroups: Array.from(duplicateEmails, ([email, records]) => ({
         email, entries: records.map(record => ({
           name: String(record.name || "").trim(),
-          source: applicationRecords.has(record) ? "Выделенные заявки" : "На зачисление"
+          source: applicationRecords.has(record) ? (allInPeriod ? "Заявки за период" : "Выделенные заявки") : "На зачисление"
         }))
       })),
-      fromImport, includeEnrolled, registrationStats, registrationLists, otherApplications: applications.length - selected.length };
+      fromImport, allInPeriod, includeEnrolled, registrationStats, registrationLists, otherApplications: allInPeriod ? 0 : applications.length - selected.length };
   }
 
   function renderWebinarMessage(template, fields) {
@@ -45236,7 +45254,7 @@ MAX - https://bizvmax.ru/zifra_plus
       const stats = context.registrationStats;
       const expanded = backdrop.querySelector('[data-webinar-stat][aria-expanded="true"]')?.dataset.webinarStat;
       const labels = {
-        selected: "Выделено заявок",
+        selected: context.allInPeriod ? "Заявок за период" : "Выделено заявок",
         enrolled: context.includeEnrolled ? "На зачисление" : "На зачисление (не учтены)",
         duplicates: "Повторы email",
         unique: "Уникальных слушателей"
@@ -45244,6 +45262,8 @@ MAX - https://bizvmax.ru/zifra_plus
       backdrop.querySelector("[data-webinar-preview-summary]").innerHTML = `
         <p><strong>${escapeHtml(context.fields.ДатаВебинара || "Дата не задана")} · ${escapeHtml(context.fields.ВремяВебинара || "Время не задано")} мск</strong>${context.fields.СсылкаПодключения ? ` · <a href="${escapeAttr(context.fields.СсылкаПодключения)}" target="_blank" rel="noopener noreferrer">Подключение к вебинару ↗</a>` : ""}</p>
         ${stats ? `
+          ${context.allInPeriod ? `<p class="muted">Заявки не выделены. Учтены все загруженные заявки этого вебинара за период импорта.</p>
+            ${state.studentApplicationsImport.truncated ? '<p class="advertising-inline-message is-error">Загружена только часть заявок. Для точного подсчёта выберите этот вебинар в фильтре импорта и повторите запрос.</p>' : ""}` : ""}
           <dl class="webinar-registration-stats">
             ${Object.entries(labels).map(([key, label]) => `<div><dt>${label}</dt><dd>${stats[key]
               ? `<button type="button" data-webinar-stat="${key}" aria-expanded="false" aria-controls="webinarRegistrationList" aria-label="${label}: ${stats[key]}">${stats[key]}</button>`

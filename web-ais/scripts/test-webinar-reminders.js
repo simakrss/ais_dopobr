@@ -308,8 +308,16 @@ async function test() {
   assert.equal(imported.calls.length, 2);
 
   const teacherPreview = (includeEnrolled) => imported.c.getWebinarMessageContext("pro", "teacher", "t1", data, true, includeEnrolled);
-  assert.equal(teacherPreview(false).fields.КоличествоРегистраций, "0");
-  assert.equal(teacherPreview().fields.КоличествоРегистраций, "2", "Only unique valid enrolled addresses without selection");
+  assert.equal(teacherPreview(false).fields.КоличествоРегистраций, "3");
+  assert.equal(teacherPreview().fields.КоличествоРегистраций, "3");
+  assert.equal(teacherPreview().allInPeriod, true);
+  assert.equal(teacherPreview().otherApplications, 0);
+  assert.equal(teacherPreview().registrationStats.selected, 5);
+  assert.equal(teacherPreview().duplicateGroups[0].entries[0].source, "Заявки за период");
+  assert.equal(importPreview(false).recipients.length, 0, "Never implicitly mail all applicants");
+  selection.selected = ["3"];
+  assert.equal(teacherPreview(false).fields.КоличествоРегистраций, "0", "Another selected webinar is not an empty selection");
+  selection.selected = [];
   selection.rows.push({ id: 7, programId: "pro", email: " new@example.test " },
     { id: 8, programId: "pro", email: "NEW@example.test" });
   selection.selected = ["1", "2", "3", "4", "7", "8"];
