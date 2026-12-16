@@ -188,6 +188,35 @@ assert.doesNotMatch(showSource, /(?:window\.)?location\s*=|window\.open\s*\(/u);
 assert.match(showSource, /pointerdown/u, "Щелчок вне меню должен закрывать его");
 assert.match(showSource, /(?:Escape|Tab)/u, "Меню должно закрываться с клавиатуры");
 
+assert.match(showSource, /Выделить всех на этой программе/u);
+const rows = [
+  { id: 1, _programMatch: { kind: "stored", programId: "a" }, payment: 100 },
+  { id: 2, _programMatch: { kind: "exact", programId: "b" }, payment: 200 },
+  { id: 3, _programMatch: { kind: "product", programId: "a" }, payment: 300 },
+  { id: 4, _programMatch: { kind: "suggested", programId: "a" }, program: "Курс 300 ч", payment: 400 },
+  { id: 5, _programMatch: { kind: "exact", programId: "a" }, payment: 500, hidden: true }
+];
+const form = { rows, selected: ["2"], pageSize: 1 };
+let refresh = false;
+const selection = vm.createContext({
+  state: { studentApplicationsImport: form },
+  getVisibleStudentApplications: () => rows.filter(row => !row.hidden),
+  getStudentApplicationReceiptAmount: row => row.payment,
+  updateStudentApplicationsSelectionUi: options => { refresh = options.refreshAll; }
+});
+vm.runInContext(["getStudentApplicationProgramTitle", "studentApplicationSelectionProgramKey",
+  "selectStudentApplicationsByProgram", "applyStudentApplicationSelection"].map(extractNamedFunction).join("\n"), selection);
+const key = selection.studentApplicationSelectionProgramKey;
+selection.selectStudentApplicationsByProgram(key(rows[0]));
+selection.selectStudentApplicationsByProgram(key(rows[0]));
+assert.deepEqual(Array.from(form.selected), ["2", "1", "3"]);
+assert.equal(form.selectedPayment, 600);
+assert.equal(refresh, true);
+assert.equal(key({}), "");
+assert.equal(key({program:" КУРС  300 ч "}), key(rows[3]));
+assert.notEqual(key({program:"Курс 600 ч"}), key(rows[3]));
+assert.notEqual(key({productId:42}), key({productId:43}));
+
 class FakeRow {
   constructor() {
     this.dataset = { studentApplicationRow: "row-1" };

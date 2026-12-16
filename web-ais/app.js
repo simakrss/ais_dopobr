@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.665",
+    version: "1.7.666",
     releasedAt: "2026-12-16"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.666",
+      releasedAt: "2026-12-16",
+      changes: ["В контекстном меню заявки можно выделить всех на этой программе на всех страницах с учётом поиска и фильтров."]
+    },
     {
       version: "1.7.665",
       releasedAt: "2026-12-16",
@@ -23001,7 +23006,7 @@ MAX - https://bizvmax.ru/zifra_plus
       const row = rows[index];
       const source = getStudentApplicationProgramMappingSource(row);
       const matchKey = [
-        source.sourceProgramNormalized,
+        source.sourceProgram,
         source.sourceProductId,
         source.sourceType
       ].join("\u0000");
@@ -23162,6 +23167,15 @@ MAX - https://bizvmax.ru/zifra_plus
     closeStudentApplicationsImportContextMenu();
   }
 
+  function studentApplicationSelectionProgramKey(row) {
+    const match = row._programMatch;
+    if (match?.programId && match.kind !== "suggested") return "program:" + match.programId;
+    const product = String(row.productId || "").trim();
+    if (product) return JSON.stringify(["product", row.sourceType || "", product]);
+    const title = getStudentApplicationProgramTitle(row).replace(/\s+/gu, " ").toLocaleLowerCase("ru-RU");
+    return title ? "title:" + title : "";
+  }
+
   function showStudentApplicationsImportContextMenu(rowElement, x, y) {
     closeStudentApplicationsImportContextMenu();
     if (!(rowElement instanceof Element) || !rowElement.isConnected) return;
@@ -23174,7 +23188,8 @@ MAX - https://bizvmax.ru/zifra_plus
     menu.className = "field-copy-popup student-applications-import-context-menu";
     menu.setAttribute("data-student-applications-import-context-menu", "true");
     menu.setAttribute("role", "menu");
-    menu.setAttribute("aria-label", "Ссылки заявки");
+    menu.setAttribute("aria-label", "Действия с заявкой");
+    const programKey = studentApplicationSelectionProgramKey(application);
     menu.setAttribute("tabindex", "-1");
     menu.studentApplicationsImportContextMenuOpener = rowElement;
     menu.innerHTML = `
@@ -23198,6 +23213,13 @@ MAX - https://bizvmax.ru/zifra_plus
         ${renderExternalLinkIcon()}
         <span>Перейти к заявке в интернет-магазин</span>
       </button>
+      <button data-student-application-import-link="select-program" type="button" role="menuitem" tabindex="-1"
+        ${programKey ? "" : 'disabled aria-disabled="true" title="В заявке не указана программа"'}>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3" y="3" width="18" height="18" rx="3"/><path d="m7 12 3 3 7-7"/>
+        </svg>
+        <span>Выделить всех на этой программе</span>
+      </button>
     `;
     document.body.appendChild(menu);
     rowElement.setAttribute("aria-expanded", "true");
@@ -23214,6 +23236,12 @@ MAX - https://bizvmax.ru/zifra_plus
     menuItems.forEach((item) => {
       item.addEventListener("click", () => {
         const action = String(item.dataset.studentApplicationImportLink || "");
+        if (action === "select-program") {
+          if (!programKey || item.disabled) return;
+          closeStudentApplicationsImportContextMenu({ restoreFocus: true });
+          selectStudentApplicationsByProgram(programKey);
+          return;
+        }
         const url = action === "landing" ? links.landingUrl : links.orderUrl;
         if (!url || item.disabled) return;
         closeStudentApplicationsImportContextMenu({ restoreFocus: true });
@@ -24435,6 +24463,19 @@ MAX - https://bizvmax.ru/zifra_plus
       if (allSelected) selected.delete(id);
       else selected.add(id);
     });
+    applyStudentApplicationSelection(selected);
+  }
+
+  function selectStudentApplicationsByProgram(programKey) {
+    if (!programKey) return;
+    const selected = new Set(state.studentApplicationsImport.selected || []);
+    for (const row of getVisibleStudentApplications()) {
+      if (studentApplicationSelectionProgramKey(row) === programKey) selected.add(String(row.id));
+    }
+    applyStudentApplicationSelection(selected);
+  }
+
+  function applyStudentApplicationSelection(selected) {
     state.studentApplicationsImport.selected = [...selected];
     state.studentApplicationsImport.selectedPayment = (state.studentApplicationsImport.rows || [])
       .reduce((sum, row) => selected.has(String(row.id))
