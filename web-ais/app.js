@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.668",
+    version: "1.7.669",
     releasedAt: "2026-12-16"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.669",
+      releasedAt: "2026-12-16",
+      changes: ["В меню заявки можно скопировать промосообщение и подготовить напоминания слушателям и преподавателю вебинара со ссылкой для подключения."]
+    },
     {
       version: "1.7.668",
       releasedAt: "2026-12-16",
@@ -23200,6 +23205,8 @@ MAX - https://bizvmax.ru/zifra_plus
     if (!application) return;
     const links = getStudentApplicationsImportContextLinks(application);
     const program = getStudentApplicationProgram(application);
+    const programActions = getStudentProgramMenuActions(program)
+      .filter(item => ["copy-promo", "students", "teacher"].includes(item.action));
     const programReason = !canAccessView("programs") ? "Нет доступа к разделу «Программы»"
       : !program?.id ? "Сначала сопоставьте заявку с образовательной программой."
       : state.studentApplicationsImport.importing || state.studentApplicationsImport.loading
@@ -23233,13 +23240,6 @@ MAX - https://bizvmax.ru/zifra_plus
         ${renderExternalLinkIcon()}
         <span>Перейти к заявке в интернет-магазин</span>
       </button>
-      <button data-student-application-import-link="program" type="button" role="menuitem" tabindex="-1"
-        title="${escapeAttr(programReason || program.name || "")}" ${programReason ? 'disabled aria-disabled="true"' : ""}>
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="m2 9 10-5 10 5-10 5zM6 11v6q6 5 12 0v-6M22 9v7"/>
-        </svg>
-        <span>Перейти к образовательной программе</span>
-      </button>
       <button data-student-application-import-link="select-program" type="button" role="menuitem" tabindex="-1"
         ${programKey ? "" : 'disabled aria-disabled="true" title="В заявке не указана программа"'}>
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -23254,6 +23254,21 @@ MAX - https://bizvmax.ru/zifra_plus
         </svg>
         <span>Выделить уникальных в списке</span>
       </button>
+      <div role="separator"></div>
+      <button data-student-application-import-link="program" type="button" role="menuitem" tabindex="-1"
+        title="${escapeAttr(programReason || program.name || "")}" ${programReason ? 'disabled aria-disabled="true"' : ""}>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="m2 9 10-5 10 5-10 5zM6 11v6q6 5 12 0v-6M22 9v7"/>
+        </svg>
+        <span>Перейти к образовательной программе</span>
+      </button>
+      ${programActions.map(item => `
+        <button data-student-application-import-link="${item.action}" type="button" role="menuitem" tabindex="-1"
+          ${item.disabled ? 'disabled aria-disabled="true"' : ""} ${item.title ? `title="${escapeAttr(item.title)}"` : ""}>
+          ${renderCommunicationActionIcon(item.action === "copy-promo" ? "copy" : "mail")}
+          <span>${escapeHtml(item.label)}</span>
+        </button>
+      `).join("")}
     `;
     document.body.appendChild(menu);
     rowElement.setAttribute("aria-expanded", "true");
@@ -23275,6 +23290,12 @@ MAX - https://bizvmax.ru/zifra_plus
           closeStudentApplicationsImportContextMenu({ restoreFocus: true });
           void openProgramCardById(program.id, state.studentApplicationsImport)
             .catch(error => alert(error.message || "Не удалось открыть карточку программы."));
+          return;
+        }
+        if (programActions.some(item => item.action === action && !item.disabled)) {
+          closeStudentApplicationsImportContextMenu({ restoreFocus: true });
+          void performStudentProgramMenuAction(program.id, action, rowElement)
+            .catch(error => alert(error.message || "Не удалось открыть сообщение программы."));
           return;
         }
         if (action === "select-unique") {

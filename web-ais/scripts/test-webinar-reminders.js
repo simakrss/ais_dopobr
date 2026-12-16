@@ -9,6 +9,7 @@ const functions = new Map([...source.matchAll(
 )].map((match) => [match[1], match[0]]));
 const constants = source.slice(source.indexOf("  const WEBINAR_MESSAGE_FIELDS"), source.indexOf("  const PRO_STUDENT_ARCHIVE_ADDITIONAL_STATUS"));
 const names = [
+  "splitFullName",
   "normalizeWebinarMessageTemplates", "renderWebinarMessageSettings", "getWebinarTemplateError", "saveWebinarMessageSettings",
   "getWebinarProgramForStudent", "getWebinarMessageContext", "renderWebinarMessage", "deliverWebinarMessages",
   "getStudentContextProgram", "getStudentProgramPromoMessage", "getStudentProgramMenuActions", "performStudentProgramMenuAction",

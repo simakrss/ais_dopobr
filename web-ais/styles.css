@@ -12457,8 +12457,15 @@ body.card-window-moving {
   min-width: min(300px, calc(100vw - 16px));
 }
 
+.student-applications-import-context-menu [role="separator"] {
+  height: 1px;
+  margin: 3px 6px;
+  background: var(--line);
+}
+
 .student-applications-import-context-menu button {
-  white-space: nowrap;
+  white-space: normal;
+  text-align: left;
 }
 
 .student-applications-import-table tbody tr:hover td {
