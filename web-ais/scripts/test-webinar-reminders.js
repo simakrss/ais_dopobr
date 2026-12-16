@@ -301,9 +301,14 @@ async function test() {
   assert.ok(imported.calls.every(item => item.entityType === "email"));
   selection.selected = [];
   data.students = fixtureData().collections.students;
-  assert.ok(importPreview(false).errors.length);
-  assert.equal(importPreview(false).recipients.length, 0);
-  assert.equal(importPreview().recipients.length, 2);
+  const periodPreview = importPreview(false);
+  assert.equal(periodPreview.errors.length, 0);
+  assert.equal(periodPreview.allInPeriod, true);
+  assert.equal(periodPreview.registrationStats.selected, 5);
+  assert.equal(periodPreview.recipients[0].id, "2");
+  assert.deepEqual(Array.from(periodPreview.recipients, item => item.email).sort(),
+    ["first@example.test", "second@example.test", "unchecked@example.test"]);
+  assert.equal(importPreview().recipients.length, 3);
   assert.ok((await imported.c.deliverWebinarMessages(preview, mail)).stopped);
   assert.equal(imported.calls.length, 2);
 
@@ -314,8 +319,8 @@ async function test() {
   assert.equal(teacherPreview().otherApplications, 0);
   assert.equal(teacherPreview().registrationStats.selected, 5);
   assert.equal(teacherPreview().duplicateGroups[0].entries[0].source, "Заявки за период");
-  assert.equal(importPreview(false).recipients.length, 0, "Never implicitly mail all applicants");
   selection.selected = ["3"];
+  assert.equal(importPreview(false).recipients.length, 0, "Do not expand selection from another webinar");
   assert.equal(teacherPreview(false).fields.КоличествоРегистраций, "0", "Another selected webinar is not an empty selection");
   selection.selected = [];
   selection.rows.push({ id: 7, programId: "pro", email: " new@example.test " },
@@ -389,6 +394,11 @@ async function test() {
   assert.equal(selectedOnly.recipients.length, 1);
   await imported.c.deliverWebinarMessages(selectedOnly, mail);
   assert.equal(imported.calls.length, 9);
+  selection.selected = [];
+  const allRecipients = importPreview();
+  await imported.c.deliverWebinarMessages(allRecipients, mail);
+  assert.deepEqual(imported.calls.slice(9).map(item => item.email.toLowerCase()).sort(),
+    ["first@example.test", "new@example.test", "second@example.test", "unchecked@example.test"]);
   assert.equal(imported.calls[8].email, "teacher@example.test");
 
   const selectedHarness = harness(); const selectionContext=selectedHarness.c.getWebinarMessageContext("pro");

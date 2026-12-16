@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.679",
+    version: "1.7.680",
     releasedAt: "2026-12-16"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.680",
+      releasedAt: "2026-12-16",
+      changes: ["Без выделения заявок напоминание слушателям учитывает все заявки этого вебинара за период импорта. Каждый email получает одно письмо."]
+    },
     {
       version: "1.7.679",
       releasedAt: "2026-12-16",
@@ -44901,9 +44906,9 @@ MAX - https://bizvmax.ru/zifra_plus
     const program = programs.find((item) => String(item.id) === String(programId));
     if (!program || String(program.type || "").trim().toUpperCase() !== "ПРО") throw new Error("Напоминания доступны только для вебинаров ПРО.");
     if (!["students", "teacher"].includes(audience)) throw new Error("Неизвестный вид сообщения.");
-    const applications = fromImport ? getSelectedStudentContactRows(STUDENT_APPLICATIONS_IMPORT_TABLE_CONFIG_ID) : [];
-    // Only the teacher's count can use the entire query result. Never expand a mailing list implicitly.
-    const allInPeriod = fromImport && audience === "teacher" && !applications.length;
+    // Decide before filtering by webinar: selecting another program must not expand the mailing list.
+    const allInPeriod = fromImport && !state.studentApplicationsImport.selected?.length;
+    const applications = fromImport && !allInPeriod ? getSelectedStudentContactRows(STUDENT_APPLICATIONS_IMPORT_TABLE_CONFIG_ID) : [];
     const sourceRows = allInPeriod ? state.studentApplicationsImport.rows || [] : applications;
     const selected = sourceRows.filter(row => String(getStudentApplicationProgram(row)?.id) === String(program.id));
     const importStudents = fromImport && audience === "students";
@@ -44967,7 +44972,7 @@ MAX - https://bizvmax.ru/zifra_plus
     if (!joinUrl) errors.push("На вкладке «Основное» программы в поле «Ссылка на отчет по оценкам / ссылка на подключение» укажите корректную HTTPS-ссылку подключения SberJazz.");
     if (audience === "teacher" && !teacher) errors.push("Выберите преподавателя из базы сотрудников.");
     if (audience === "students" && !registrations.length) errors.push(fromImport
-      ? "Выделите галочками заявки на этот вебинар в форме импорта."
+      ? (allInPeriod ? "За выбранный период нет заявок на этот вебинар." : "Среди выделенных заявок нет заявок на этот вебинар.")
       : "У этой программы нет слушателей со статусом «На зачисление».");
     const seenEmails = new Set();
     const recipients = [];
