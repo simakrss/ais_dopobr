@@ -319,6 +319,18 @@ async function test() {
   assert.equal(importPreview(false).recipients.length, 2);
   const combined = teacherPreview();
   for (const getPreview of [importPreview, teacherPreview]) {
+    for (const include of [true, false]) {
+      const current = getPreview(include);
+      const lists = current.registrationLists;
+      for (const key of ["selected", "enrolled", "unique"]) {
+        assert.equal(lists[key].length, current.registrationStats[key]);
+      }
+      assert.equal(lists.enrolled[0].name, "Анна Тестовая");
+      assert.ok(lists.selected.some(row => row.email === "invalid"));
+      const emails = Array.from(lists.unique, row => row.email.trim().toLowerCase()).sort();
+      assert.deepEqual(emails, include ? ["first@example.test", "new@example.test", "second@example.test"]
+        : ["first@example.test", "new@example.test"]);
+    }
     const groups = getPreview().duplicateGroups;
     assert.equal(groups.length, 2);
     const first = groups.find(group => group.email === "first@example.test");
