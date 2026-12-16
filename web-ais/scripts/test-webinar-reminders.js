@@ -289,7 +289,7 @@ async function test() {
       { id: 6, programId: "pro", email: "unchecked@example.test" }
     ]
   };
-  const importPreview = () => imported.c.getWebinarMessageContext("pro", "students", "", data, true);
+  const importPreview = (includeEnrolled) => imported.c.getWebinarMessageContext("pro", "students", "", data, true, includeEnrolled);
   const preview = importPreview();
   assert.equal(preview.otherApplications, 1);
   assert.equal(preview.skipped.length, 2);
@@ -300,8 +300,9 @@ async function test() {
   assert.ok(imported.calls.every(item => item.entityType === "email"));
   selection.selected = [];
   data.students = fixtureData().collections.students;
-  assert.ok(importPreview().errors.length);
-  assert.equal(importPreview().recipients.length, 0);
+  assert.ok(importPreview(false).errors.length);
+  assert.equal(importPreview(false).recipients.length, 0);
+  assert.equal(importPreview().recipients.length, 2);
   assert.ok((await imported.c.deliverWebinarMessages(preview, mail)).stopped);
   assert.equal(imported.calls.length, 2);
 
@@ -310,6 +311,11 @@ async function test() {
   selection.rows.push({ id: 7, programId: "pro", email: " new@example.test " },
     { id: 8, programId: "pro", email: "NEW@example.test" });
   selection.selected = ["1", "2", "3", "4", "7", "8"];
+  const students = importPreview();
+  assert.equal(students.recipients.length, 3);
+  assert.equal(students.fields.КоличествоРегистраций, "3");
+  assert.equal(students.recipients.filter(item => item.fromApplication).length, 2);
+  assert.equal(importPreview(false).recipients.length, 2);
   const combined = teacherPreview();
   assert.equal(combined.fields.КоличествоРегистраций, "3");
   assert.equal(combined.otherApplications, 1);
@@ -321,6 +327,13 @@ async function test() {
   selection.selected = [];
   assert.ok((await imported.c.deliverWebinarMessages(combined, mail)).stopped);
   assert.equal(imported.calls.length, 3);
+  selection.selected = ["1", "2", "3", "4", "7", "8"];
+  await imported.c.deliverWebinarMessages(students, mail);
+  assert.deepEqual(imported.calls.slice(3).map(item => item.email.toLowerCase()).sort(),
+    ["first@example.test", "new@example.test", "second@example.test"]);
+  assert.equal(imported.calls.find(item => item.entityId === "s2").entityType, "students");
+  await imported.c.deliverWebinarMessages(importPreview(false), mail);
+  assert.equal(imported.calls.length, 8);
 
   const selectedHarness = harness(); const selectionContext=selectedHarness.c.getWebinarMessageContext("pro");
   const excluded=[" FIRST@EXAMPLE.TEST "];
