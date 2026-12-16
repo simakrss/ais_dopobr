@@ -26071,6 +26071,43 @@ body.orderable-tab-dragging [data-orderable-tabs] [data-orderable-tab] {
   font-weight: 700;
 }
 
+.webinar-registration-stats [data-webinar-duplicates-toggle] {
+  padding: 0 8px;
+  margin-left: -8px;
+  border: 0;
+  background: transparent;
+  color: var(--teal);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+  font: inherit;
+}
+
+.webinar-registration-stats [data-webinar-duplicates-toggle]::after {
+  content: "▾";
+  margin-left: 5px;
+}
+
+.webinar-registration-stats [aria-expanded="true"]::after {
+  content: "▴";
+}
+
+.webinar-duplicate-emails {
+  margin-bottom: 8px;
+  max-height: min(240px, 35vh);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel-soft);
+}
+
+.webinar-duplicate-emails ul {
+  margin: 3px 0 8px;
+  padding-left: 20px;
+}
+
 .webinar-registration-stats > div:last-child {
   color: var(--teal);
   border-color: currentColor;

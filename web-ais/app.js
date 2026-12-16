@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.674",
+    version: "1.7.675",
     releasedAt: "2026-12-16"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.675",
+      releasedAt: "2026-12-16",
+      changes: ["В обоих напоминаниях из импорта нажмите на число повторов email, чтобы увидеть все совпавшие записи с ФИО и источником."]
+    },
     {
       version: "1.7.674",
       releasedAt: "2026-12-16",
@@ -44873,6 +44878,7 @@ MAX - https://bizvmax.ru/zifra_plus
     ));
     let registrations = enrolled;
     let registrationStats = null;
+    const duplicateEmails = new Map();
     if (importStudents) {
       selected.sort((a, b) => (parseStudentApplicationSortDate(b.dateCreated) ?? parseStudentApplicationSortDate(b.date) ?? 0)
         - (parseStudentApplicationSortDate(a.dateCreated) ?? parseStudentApplicationSortDate(a.date) ?? 0)
@@ -44886,6 +44892,10 @@ MAX - https://bizvmax.ru/zifra_plus
         const email = String(record.email || "").trim().toLowerCase();
         if (!validEmail.test(email)) invalid++;
         else if (!unique.has(email)) unique.set(email, record);
+        else {
+          if (!duplicateEmails.has(email)) duplicateEmails.set(email, [unique.get(email)]);
+          duplicateEmails.get(email).push(record);
+        }
       }
       registrationStats = {
         selected: selected.length, enrolled: enrolled.length, invalid,
@@ -44951,6 +44961,12 @@ MAX - https://bizvmax.ru/zifra_plus
     };
     const fingerprint = JSON.stringify({ programId, audience, fields, recipients, skipped });
     return { programId, audience, teacherId, program, registrations, recipients, skipped, fields, errors, fingerprint,
+      duplicateGroups: Array.from(duplicateEmails, ([email, records]) => ({
+        email, entries: records.map(record => ({
+          name: String(record.name || "").trim() || "ФИО не указано",
+          source: applicationRecords.has(record) ? "Выделенные заявки" : "На зачисление"
+        }))
+      })),
       fromImport, includeEnrolled, registrationStats, otherApplications: applications.length - selected.length };
   }
 
@@ -45181,15 +45197,22 @@ MAX - https://bizvmax.ru/zifra_plus
       }
       previewErrors = [...context.errors, ...(templateError ? [templateError] : [])];
       const stats = context.registrationStats;
+      const showDuplicates = backdrop.querySelector("[data-webinar-duplicates-toggle]")?.getAttribute("aria-expanded") === "true";
       backdrop.querySelector("[data-webinar-preview-summary]").innerHTML = `
         <p><strong>${escapeHtml(context.fields.ДатаВебинара || "Дата не задана")} · ${escapeHtml(context.fields.ВремяВебинара || "Время не задано")} мск</strong>${context.fields.СсылкаПодключения ? ` · <a href="${escapeAttr(context.fields.СсылкаПодключения)}" target="_blank" rel="noopener noreferrer">Подключение к вебинару ↗</a>` : ""}</p>
         ${stats ? `
           <dl class="webinar-registration-stats">
             <div><dt>Выделено заявок</dt><dd>${stats.selected}</dd></div>
             <div><dt>На зачисление${context.includeEnrolled ? "" : " (не учтены)"}</dt><dd>${stats.enrolled}</dd></div>
-            <div><dt>Повторы email</dt><dd>${stats.duplicates}</dd></div>
+            <div><dt>Повторы email</dt><dd>${stats.duplicates ? `<button type="button" data-webinar-duplicates-toggle aria-expanded="${showDuplicates}" aria-controls="webinarDuplicateEmails" aria-label="Повторы email: ${stats.duplicates}">${stats.duplicates}</button>` : "0"}</dd></div>
             <div><dt>Уникальных слушателей</dt><dd>${stats.unique}</dd></div>
           </dl>
+          ${stats.duplicates ? `<section class="webinar-duplicate-emails" id="webinarDuplicateEmails" aria-label="Повторяющиеся адреса" ${showDuplicates ? "" : "hidden"}>
+            <p>Адресов с повторами: ${context.duplicateGroups.length}. Показаны все записи для каждого адреса.</p>
+            ${context.duplicateGroups.map(group => `<div><strong>${escapeHtml(group.email)}</strong>
+              <ul>${group.entries.map(entry => `<li>${escapeHtml(entry.name)} <span class="muted">— ${escapeHtml(entry.source)}</span></li>`).join("")}</ul>
+            </div>`).join("")}
+          </section>` : ""}
           ${stats.invalid ? `<p class="muted">Без корректного email: ${stats.invalid}. В итог не включены.</p>` : ""}
         ` : `<p>Зарегистрировано со статусом «На зачисление»: <strong>${context.registrations.length}</strong>. Получателей писем: <strong data-webinar-selected-count></strong> из ${context.recipients.length}.</p>`}
         ${context.otherApplications ? `<p class="muted">Пропущено выделенных заявок вне этого вебинара: ${context.otherApplications}.</p>` : ""}
@@ -45198,6 +45221,12 @@ MAX - https://bizvmax.ru/zifra_plus
           <ul>${context.recipients.map((item) => `<li>${audience === "students" ? `<label class="webinar-recipient-choice"><input type="checkbox" data-webinar-recipient="${escapeAttr(item.email.toLowerCase())}" aria-label="${escapeAttr(`Отправить: ${item.name} — ${item.email}`)}"><span>${escapeHtml(item.name)} — ${escapeHtml(item.email)}</span></label>` : `${escapeHtml(item.name)} — ${escapeHtml(item.email)}`}</li>`).join("")}${context.skipped.map((item) => `<li class="muted">${escapeHtml(item.name)} — ${escapeHtml(item.email || "Email отсутствует")}: ${escapeHtml(item.reason)}</li>`).join("")}</ul>
         </details>
         ${previewErrors.length ? `<p class="advertising-inline-message is-error" role="alert">${previewErrors.map(escapeHtml).join("<br>")}</p>` : ""}`;
+      const toggleDuplicates = backdrop.querySelector("[data-webinar-duplicates-toggle]");
+      toggleDuplicates?.addEventListener("click", () => {
+        const panel = backdrop.querySelector("#webinarDuplicateEmails");
+        panel.hidden = !panel.hidden;
+        toggleDuplicates.setAttribute("aria-expanded", String(!panel.hidden));
+      });
       updateRecipientSelection();
       status.textContent = checkCount ? `Проверьте число регистраций в изменённом письме. Сейчас их ${context.fields.КоличествоРегистраций}.` : "Просмотр перед отправкой";
     };
