@@ -305,6 +305,23 @@ async function test() {
   assert.ok((await imported.c.deliverWebinarMessages(preview, mail)).stopped);
   assert.equal(imported.calls.length, 2);
 
+  const teacherPreview = () => imported.c.getWebinarMessageContext("pro", "teacher", "t1", data, true);
+  assert.equal(teacherPreview().fields.КоличествоРегистраций, "2", "Only unique valid enrolled addresses without selection");
+  selection.rows.push({ id: 7, programId: "pro", email: " new@example.test " },
+    { id: 8, programId: "pro", email: "NEW@example.test" });
+  selection.selected = ["1", "2", "3", "4", "7", "8"];
+  const combined = teacherPreview();
+  assert.equal(combined.fields.КоличествоРегистраций, "3");
+  assert.equal(combined.otherApplications, 1);
+  assert.equal(combined.recipients.length, 1);
+  await imported.c.deliverWebinarMessages(combined, mail);
+  assert.equal(imported.calls.length, 3);
+  assert.equal(imported.calls[2].email, "teacher@example.test");
+  assert.equal(imported.calls[2].entityType, "contracts");
+  selection.selected = [];
+  assert.ok((await imported.c.deliverWebinarMessages(combined, mail)).stopped);
+  assert.equal(imported.calls.length, 3);
+
   const selectedHarness = harness(); const selectionContext=selectedHarness.c.getWebinarMessageContext("pro");
   const excluded=[" FIRST@EXAMPLE.TEST "];
   assert.equal(selectedHarness.c.getSelectedWebinarRecipients(selectionContext,excluded).length,1);
