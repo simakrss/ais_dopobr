@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.676",
+    version: "1.7.677",
     releasedAt: "2026-12-16"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.677",
+      releasedAt: "2026-12-16",
+      changes: ["В каждом раскрывающемся списке напоминаний из импорта можно скопировать ФИО и email всех показанных слушателей."]
+    },
     {
       version: "1.7.676",
       releasedAt: "2026-12-16",
@@ -44968,7 +44973,7 @@ MAX - https://bizvmax.ru/zifra_plus
     return { programId, audience, teacherId, program, registrations, recipients, skipped, fields, errors, fingerprint,
       duplicateGroups: Array.from(duplicateEmails, ([email, records]) => ({
         email, entries: records.map(record => ({
-          name: String(record.name || "").trim() || "ФИО не указано",
+          name: String(record.name || "").trim(),
           source: applicationRecords.has(record) ? "Выделенные заявки" : "На зачисление"
         }))
       })),
@@ -45115,6 +45120,14 @@ MAX - https://bizvmax.ru/zifra_plus
     else { menu.tabIndex = -1; menu.focus({ preventScroll: true }); }
   }
 
+  function formatWebinarListContacts(context, key) {
+    const rows = key === "duplicates"
+      ? context.duplicateGroups.flatMap(group => group.entries.map(entry => ({ name: entry.name, email: group.email })))
+      : context.registrationLists[key];
+    return rows.map(({ name, email }) => formatContactDetailsText({ name, email }))
+      .filter(Boolean).join("\r\n\r\n");
+  }
+
   function openWebinarMessageComposer(programId, audience, opener = null, fromImport = false) {
     if (document.querySelector("[data-webinar-message-composer]")) return;
     let context;
@@ -45234,13 +45247,36 @@ MAX - https://bizvmax.ru/zifra_plus
           panel.hidden = !key;
           if (!key) return;
           panel.setAttribute("aria-label", labels[key]);
-          panel.innerHTML = key === "duplicates"
+          const listMarkup = key === "duplicates"
             ? `<p>Адресов с повторами: ${context.duplicateGroups.length}. Показаны все записи для каждого адреса.</p>
               ${context.duplicateGroups.map(group => `<div><strong>${escapeHtml(group.email)}</strong>
-                <ul>${group.entries.map(entry => `<li>${escapeHtml(entry.name)} <span class="muted">— ${escapeHtml(entry.source)}</span></li>`).join("")}</ul>
+                <ul>${group.entries.map(entry => `<li>${escapeHtml(entry.name || "ФИО не указано")} <span class="muted">— ${escapeHtml(entry.source)}</span></li>`).join("")}</ul>
               </div>`).join("")}`
-            : `<strong>${labels[key]}: ${stats[key]}</strong>
-              <ol>${context.registrationLists[key].map(row => `<li>${escapeHtml(String(row.name || "").trim() || "ФИО не указано")} — ${escapeHtml(String(row.email || "").trim() || "Email не указан")}</li>`).join("")}</ol>`;
+            : `<ol>${context.registrationLists[key].map(row => `<li>${escapeHtml(String(row.name || "").trim() || "ФИО не указано")} — ${escapeHtml(String(row.email || "").trim() || "Email не указан")}</li>`).join("")}</ol>`;
+          panel.innerHTML = `<div class="webinar-list-actions">
+            <strong>${labels[key]}: ${stats[key]}</strong>
+            <button type="button" class="ghost-button" data-webinar-copy-contacts>Копировать контакты</button>
+            <span class="muted" role="status"></span>
+          </div>${listMarkup}`;
+          const copyButton = panel.querySelector("[data-webinar-copy-contacts]");
+          const copyStatus = panel.querySelector('[role="status"]');
+          copyButton.addEventListener("click", async () => {
+            const text = formatWebinarListContacts(context, key);
+            if (!text) {
+              copyStatus.textContent = "Нет заполненных контактов.";
+              return;
+            }
+            copyButton.disabled = true;
+            copyStatus.textContent = "";
+            try {
+              if (await copyTextToClipboard(text) === false) throw new Error();
+              copyStatus.textContent = "Контакты скопированы";
+            } catch {
+              copyStatus.textContent = "Не удалось скопировать контакты. Проверьте доступ к буферу обмена.";
+            } finally {
+              copyButton.disabled = false;
+            }
+          });
           panel.scrollTop = 0;
         };
         buttons.forEach(button => button.addEventListener("click", () => {
@@ -54104,9 +54140,12 @@ MAX - https://bizvmax.ru/zifra_plus
     textarea.style.position = "fixed";
     textarea.style.opacity = "0";
     document.body.appendChild(textarea);
-    textarea.select();
-    document.execCommand("copy");
-    textarea.remove();
+    try {
+      textarea.select();
+      return document.execCommand("copy");
+    } finally {
+      textarea.remove();
+    }
   }
 
   function addProgramTrainingPlanRow() {

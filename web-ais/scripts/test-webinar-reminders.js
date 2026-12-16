@@ -15,6 +15,7 @@ const names = [
   "getStudentContextProgram", "getStudentProgramPromoMessage", "getStudentProgramMenuActions", "performStudentProgramMenuAction",
   "getWebinarTeacherOptions", "getSelectedWebinarRecipients",
   "getWebinarAuthorTeachers", "parseProgramAuthorPayments", "normalizeProgramAuthorPayments", "normalizePaymentPercent",
+  "formatContactDetailsText", "formatWebinarListContacts",
   "bindWebinarMessageActions", "showWebinarMessageMenu", "openWebinarMessageComposer",
   "hideFieldCopyPopup", "handleFieldCopyPopupOutside", "getStudentCommunicationAddressee",
   "getCardFieldFormulaBinding", "getCardFieldFormula", "setCardFieldFormula", "validateCardFieldFormula", "openCardFieldFormulaSettings",
@@ -331,6 +332,14 @@ async function test() {
       assert.deepEqual(emails, include ? ["first@example.test", "new@example.test", "second@example.test"]
         : ["first@example.test", "new@example.test"]);
     }
+    const contacts = key => imported.c.formatWebinarListContacts(getPreview(), key).split("\r\n\r\n");
+    assert.equal(contacts("selected").length, 5);
+    assert.equal(contacts("enrolled").length, 4);
+    assert.ok(contacts("enrolled").includes("Анна Тестовая\r\nfirst@example.test"));
+    assert.equal(contacts("unique").length, 3);
+    assert.equal(contacts("duplicates").length, 6);
+    assert.ok(contacts("duplicates").includes("Вера Тестовая\r\nfirst@example.test"));
+    assert.equal(imported.c.formatWebinarListContacts(getPreview(false), "unique").split("\r\n\r\n").length, 2);
     const groups = getPreview().duplicateGroups;
     assert.equal(groups.length, 2);
     const first = groups.find(group => group.email === "first@example.test");
