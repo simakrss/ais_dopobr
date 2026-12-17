@@ -45,6 +45,9 @@ async function main(){
   const busy=cmd("reserve",38,true);
   check(!busy.allowed&&busy.ownerBusy&&!busy.review&&Math.abs(busy.retryAt-Date.now()-3000)<1200,"brief owner contention is local");
   check(fs.readFileSync(statePath).equals(beforeBusy),"busy claim never changes the checkpoint");
+  fs.writeFileSync(owner,"publication-lock-unavailable");
+  const unavailableLock=cmd("reserve",39,true);
+  check(unavailableLock.ownerBusy&&!unavailableLock.allowed&&fs.readFileSync(statePath).equals(beforeBusy),"inaccessible owner still blocks all requests");
   fs.writeFileSync(owner,"authentication-stopped");
   const other=cmd("reserve",39,true);
   check(!other.allowed&&other.review&&!other.ownerBusy&&other.retryAt>Date.now()+298000,"unknown deferrals fail closed");
@@ -67,6 +70,23 @@ async function main(){
    });
    check(gateCalls===2&&network===1,"busy worker rechecks locally and makes just one HTTP request");
   } finally {clearInterval(poll);clearTimeout(limit);worker?.stop();}
+  const phases=[],deadline=Date.now()+172000;
+  let realCalls=0;
+  const recovery=relay.createNetworkPolicy({command:async action=>{
+   phases.push(action);
+   if(phases.length===1)throw Object.assign(new Error("bridge"),{deliveryDeferred:true});
+   if(phases.length===2)return {allowed:false,review:true,retryAt:Date.now()+300000};
+   if(phases.length===3)return {allowed:false,retryAt:deadline};
+   if(phases.length===5)return {allowed:false,retryAt:deadline+1000};
+   return {allowed:true,retryAt:0};
+  }});
+  const guarded=relay.createClient("a".repeat(64),{networkPolicy:recovery,fetch:async()=>{realCalls++;return new Response('{"ok":true}');}});
+  for(let i=0;i<2;i++)await assert.rejects(guarded.call("claim"),e=>e.policyUnavailable&&e.localClaimGate&&Math.abs(e.retryAt-Date.now()-10000)<1000);
+  await assert.rejects(guarded.call("claim"),e=>e.localClaimGate&&e.retryAt===deadline);
+  await assert.rejects(guarded.call("claim"),e=>e.localClaimGate&&e.retryAt===deadline+1000);
+  check(realCalls===0&&phases.join()==="reserve,read,read,read,reserve","failed probes, cooldowns and new owner stop delivery before HTTP");
+  await guarded.call("claim");
+  check(realCalls===1&&phases.slice(-3).join()==="read,reserve,success","full local revalidation and fresh reservation precede a single fetch");
   let checkpointFailures=0;
   const finalPolicy=relay.createNetworkPolicy({command:async action=>{
    if(action==="failure")checkpointFailures++;

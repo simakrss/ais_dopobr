@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.681",
+    version: "1.7.682",
     releasedAt: "2026-12-17"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.682",
+      releasedAt: "2026-12-17",
+      changes: ["При временной недоступности настроек связи служба PDF повторно проверяет их локально. Отправка возобновляется только после проверки ограничений хостинга."]
+    },
     {
       version: "1.7.681",
       releasedAt: "2026-12-17",

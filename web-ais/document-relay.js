@@ -31,7 +31,7 @@ try:
     stack.enter_context(mod.WindowsMutex(ROOT))
     break
    except getattr(mod,'Deferred',()) as exc:
-    if getattr(exc,'reason',None)!='another-project-is-using-ftp':raise
+    if getattr(exc,'reason',None) not in ('another-project-is-using-ftp','publication-lock-unavailable'):raise
     if time.monotonic()>=limit:
      print(json.dumps({'allowed':False,'retryAt':time.time()*1000+3000,'ownerBusy':True}))
      sys.exit(0)
@@ -116,15 +116,36 @@ function createNetworkPolicy(options={}) {
     }
     return {allowed:true,retryAt:Math.max(state.cooldownUntil,claim?state.nextClaimAt:0)};
   });
-  let nextClaim=0;
+  let nextClaim=0, verifyBeforeClaim=false;
+  async function checkClaim(action,id){
+    let result;
+    try {
+      result=await command(action,id,true,false,0);
+    } catch (error) {
+      // Only a local policy-bridge error before HTTP can schedule a probe.
+      if(!error.deliveryDeferred)throw error;
+      result={allowed:false,review:true};
+    }
+    if(result.allowed)return;
+    const review=result.review===true;
+    if(review)verifyBeforeClaim=true;
+    const until=review?clock()+10000:result.retryAt;
+    throw Object.assign(deferred(until,review),{
+      localClaimGate:true,claimOwnerBusy:!review&&result.ownerBusy===true,policyUnavailable:review
+    });
+  }
   return {
     async begin(action){
       const id=crypto.randomInt(1,2**48),claim=action==="claim";
-      const result=await command("reserve",id,claim,false,0);
-      if(!result.allowed){
-        const error=deferred(result.retryAt,result.review);
-        if(claim&&result.ownerBusy===true&&!result.review)error.claimOwnerBusy=true;
-        throw error;
+      if(claim){
+        // A failed policy read never authorizes a request. First verify
+        // locally without writing, then reserve again under the mutex.
+        if(verifyBeforeClaim)await checkClaim("read",0);
+        await checkClaim("reserve",id);
+        verifyBeforeClaim=false;
+      }else{
+        const result=await command("reserve",id,false,false,0);
+        if(!result.allowed)throw deferred(result.retryAt,result.review);
       }
       return {id,claim};
     },
@@ -367,12 +388,11 @@ function startWorker({getClient, getCapabilities, execute, isPaused = () => fals
     } catch (error) {
       // Only a claim denied before sending may recheck the local gate
       // promptly. Every attempt re-reads both provider cooldowns.
-      if (error.claimOwnerBusy && error.deliveryDeferred) {
-        nextPollMs=Math.max(POLL_MS,(Number(error.retryAt)||0)-Date.now());
-        return;
-      }
-      nextPollMs=Math.max(60000,(Number(error.retryAt)||0)-Date.now());
-      const message = error.deliveryDeferred?"Очередь документов: действует сетевая пауза.":"Очередь документов временно недоступна.";
+      const localGate=error.localClaimGate===true && error.deliveryDeferred;
+      nextPollMs=Math.max(localGate?POLL_MS:60000,(Number(error.retryAt)||0)-Date.now());
+      if (localGate && error.claimOwnerBusy) return;
+      const message = error.policyUnavailable ? "Очередь документов: локальная проверка сетевых ограничений временно недоступна."
+        : error.deliveryDeferred?"Очередь документов: действует сетевая пауза.":"Очередь документов временно недоступна.";
       if (message !== lastError) onError(message);
       lastError = message;
     } finally {
