@@ -334,7 +334,7 @@ PY;
     return array_merge(['/usr/bin/python3', '-IB', '-c', $launcher], $command);
 }
 
-function gateway_run_node(string $url, string $method, array $headers, string $body): array
+function gateway_run_node(string $url, string $method, array $headers, string $body, $inboxSlot = null): array
 {
     $runtimeRoot = dirname(__DIR__, 2) . '/lms-runtime';
     $node = $runtimeRoot . '/node/bin/node';
@@ -354,7 +354,11 @@ function gateway_run_node(string $url, string $method, array $headers, string $b
     $key = '';
     $data = $runtimeRoot . '/data';
     unset($headers['x-ais-pdf-defer']);
-    if ($generation) {
+    if (is_resource($inboxSlot)) {
+        // Only the in-process PDF worker can lend the already locked handle.
+        if (!$generation || $routePath !== '/api/contracts/student-document') throw new LogicException('Неверный маршрут PDF.');
+        $headers['x-ais-pdf-defer'] = '1';
+    } elseif ($generation) {
         if (($headers['x-ais-document-queue'] ?? '') === '1') {
             $key = gateway_queue_id($headers, (string) ($headers['x-document-generation-id'] ?? ''));
         }
@@ -442,6 +446,7 @@ function gateway_run_node(string $url, string $method, array $headers, string $b
         $metadata = $metadataText === false ? null : json_decode($metadataText, true);
         if ($generation && (($processStatus['exitcode'] === 75 && !$metadataText)
             || (($metadata['status'] ?? 0) === 202 && gateway_response_header($metadata, 'X-AIS-PDF-Deferred') === '1'))) {
+            if (is_resource($inboxSlot)) return ['status' => 202, 'headers' => ['X-AIS-PDF-Deferred' => '1'], 'body' => ''];
             return $key !== '' ? gateway_queue_restore($data, $key, $request) : gateway_document_busy();
         }
         if (!is_array($metadata) || !isset($metadata['status'])) {
@@ -4343,6 +4348,79 @@ if (defined('AIS_GATEWAY_LIBRARY_ONLY') && AIS_GATEWAY_LIBRARY_ONLY === true) {
     return;
 }
 
+// The runtime module lives outside public_html. Do not initialize the
+// inbox on unrelated requests or expose the CLI tick over HTTP.
+function gateway_pdf_runtime(): void
+{
+    require_once dirname(__DIR__, 2) . '/lms-runtime/app/background-pdf.php';
+}
+
+function gateway_pdf_http(string $path, string $method, array $user, array $headers, string $body): void
+{
+    $jobs = '/api/contracts/pdf-jobs';
+    $document = '/api/contracts/student-document';
+    $session = $headers['x-ais-session-id'];
+    $generation = (string) ($headers['x-document-generation-id'] ?? '');
+    $background = ($headers['x-ais-pdf-background'] ?? '') === '1' && $method === 'POST';
+    $cancel = $method === 'POST' && $path === $document . '-preview/abort-generation';
+    if (!$cancel && !str_starts_with($path, $jobs) && !($background && in_array($path, [$document, $document . '-queue'], true))) return;
+    if (gateway_database_demo_mode_enabled()) gateway_database_demo_mode_fail();
+    try {
+        gateway_pdf_runtime();
+        if ($cancel) {
+            $id = (string) (json_decode($body, true)['generationId'] ?? '');
+            if (preg_match('/^[a-zA-Z0-9_-]{16,100}$/D', $id) && gateway_pdf_inbox()->cancel($user, $id, $session)) {
+                gateway_json(200, ['ok' => true]);
+            }
+            return;
+        }
+        if ($path === $document) {
+            $input = json_decode($body, true);
+            if (!is_array($input)) gateway_fail(400, 'Не удалось прочитать параметры документа.');
+            if (empty($input['previewOnly']) && strtolower(trim((string) ($input['outputFormat'] ?? ''))) === 'docx') return;
+            unset($input);
+            session_write_close();
+            $item = gateway_pdf_inbox()->submit($user, $session, $generation, $body);
+            gateway_send_node_response(AisPdfInbox::waiting($item));
+        }
+        if ($path === $document . '-queue') {
+            $response = gateway_run_document_operation(true, fn() => gateway_pdf_inbox()->resume($user, $session, $generation));
+            gateway_track_document_preview_affinity('POST', $document, '{}', $response, 'server');
+            gateway_send_node_response($response);
+        }
+        session_write_close();
+        header('Cache-Control: no-store, private');
+        if ($method === 'GET' && $path === $jobs) gateway_json(200, ['items' => gateway_pdf_inbox()->items($user)]);
+        if (preg_match('#^/api/contracts/pdf-jobs/([a-f0-9]{64})$#D', $path, $match)) {
+            if ($method === 'GET') gateway_send_node_response(gateway_pdf_inbox()->download($user, $match[1]));
+            if ($method === 'DELETE' && ($headers['x-requested-with'] ?? '') === 'AIS-Web') {
+                gateway_pdf_inbox()->cancelWaiting($user, $match[1]);
+                gateway_json(200, ['ok' => true]);
+            }
+        }
+        gateway_fail(404, 'Документ не найден.');
+    } catch (Throwable $error) {
+        $code = $error->getCode();
+        if (in_array($code, [400, 403, 404, 409, 429], true)) gateway_fail($code, $error->getMessage());
+        gateway_fail(503, 'Сервис фонового формирования временно занят. Проверьте раздел «Мои PDF».');
+    }
+}
+
+if (PHP_SAPI === 'cli' && ($argv[1] ?? '') === '--pdf-worker') {
+    umask(0077);
+    try {
+        gateway_pdf_runtime();
+        $inbox = gateway_pdf_inbox();
+        $inbox->tick();
+        $heartbeat = dirname(__DIR__, 2) . '/lms-runtime/data/pdf-inbox/last-tick';
+        if (file_put_contents($heartbeat, (string)time(), LOCK_EX) === false) exit(1);
+        exit(0);
+    } catch (Throwable $error) {
+        // Never print requests, connection settings or filenames to cron mail.
+        exit(1);
+    }
+}
+
 set_time_limit(AIS_GATEWAY_TIMEOUT_SECONDS + 20);
 $method = strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'));
 if (!in_array($method, ['GET', 'HEAD', 'POST', 'DELETE', 'OPTIONS'], true)) {
@@ -4552,6 +4630,7 @@ try {
         gateway_handle_record_locks($method, $body, $currentUser);
     }
 
+    gateway_pdf_http($path, $method, $currentUser, $authenticatedHeaders, $body);
     $queueData = dirname(__DIR__, 2) . '/lms-runtime/data';
     if ($path === '/api/contracts/student-document-queue') {
         if ($method !== 'POST') gateway_fail(405, 'Method not allowed');

@@ -32574,3 +32574,54 @@ dialog.program-site-bulk-dialog { width: min(1380px, calc(100vw - 28px)); max-wi
 .student-access-email-dialog > .modal-head, .student-access-email-dialog > .modal-actions { flex-shrink: 0; }
 .student-access-email-dialog > .student-access-body { min-height: 0; flex: 1 1 auto; overflow: auto; }
 @media (max-width: 600px) { .student-access-email-dialog iframe { height: clamp(160px, calc(100dvh - 500px), 380px); min-height: 160px; } }
+
+dialog.pdf-inbox {
+  width: min(660px, calc(100vw - 24px));
+  padding: 0;
+  border: 0;
+  color: var(--text);
+}
+
+dialog.pdf-inbox::backdrop {
+  background: rgba(17, 24, 39, 0.48);
+}
+
+.pdf-inbox-hint, .pdf-inbox-message:not(:empty) {
+  margin: 12px 16px;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.pdf-inbox-list {
+  list-style: none;
+  padding: 0 16px;
+  margin: 0;
+}
+
+.pdf-inbox-list > li {
+  border-top: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 14px 0;
+}
+
+.pdf-inbox-list > li > div {
+  flex: 1 1 250px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.pdf-inbox-list small {
+  display: block;
+  margin-top: 4px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.pdf-inbox .modal-actions {
+  flex-wrap: wrap;
+  gap: 12px;
+}

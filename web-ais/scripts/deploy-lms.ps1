@@ -137,7 +137,7 @@ function Test-DeployablePath([string]$PathValue) {
     "windows-update-service.js",
     "local-update-client.js",
     "local-server.js",
-    "gateway.php", "shop-sso.php",
+    "gateway.php", "background-pdf.php", "shop-sso.php",
     "index.html",
     "partner-app.js",
     "send-mail.php",
@@ -663,7 +663,7 @@ $results = if ($MoodleSso) {
 } elseif ($ProgramSites) {
   Install-ProgramSiteModules
 } else { foreach ($relativeFile in ($pathsToDeploy | Sort-Object { if ($_ -in @('student-cabinet.js','student-feedback-history.js')) { -1 } elseif ($_ -eq 'student-enrollment.js') { 0 } else { 1 } }, { $_ })) {
-  if ($relativeFile -in @("student-enrollment.js", "student-feedback-history.js", "student-cabinet.js")) {
+  if ($relativeFile -in @("student-enrollment.js", "student-feedback-history.js", "student-cabinet.js", "background-pdf.php")) {
     Publish-FileTarget $relativeFile "$runtimeAppRoot/$relativeFile" "runtime only"
     continue
   }

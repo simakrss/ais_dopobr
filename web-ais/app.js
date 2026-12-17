@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.685",
+    version: "1.7.686",
     releasedAt: "2026-12-17"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.686",
+      releasedAt: "2026-12-17",
+      changes: ["После постановки PDF в очередь на сайте вкладку можно закрыть. В разделе «Мои PDF» в меню и личном кабинете видны состояние задания и готовые файлы. Срок скачивания — 72 часа с момента готовности."]
+    },
     {
       version: "1.7.685",
       releasedAt: "2026-12-17",
@@ -15804,6 +15809,7 @@ MAX - https://bizvmax.ru/zifra_plus
               <span>${item.label}</span>
             </button>
           `).join("")}
+          ${pdfInboxAvailable() ? '<button class="nav-item" data-open-pdf-inbox type="button"><span class="nav-icon" aria-hidden="true">↓</span><span>Мои PDF</span></button>' : ""}
         </nav>
       </aside>
       <main class="main">
@@ -32779,6 +32785,108 @@ MAX - https://bizvmax.ru/zifra_plus
     `;
   }
 
+  function pdfInboxAvailable() {
+    return window.location.protocol === "https:" && !isDatabaseDemoMode()
+      && ["admin", "manager"].includes(getCurrentAuthUser().role);
+  }
+
+  function showPdfInbox() {
+    if (!pdfInboxAvailable() || document.querySelector("[data-pdf-inbox]")) return;
+    const dialog = document.createElement("dialog");
+    dialog.className = "modal pdf-inbox";
+    dialog.dataset.pdfInbox = "";
+    dialog.setAttribute("aria-labelledby", "pdfInboxTitle");
+    dialog.innerHTML = `
+      <header class="modal-head">
+        <h2 id="pdfInboxTitle">Мои PDF</h2>
+        <button class="icon-button" data-pdf-close type="button" aria-label="Закрыть">×</button>
+      </header>
+      <p class="pdf-inbox-hint">Готовые файлы доступны 72 часа. Вкладку можно закрыть. Предпросмотр не подтверждает сохранение или отправку письма.</p>
+      <div class="pdf-inbox-message" role="status" aria-live="polite">Загрузка…</div>
+      <ul class="pdf-inbox-list" aria-label="Документы"></ul>
+      <footer class="modal-actions">
+        <button type="button" class="ghost-button" data-pdf-refresh>Обновить</button>
+        <button type="button" class="primary-button" data-pdf-close>Закрыть</button>
+      </footer>`;
+    document.body.appendChild(dialog);
+    const list = dialog.querySelector("ul");
+    const message = dialog.querySelector("[role=status]");
+    const refresh = dialog.querySelector("[data-pdf-refresh]");
+    const base = photoApiUrl("/api/contracts/pdf-jobs");
+    const stamp = seconds => new Date(seconds * 1000).toLocaleString("ru-RU", {dateStyle:"short", timeStyle:"short"});
+    const states = {
+      waiting: item => "В очереди, место " + item.position,
+      running: () => "Формируется",
+      ready: item => "Готово · скачать до " + stamp(item.expiresAt),
+      cancelled: () => "Отменено",
+      interrupted: () => "Обработка прервана. Перед повтором проверьте папку сохранения.",
+      failed: () => "PDF не сформирован. Проверьте папку сохранения перед повтором."
+    };
+    let timer, pending = false;
+    async function request(url, method, pdf = false) {
+      return fetchWithTimeout(url, {method, cache:"no-store", headers:{"X-Requested-With":"AIS-Web"}},
+        pdf ? 120000 : 20000, "Истекло время ожидания. Обновите список.", async response => {
+          if (!response.ok) {
+            const error = await response.json().catch(() => ({}));
+            throw new Error(error.error || "Не удалось получить документ. Обновите список.");
+          }
+          if (!pdf) return response.json();
+          if (!response.headers.get("Content-Type")?.startsWith("application/pdf")) throw new Error("Сервер не вернул PDF.");
+          return response.blob();
+        });
+    }
+    function row(item) {
+      const li = document.createElement("li");
+      const content = document.createElement("div");
+      const title = document.createElement("strong");
+      title.textContent = item.name;
+      const details = document.createElement("small");
+      details.textContent = (item.preview ? "Предпросмотр · " : "") + stamp(item.createdAt) + " · " + states[item.state](item);
+      content.append(title, details);
+      li.append(content);
+      if (item.state === "ready" || item.state === "waiting") {
+        const ready = item.state === "ready";
+        const button = document.createElement("button");
+        button.className = ready ? "primary-button" : "ghost-button";
+        button.type = "button";
+        button.textContent = ready ? "Скачать PDF" : "Отменить";
+        button.addEventListener("click", async () => {
+          button.disabled = true;
+          try {
+            const file = base + "/" + encodeURIComponent(item.id);
+            if (ready) downloadBlob(item.name, await request(file, "GET", true));
+            else { await request(file, "DELETE"); await update(); }
+          } catch (error) { message.textContent = error.message; }
+          finally { button.disabled = false; }
+        });
+        li.append(button);
+      }
+      return li;
+    }
+    async function update() {
+      if (pending || !dialog.open) return;
+      pending = true;
+      refresh.disabled = true;
+      window.clearTimeout(timer);
+      try {
+        const {items} = await request(base, "GET");
+        if (!dialog.open) return;
+        message.textContent = items.length ? "" : "Пока нет документов. Здесь появятся PDF, отправленные в очередь на сайте.";
+        list.replaceChildren(...items.map(row));
+        if (items.some(item => ["waiting", "running"].includes(item.state))) timer = window.setTimeout(update, 12000);
+      } catch (error) {
+        list.replaceChildren();
+        message.textContent = error.message;
+      } finally { pending = false; refresh.disabled = false; }
+    }
+    dialog.querySelectorAll("[data-pdf-close]").forEach(b => b.addEventListener("click", () => dialog.close()));
+    dialog.addEventListener("close", () => { window.clearTimeout(timer); dialog.remove(); }, {once:true});
+    refresh.addEventListener("click", update);
+    dialog.addEventListener("keydown", event => { if (event.key === "Escape") event.stopPropagation(); });
+    dialog.showModal();
+    void update();
+  }
+
   function renderProfileDialog() {
     const user = getCurrentAuthUser();
     return `
@@ -32800,6 +32908,7 @@ MAX - https://bizvmax.ru/zifra_plus
                 <small>${escapeHtml(getAuthRoleLabel(user.role))}</small>
               </div>
             </section>
+            ${pdfInboxAvailable() ? '<div class="account-section-actions"><button class="ghost-button" data-open-pdf-inbox type="button">Мои PDF</button></div>' : ""}
             <form class="account-profile-form" data-action="save-profile">
               <h3>Контактные данные</h3>
               <div class="account-form-grid">
@@ -47972,6 +48081,7 @@ MAX - https://bizvmax.ru/zifra_plus
     initializeRecordFormSnapshot(document.querySelector("form[data-action='save-profile']"));
     initializeRecordFormSnapshot(document.querySelector("form[data-action='change-password']"));
 
+    document.querySelectorAll("[data-open-pdf-inbox]").forEach(button => button.addEventListener("click", showPdfInbox));
     document.querySelector("[data-action='open-profile']")?.addEventListener("click", () => {
       if (state.view === "settings" && !applySettingsEditorDrafts()) return;
       state.profileOpen = true;
@@ -75251,24 +75361,36 @@ MAX - https://bizvmax.ru/zifra_plus
     const id = headers["X-Document-Generation-Id"];
     const pollUrl = url.replace(/\/student-document(?:-preview\/finalize)?$/u, "/student-document-queue");
     const signal = options.signal;
-    let polling = false, missedPolls = 0, lastTicket;
+    if (url.endsWith("/student-document")) headers["X-AIS-PDF-Background"] = "1";
+    let polling = false, background = false, missedPolls = 0, lastTicket;
     for (;;) {
       signal?.throwIfAborted();
       let ticket = null;
       const result = await fetchWithTimeout(polling ? pollUrl : url, {
         ...options, headers, body: polling ? "{}" : options.body
-      }, polling ? 20000 : timeoutMs, polling ? "Не удалось проверить очередь документов." : timeoutMessage,
+      }, polling && !background ? 20000 : timeoutMs, polling ? "Не удалось проверить очередь документов." : timeoutMessage,
       async (response, requestSignal) => {
         if (response.status === 202 && response.headers.get("X-AIS-Document-Queue") === "waiting") {
           const info = await response.json();
           if (info.state !== "waiting" || !Number.isInteger(info.position) || info.position < 1) {
             throw new Error("Сервер не подтвердил место в очереди.");
           }
-          ticket = { position: info.position, seconds: Number(response.headers.get("Retry-After")) || 6 };
+          ticket = { position: info.position, seconds: Number(response.headers.get("Retry-After")) || 6,
+            background: info.background === true, processing: info.processing === true };
           return;
         }
         if (polling) {
           if ([429, 502, 503, 504].includes(response.status)) throw new Error("Очередь временно занята.");
+          if (background) {
+            // The durable worker delivers the original binary response. The
+            // initial POST must never be sent again, even after a timeout.
+            try {
+              return readResponse ? await readResponse(response, requestSignal) : response;
+            } catch (error) {
+              error.stopPolling = true;
+              throw error;
+            }
+          }
           if (response.status !== 200 || response.headers.get("X-AIS-Document-Queue") !== "ready") {
             throw Object.assign(new Error("Время ожидания истекло или изменился сеанс. Сформируйте документ заново."), { stopPolling: true });
           }
@@ -75277,19 +75399,27 @@ MAX - https://bizvmax.ru/zifra_plus
         }
         return readResponse ? readResponse(response, requestSignal) : response;
       }).catch(error => {
-        // Only a read-only position check may be retried after a network failure.
+        // Retry only an idempotent poll, never the creating POST.
         if (!polling || signal?.aborted || error.stopPolling || ++missedPolls > 3) throw error;
         ticket = lastTicket;
       });
       if (ticket !== lastTicket) missedPolls = 0;
       lastTicket = ticket;
-      if (!ticket && !polling) return result;
+      if (!ticket && (!polling || background)) return result;
+      const firstCheck = !polling;
+      if (background && !ticket.background) throw new Error("Проверьте состояние документа в разделе «Мои PDF».");
+      background = ticket?.background === true;
+      if (!background) delete headers["X-AIS-PDF-Background"];
       polling = Boolean(ticket);
       if (!polling) {
         setDocumentGenerationStatus(id, "Формирование документа…");
         continue;
       }
-      setDocumentGenerationStatus(id, "В очереди, место " + ticket.position + ". Оставьте вкладку открытой. Обработка начнётся автоматически.");
+      const status = ticket.processing ? "Формируется." : "В очереди, место " + ticket.position + ".";
+      setDocumentGenerationStatus(id, status + (background
+        ? " Вкладку можно закрыть. Файл появится в «Мои PDF»."
+        : " Оставьте вкладку открытой. Обработка начнётся автоматически."));
+      if (firstCheck && background && ticket.position === 1 && !ticket.processing) continue;
       await new Promise((resolve, reject) => {
         const abort = () => {
           window.clearTimeout(timer);
