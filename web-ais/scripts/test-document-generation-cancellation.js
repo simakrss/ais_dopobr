@@ -39,6 +39,7 @@ function clientFixture(phase) {
     window: { setTimeout, clearTimeout, AIS_DOCUMENT_WORKFLOW: { getGenerationDateValues: () => ({}) } },
     document: { querySelector: () => mounted ? indicator : null, createElement: () => indicator,
       body: { appendChild() { mounted = true; } } },
+    studentCabinetProgramAllowed: () => false,
     isChecked: Boolean, normalizeDocumentGenerationFormat: () => "pdf", evaluateContractTemplateFields: () => ({}),
     collectContractTemplateSourceValues: () => ({}), ensureGeneratedDocumentFileName: () => "Тест.pdf",
     applyContractTemplateMarkers: (value) => value, getAdditionalDocumentStorageRequests: () => [],

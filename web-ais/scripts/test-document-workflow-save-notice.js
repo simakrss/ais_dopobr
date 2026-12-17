@@ -24,6 +24,7 @@ async function run(scenario = {}) {
     window: {AIS_DOCUMENT_WORKFLOW: {getGenerationDateValues: () => ({})}},
     state: {},
     isChecked: Boolean,
+    studentCabinetProgramAllowed: () => false,
     beginDocumentGeneration: () => { events.push("start"); return "test-task"; },
     getDocumentGenerationSignal: () => undefined,
     throwIfDocumentGenerationCancelled: () => {},

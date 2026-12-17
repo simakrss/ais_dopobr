@@ -39,6 +39,12 @@ async function main() {
     assert.equal(calls, 1);
     await fs.writeFile(cache, JSON.stringify({checkedAt: Date.now()-9000, pdf: true, ocr: true}));
     pdf = 0;
+    const waiting = await capabilities();
+    assert.equal(waiting.backend, "site-queue");
+    assert.equal(waiting.pdfQueueWaiting, true);
+    assert.equal(active.pdfQueueWaiting, false);
+    await fs.rm(cache);
+    pdf = -1;
     assert.equal((await capabilities()).backend, null);
     assert.equal((await capabilities()).ocr, true);
     await fs.writeFile(cache, "{");

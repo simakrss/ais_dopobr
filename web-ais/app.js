@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.682",
+    version: "1.7.683",
     releasedAt: "2026-12-17"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.683",
+      releasedAt: "2026-12-17",
+      changes: ["При занятом канале PDF документы ждут своей очереди. В открытой вкладке видно место в очереди, ожидание можно прервать."]
+    },
     {
       version: "1.7.682",
       releasedAt: "2026-12-17",
@@ -32621,6 +32626,7 @@ MAX - https://bizvmax.ru/zifra_plus
     localUnavailableLabel,
     tunnelConfigured,
     queue = false,
+    waiting = false,
     rows
   }) {
     return `
@@ -32634,7 +32640,7 @@ MAX - https://bizvmax.ru/zifra_plus
             ${renderExternalServiceStatus(localAvailable, localAvailableLabel, localUnavailableLabel)}
             ${renderExternalServiceStatus(
               tunnelConfigured,
-              queue ? "Исполнители в сети" : "Туннель настроен",
+              waiting ? "Очередь ждёт исполнителя" : queue ? "Исполнители в сети" : "Туннель настроен",
               queue ? "Нет доступных исполнителей" : "Туннель не настроен"
             )}
           </div>
@@ -32720,10 +32726,11 @@ MAX - https://bizvmax.ru/zifra_plus
             title: "Формирование документов",
             description: "Генерация DOCX, предварительный просмотр и преобразование документов в PDF.",
             localAvailable: localDocumentGenerationAvailable,
-            localAvailableLabel: "Конвертер доступен",
+            localAvailableLabel: localCapabilities?.pdfQueueWaiting ? "Доступна очередь PDF" : "Конвертер доступен",
             localUnavailableLabel: "Конвертер недоступен",
             queue: true,
-            tunnelConfigured: externalServices.loaded ? Number(relay.pdf) > 0 : null,
+            waiting: relay.ok === true && relay.pdf === 0,
+            tunnelConfigured: externalServices.loaded ? relay.ok === true : null,
             rows: [
               { label: "Конвертер Docker", value: documentGeneration.serviceUrl },
               { label: "Источник для конвертера", value: documentGeneration.sourceUrl },
@@ -57028,6 +57035,7 @@ MAX - https://bizvmax.ru/zifra_plus
         appServerAvailable: payload.appServerAvailable === true,
         ocrAvailable: payload.ocrAvailable === true,
         documentConversionAvailable: payload.documentConversionAvailable === true,
+        pdfQueueWaiting: payload.pdfQueueWaiting === true,
         documentEditingAvailable: payload.documentEditingAvailable === true,
         localDocumentsAvailable: payload.localDocumentsAvailable === true,
         studentAwardLocalUploadAvailable: payload.studentAwardLocalUploadAvailable === true,
@@ -75144,6 +75152,11 @@ MAX - https://bizvmax.ru/zifra_plus
     timeoutMessage = "Сервер не ответил вовремя.",
     readResponse = null
   ) {
+    if (options.headers?.["X-Document-Generation-Id"] && !options.headers["X-AIS-Document-Queue"]
+        && window.location?.protocol === "https:" && String(url).startsWith(window.location.origin + "/")
+        && /\/api\/contracts\/student-document(?:-preview\/finalize)?$/u.test(url)) {
+      return fetchQueuedDocument(url, options, timeoutMs, timeoutMessage, readResponse);
+    }
     const controller = new AbortController();
     const inheritedSignal = options.signal;
     const abortFromParent = () => controller.abort(inheritedSignal?.reason);
@@ -75170,6 +75183,67 @@ MAX - https://bizvmax.ru/zifra_plus
     } finally {
       window.clearTimeout(timer);
       inheritedSignal?.removeEventListener?.("abort", abortFromParent);
+    }
+  }
+
+  // Replay only an explicit pre-generation ticket. In particular a lost file
+  // response, a timeout or an ordinary 429 must never repeat a save or an email.
+  async function fetchQueuedDocument(url, options, timeoutMs, timeoutMessage, readResponse) {
+    const headers = { ...options.headers, "X-AIS-Document-Queue": "1" };
+    const id = headers["X-Document-Generation-Id"];
+    const pollUrl = url.replace(/\/student-document(?:-preview\/finalize)?$/u, "/student-document-queue");
+    const signal = options.signal;
+    let polling = false, missedPolls = 0, lastTicket;
+    for (;;) {
+      signal?.throwIfAborted();
+      let ticket = null;
+      const result = await fetchWithTimeout(polling ? pollUrl : url, {
+        ...options, headers, body: polling ? "{}" : options.body
+      }, polling ? 20000 : timeoutMs, polling ? "Не удалось проверить очередь документов." : timeoutMessage,
+      async (response, requestSignal) => {
+        if (response.status === 202 && response.headers.get("X-AIS-Document-Queue") === "waiting") {
+          const info = await response.json();
+          if (info.state !== "waiting" || !Number.isInteger(info.position) || info.position < 1) {
+            throw new Error("Сервер не подтвердил место в очереди.");
+          }
+          ticket = { position: info.position, seconds: Number(response.headers.get("Retry-After")) || 6 };
+          return;
+        }
+        if (polling) {
+          if ([429, 502, 503, 504].includes(response.status)) throw new Error("Очередь временно занята.");
+          if (response.status !== 200 || response.headers.get("X-AIS-Document-Queue") !== "ready") {
+            throw Object.assign(new Error("Время ожидания истекло или изменился сеанс. Сформируйте документ заново."), { stopPolling: true });
+          }
+          if ((await response.json()).state !== "ready") throw new Error("Сервер не подтвердил готовность.");
+          return;
+        }
+        return readResponse ? readResponse(response, requestSignal) : response;
+      }).catch(error => {
+        // Only a read-only position check may be retried after a network failure.
+        if (!polling || signal?.aborted || error.stopPolling || ++missedPolls > 3) throw error;
+        ticket = lastTicket;
+      });
+      if (ticket !== lastTicket) missedPolls = 0;
+      lastTicket = ticket;
+      if (!ticket && !polling) return result;
+      polling = Boolean(ticket);
+      if (!polling) {
+        setDocumentGenerationStatus(id, "Формирование документа…");
+        continue;
+      }
+      setDocumentGenerationStatus(id, "Документ в очереди, место " + ticket.position + ". Оставьте вкладку открытой. Обработка начнётся автоматически.");
+      await new Promise((resolve, reject) => {
+        const abort = () => {
+          window.clearTimeout(timer);
+          reject(signal.reason);
+        };
+        const timer = window.setTimeout(() => {
+          signal?.removeEventListener("abort", abort);
+          resolve();
+        }, Math.min(20, Math.max(4, ticket.seconds)) * 1000 + Math.floor(Math.random() * 2000));
+        if (signal?.aborted) abort();
+        else signal?.addEventListener("abort", abort, { once: true });
+      });
     }
   }
 

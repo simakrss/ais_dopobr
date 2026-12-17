@@ -94,6 +94,9 @@ async function browserChecks() {
   const browser = await chromium.launch({ headless: true, ...(process.env.PLAYWRIGHT_CHANNEL ? { channel: process.env.PLAYWRIGHT_CHANNEL } : {}) });
   try {
     const page = await browser.newPage();
+    // Give the preview iframe a proper origin, without contacting any site.
+    await page.route("https://lms.test/**", route => route.fulfill({ contentType: "text/html", body: "<html></html>" }));
+    await page.goto("https://lms.test/");
     const errors = [];
     page.on("pageerror", error => errors.push(error.message));
     const script = ["readGeneratedDocumentPreviewLifetime", "bindGeneratedDocumentPreviewCountdown", "showGeneratedDocumentPreview", "documentEmailMessageContainsHtml", "buildGeneratedDocumentEmailPreviewHtml", "showGeneratedDocumentEmailPreview"].map(extract).join("\n");

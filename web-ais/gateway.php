@@ -163,6 +163,177 @@ function gateway_temp_file(string $prefix): string
     return $path;
 }
 
+// Tickets contain only session-bound digests, a capacity flag and a heartbeat.
+// The original body stays in the initiating tab until its turn, outside PHP/Node.
+function gateway_queue_id(array $headers, string $generation): string
+{
+    if (empty($headers['x-ais-user-id']) || empty($headers['x-ais-session-id'])
+        || !preg_match('/^[a-zA-Z0-9_-]{16,100}$/D', $generation)) return '';
+    return hash('sha256', $headers['x-ais-session-id'] . "\0" . $headers['x-ais-user-id'] . "\0" . $generation);
+}
+
+function gateway_queue_change(string $data, callable $change)
+{
+    $path = $data . '/lms-document-waiting.json';
+    $lock = @fopen($path . '.lock', 'c');
+    if (!$lock || !flock($lock, LOCK_EX)) throw new RuntimeException('Не удалось открыть список ожидания.');
+    try {
+        $raw = is_file($path) ? file_get_contents($path) : '[]';
+        $queue = json_decode((string) $raw, true, 5, JSON_THROW_ON_ERROR);
+        // Renew on polls. A closed tab cannot pin the front of the queue indefinitely.
+        $now = time();
+        $queue = array_filter($queue, fn($item) => $item['seen'] > $now - 120);
+        $result = $change($queue, $now);
+        $updated = json_encode($queue, JSON_THROW_ON_ERROR);
+        if ($updated !== $raw) {
+            $tmp = $path . '.tmp';
+            if (file_put_contents($tmp, $updated) !== strlen($updated) || !rename($tmp, $path)) {
+                throw new RuntimeException('Не удалось обновить список ожидания.');
+            }
+        }
+        return $result;
+    } finally { fclose($lock); }
+}
+
+function gateway_queue_forget(string $data, string $key): bool
+{
+    return gateway_queue_change($data, static function (&$queue) use ($key) {
+        if (!isset($queue[$key])) return false;
+        unset($queue[$key]);
+        return true;
+    });
+}
+
+function gateway_document_capacity(): bool
+{
+    // Timeweb counts threads too. Leave room for Node, the relay and control requests.
+    if (!function_exists('fileowner')) return true;
+    $uid = @fileowner('/proc/self');
+    $used = 0;
+    // A restricted PHP open_basedir may hide procfs. The child checks the
+    // real account limit again before replacing itself with Node.
+    if ($uid === false || !function_exists('glob')) return true;
+    foreach (@glob('/proc/[0-9]*', GLOB_ONLYDIR) ?: [] as $pid) {
+        if (@fileowner($pid) !== $uid) continue;
+        $used += count(@glob($pid . '/task/[0-9]*', GLOB_ONLYDIR) ?: []);
+        if ($used > 40 - 12) return false;
+    }
+    return true;
+}
+
+function gateway_queue_response(string $state, int $position = 0): array
+{
+    $waiting = $state === 'waiting';
+    return [
+        'status' => $waiting ? 202 : 200,
+        'headers' => ['Content-Type' => 'application/json; charset=utf-8', 'Cache-Control' => 'no-store',
+            'X-AIS-Document-Queue' => $state, 'Retry-After' => (string) min(20, 6 + max(0, $position - 1) * 2)],
+        'body' => json_encode(['state' => $state, 'position' => $position]),
+    ];
+}
+
+// Finalizing a previously converted preview and pure DOCX saves do not
+// need a PDF worker. They still share the same exclusive generation slot.
+function gateway_queue_position(array $queue, string $key): int
+{
+    $position = 1;
+    foreach ($queue as $id => $entry) {
+        if ($id === $key) return $position;
+        if ($entry['pdf'] === $queue[$key]['pdf']) $position++;
+    }
+    return 0;
+}
+
+// Only the first live ticket may probe the relay, outside the queue lock.
+// $request === null is a small status poll. Only a full request can take the slot.
+function gateway_document_admit(string $data, string $key, ?array $request, &$slot,
+    ?callable $capacity = null, ?callable $probe = null): ?array
+{
+    $capacity ??= 'gateway_document_capacity';
+    $probe ??= 'gateway_document_relay_health';
+    $entry = gateway_queue_change($data, static function (&$queue, $now) use ($key, $request) {
+        if (!isset($queue[$key])) {
+            if (!$request) return null;
+            if (count($queue) >= 64) throw new RuntimeException('Список ожидания заполнен. Повторите позже.');
+            $queue[$key] = $request;
+        } elseif ($request && $queue[$key]['digest'] !== $request['digest']) {
+            throw new RuntimeException('Параметры документа изменились.', 409);
+        }
+        $queue[$key]['seen'] = $now;
+        return $queue[$key] + ['position' => gateway_queue_position($queue, $key)];
+    });
+    if (!$entry) return gateway_queue_response('expired');
+    $waiting = gateway_queue_response('waiting', $entry['position']);
+    if ($entry['position'] !== 1) return $waiting;
+    $gate = @fopen($data . '/lms-document-generation.lock', 'c');
+    if (!$gate) throw new RuntimeException('Не удалось открыть очередь формирования документа.');
+    try {
+        if (!flock($gate, LOCK_EX | LOCK_NB) || !$capacity()) return $waiting;
+        if ($entry['pdf'] && ($entry['verified'] ?? 0) < time() - 4) {
+            $health = $probe();
+            if (empty($health['ok']) || ($health['pdf'] ?? 0) < 1) return $waiting;
+        }
+        if (!$request) {
+            gateway_queue_change($data, static function (&$queue, $now) use ($key) {
+                if (isset($queue[$key])) $queue[$key]['verified'] = $now;
+            });
+            return gateway_queue_response('ready');
+        }
+        if (!$capacity()) return $waiting;
+        // Recheck identity after the probe. Cancellation or an earlier deferred
+        // job may have changed the front of the queue while the network was busy.
+        $taken = gateway_queue_change($data, static function (&$queue) use ($key, $request) {
+            if (!isset($queue[$key]) || gateway_queue_position($queue, $key) !== 1 || $queue[$key]['digest'] !== $request['digest']) return false;
+            unset($queue[$key]);
+            return true;
+        });
+        if (!$taken) return $waiting;
+        $slot = $gate;
+        return null;
+    } finally {
+        if ($slot !== $gate) fclose($gate);
+    }
+}
+
+function gateway_queue_restore(string $data, string $key, array $request): array
+{
+    gateway_queue_change($data, static function (&$queue, $now) use ($key, $request) {
+        $queue = [$key => $request + ['seen' => $now]] + $queue;
+    });
+    return gateway_queue_response('waiting', 1);
+}
+
+function gateway_document_busy(): array
+{
+    return ['status' => 429, 'headers' => ['Content-Type' => 'application/json', 'Retry-After' => '6'],
+        'body' => json_encode(['error' => 'Очередь занята. Обновите страницу для автоматического ожидания.'])];
+}
+
+// The launcher occupies the very same PID as Node. PHP on shared hosting may
+// not see /proc. Never infer free capacity from a missing or empty scan.
+function gateway_document_command(array $command): array
+{
+    $launcher = <<<'PY'
+import os, resource, sys
+limit = resource.getrlimit(resource.RLIMIT_NPROC)[0]
+limit = min(limit, 40) if limit >= 0 else 40
+tasks = 0
+for pid in os.listdir('/proc'):
+    if not pid.isdigit():
+        continue
+    path = '/proc/' + pid
+    try:
+        if os.stat(path).st_uid == os.getuid():
+            tasks += len(os.listdir(path + '/task'))
+    except OSError:
+        continue
+if not tasks or limit - tasks < 11:
+    sys.exit(75)
+os.execv(sys.argv[1], sys.argv[1:])
+PY;
+    return array_merge(['/usr/bin/python3', '-IB', '-c', $launcher], $command);
+}
+
 function gateway_run_node(string $url, string $method, array $headers, string $body): array
 {
     $runtimeRoot = dirname(__DIR__, 2) . '/lms-runtime';
@@ -180,20 +351,30 @@ function gateway_run_node(string $url, string $method, array $headers, string $b
     // One long generation per hosting account. Cancellation and editor control
     // must always be able to run independently of the generation slot.
     $slot = null;
+    $key = '';
+    $data = $runtimeRoot . '/data';
+    unset($headers['x-ais-pdf-defer']);
     if ($generation) {
-        $slot = @fopen($runtimeRoot . '/data/lms-document-generation.lock', 'c');
-        if (!$slot) throw new RuntimeException('Не удалось открыть очередь формирования документа.');
-        $deadline = microtime(true) + 2.0;
-        while (!flock($slot, LOCK_EX | LOCK_NB)) {
-            if (microtime(true) >= $deadline) {
+        if (($headers['x-ais-document-queue'] ?? '') === '1') {
+            $key = gateway_queue_id($headers, (string) ($headers['x-document-generation-id'] ?? ''));
+        }
+        if ($key !== '') {
+            $payload = json_decode($body, true);
+            $pdf = $routePath === '/api/contracts/student-document' && (!empty($payload['previewOnly'])
+                || strtolower(trim((string) ($payload['outputFormat'] ?? ''))) !== 'docx');
+            unset($payload);
+            $request = ['digest' => hash('sha256', $routePath . "\0" . $body), 'pdf' => $pdf];
+            $answer = gateway_document_admit($data, $key, $request, $slot);
+            if ($answer !== null) return $answer;
+            if ($pdf) $headers['x-ais-pdf-defer'] = '1';
+        } else {
+            // Legacy callers do not implement ticket polling.
+            $slot = @fopen($data . '/lms-document-generation.lock', 'c');
+            if (!$slot) throw new RuntimeException('Не удалось открыть очередь формирования документа.');
+            if (!flock($slot, LOCK_EX | LOCK_NB)) {
                 fclose($slot);
-                return [
-                    'status' => 429,
-                    'headers' => ['Content-Type' => 'application/json; charset=utf-8', 'Retry-After' => '3', 'Cache-Control' => 'no-store'],
-                    'body' => json_encode(['error' => 'Другой документ ещё формируется. Повторите попытку через несколько секунд.']),
-                ];
+                return gateway_document_busy();
             }
-            usleep(100000);
         }
     }
     $requestPath = gateway_temp_file('ais-req-');
@@ -215,6 +396,7 @@ function gateway_run_node(string $url, string $method, array $headers, string $b
         file_put_contents($requestBodyPath, $body, LOCK_EX);
 
         $command = [$node, $worker, $requestPath, $requestBodyPath, $responsePath, $responseBodyPath];
+        if ($generation) $command = gateway_document_command($command);
         $descriptors = [
             0 => ['pipe', 'r'],
             1 => ['file', $stdoutPath, 'ab'],
@@ -258,6 +440,10 @@ function gateway_run_node(string $url, string $method, array $headers, string $b
 
         $metadataText = is_file($responsePath) ? file_get_contents($responsePath) : false;
         $metadata = $metadataText === false ? null : json_decode($metadataText, true);
+        if ($generation && (($processStatus['exitcode'] === 75 && !$metadataText)
+            || (($metadata['status'] ?? 0) === 202 && gateway_response_header($metadata, 'X-AIS-PDF-Deferred') === '1'))) {
+            return $key !== '' ? gateway_queue_restore($data, $key, $request) : gateway_document_busy();
+        }
         if (!is_array($metadata) || !isset($metadata['status'])) {
             $details = trim((string) @file_get_contents($stderrPath));
             throw new RuntimeException(
@@ -1808,7 +1994,7 @@ function gateway_document_relay_health(): array
         'content' => $body]]);
     $bytes = @file_get_contents('https://zifra-plus.ru/wp-content/mu-plugins/ais-document-relay.php?action=health', false, $context, 0, 8193);
     $status = $bytes !== false && strlen($bytes) <= 8192 ? json_decode($bytes, true) : null;
-    if (!is_array($status) || ($status['ok'] ?? false) !== true) return $summary + ['error' => 'Очередь документов временно недоступна.'];
+    if (!is_array($status) || ($status['ok'] ?? false) !== true || !is_int($status['pdf'] ?? null) || $status['pdf'] < 0) return $summary + ['error' => 'Очередь документов временно недоступна.'];
     return array_merge($summary, ['ok' => true, 'workers' => (int) ($status['workers'] ?? 0), 'pdf' => (int) ($status['pdf'] ?? 0), 'ocr' => (int) ($status['ocr'] ?? 0)]);
 }
 
@@ -2066,7 +2252,7 @@ function gateway_track_document_preview_affinity(
         return;
     }
     $status = (int) ($response['status'] ?? 0);
-    if ($status < 200 || $status >= 400) {
+    if ($status < 200 || $status >= 400 || $status === 202) {
         return;
     }
     $createdToken = gateway_response_header($response, 'X-Document-Preview-Token');
@@ -4165,6 +4351,7 @@ if (!in_array($method, ['GET', 'HEAD', 'POST', 'DELETE', 'OPTIONS'], true)) {
 
 $requestPath = gateway_request_path();
 $isPreviewControlRequest = in_array($requestPath, [
+    '/api/contracts/student-document-queue',
     '/api/contracts/student-document-preview/abort-generation',
     '/api/contracts/student-document-preview/finalize',
     '/api/contracts/student-document-preview/editor-start',
@@ -4365,6 +4552,15 @@ try {
         gateway_handle_record_locks($method, $body, $currentUser);
     }
 
+    $queueData = dirname(__DIR__, 2) . '/lms-runtime/data';
+    if ($path === '/api/contracts/student-document-queue') {
+        if ($method !== 'POST') gateway_fail(405, 'Method not allowed');
+        $key = gateway_queue_id($authenticatedHeaders, (string) ($authenticatedHeaders['x-document-generation-id'] ?? ''));
+        if (!$key) gateway_fail(400, 'Не указан номер формирования документа.');
+        session_write_close();
+        $slot = null;
+        gateway_send_node_response(gateway_document_admit($queueData, $key, null, $slot));
+    }
     $documentTunnelRoute = gateway_document_tunnel_handles($method, $path);
     $documentEditorControlRoute = gateway_document_editor_control_requires_tunnel($method, $path);
     $previewRequestToken = gateway_document_preview_request_token(
@@ -4376,6 +4572,8 @@ try {
     $previewAffinityBackend = gateway_document_preview_affinity_backend($previewRequestToken);
     $tunnelSettings = gateway_tunnel_settings();
     if ($method === 'POST' && $path === '/api/contracts/student-document-preview/abort-generation') {
+        $key = gateway_queue_id($authenticatedHeaders, (string) (json_decode($body, true)['generationId'] ?? ''));
+        if ($key !== '' && gateway_queue_forget($queueData, $key)) gateway_json(200, ['ok' => true]);
         // Cancel on both potential backends, including a generation that failed over before returning a preview token.
         $response = gateway_run_document_operation(true, fn() => gateway_run_node($url, $method, $authenticatedHeaders, $body));
         if ($tunnelSettings !== null) {

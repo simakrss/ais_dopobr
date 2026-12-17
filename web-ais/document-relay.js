@@ -257,7 +257,13 @@ function createClient(secret, options = {}) {
       chunks.push(chunk);
     }
     try { result = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch { throw Object.assign(failure(`Очередь zifra-plus.ru недоступна (HTTP ${response.status}).`),{retryAt:retryAfter(response.headers.get("Retry-After"))}); }
-    if (!response.ok) throw Object.assign(failure("Очередь отклонила запрос.", response.status),{retryAt:retryAfter(response.headers.get("Retry-After"))});
+    if (!response.ok) {
+      const noWorker = action === "submit" && payload.kind === "pdf" && response.status === 503
+        && String(result?.message || "").startsWith("Нет доступного компьютера с LibreOffice.");
+      throw Object.assign(failure("Очередь отклонила запрос.", response.status), {
+        retryAt: retryAfter(response.headers.get("Retry-After")), pdfUnclaimed: noWorker
+      });
+    }
     } catch(error) {
       // An explicit caller cancellation is not a provider/network failure. Its
       // separate owner-authenticated cancel still observes shared cooldowns.
@@ -292,7 +298,7 @@ function createClient(secret, options = {}) {
     if (hash(bytes) !== digest) throw failure("Контрольная сумма документа не совпадает.");
     return bytes;
   }
-  async function run(kind, payload, {signal, timeoutMs = 6 * 60 * 1000, onProgress} = {}) {
+  async function run(kind, payload, {signal, timeoutMs = 6 * 60 * 1000, onProgress, deferUnclaimed = false} = {}) {
     if (!KINDS.includes(kind)) throw failure("Недопустимый вид обработки.", 400);
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(failure("Серверы не завершили обработку вовремя. Проверьте доступные компьютеры.")), timeoutMs);
@@ -306,10 +312,21 @@ function createClient(secret, options = {}) {
       await call("submit", {...identity, kind, size: input.length, digest: hash(input)}, combined);
       await put("put", identity, input, combined);
       await call("commit", identity, combined);
+      const queuedAt = Date.now();
       for (;;) {
         combined.throwIfAborted();
         const status = await call("status", identity, combined);
         onProgress?.(status);
+        // A worker can lose its channel just after the health check. Release
+        // the scarce CGI slot only after a confirmed withdrawal, never after
+        // a transport error or an attempt that has already started.
+        if (deferUnclaimed && kind === "pdf" && status.state === "queued" && status.attempts === 0
+            && Date.now() - queuedAt >= 75000) {
+          const withdrawn = await call("cancel", identity, combined);
+          if (withdrawn?.ok !== true) throw failure("Очередь не подтвердила отмену документа.");
+          submitted = false;
+          throw Object.assign(failure("Ожидание исполнителя PDF."), {pdfUnclaimed: true});
+        }
         if (status.state === "complete") {
           const bytes = await read(identity, status.size, status.digest, combined);
           const result = decrypt(secret, bytes, id, "output");
