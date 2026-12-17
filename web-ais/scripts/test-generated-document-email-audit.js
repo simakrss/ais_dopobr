@@ -32,7 +32,7 @@ function fixture({ outcome = "success", recipientMode = "student", recipient = "
   const state = {modal: {config: "contracts", id: "unrelated-card", draft: {name: "Другая карточка"}}};
   const emailRequest = () => ({recipient, recipientMode, recipientDescription: recipient, subject: "Тестовый документ", message: "Документ приложен"});
   const c = vm.createContext({
-    state, queueMicrotask,
+    state, queueMicrotask, studentCabinetProgramAllowed: () => false,
     window: {AIS_DOCUMENT_WORKFLOW: {getGenerationDateValues: () => ({})}},
     document: {querySelector: () => null},
     getCurrentContractCardValue: () => state.modal?.draft?.name || "", getCurrentStudentCardValue: () => state.modal?.draft?.name || "",

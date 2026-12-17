@@ -41146,7 +41146,46 @@ async function handleStudentDocumentMailboxConnectionTest(req, res) {
   }
 }
 
+function webinarMailHash(value) {
+  return crypto.createHash("sha256").update(value).digest("hex");
+}
+
+async function webinarMailStore(event, user) {
+  if (!["admin", "manager"].includes(user?.role) || typeof event?.programId !== "string"
+    || !event.programId || event.programId.length > 240 || !/^\d{4}-\d{2}-\d{2}$/.test(event.date)) {
+    throw new Error("Проверьте программу и дату вебинара.");
+  }
+  const pool = await getSharedRecordLocksMySqlPool();
+  if (!pool) throw new Error("Нет связи с общей базой напоминаний.");
+  await pool.query(`CREATE TABLE IF NOT EXISTS ais_webinar_reminders (
+  webinar CHAR(64) CHARACTER SET ascii NOT NULL,
+  recipient CHAR(64) CHARACTER SET ascii NOT NULL,
+  sent_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (webinar, recipient)
+) ENGINE=InnoDB`);
+  const key = webinarMailHash([SHARED_STATE_MYSQL_KEY, event.programId, event.date].join("\n"));
+  return { pool, key };
+}
+
+async function webinarMailHistory(event, store) {
+  const [rows] = await store.pool.execute("SELECT recipient FROM ais_webinar_reminders WHERE webinar=?", [store.key]);
+  const sent = new Set(rows.map(row => row.recipient));
+  // Older successful mail audit entries only contain the program name, not a session ID.
+  const prefix = "Тип: " + auditText("Напоминание о вебинаре (слушателю): " + event.name, 240) + "; Получатель: ";
+  const day = Date.parse(event.date + "T00:00:00+03:00");
+  for (const row of await readAuditRows()) {
+    const at = Date.parse(row.createdAt);
+    if (row.source === "smtp" && row.action === "Отправлено письмо" && row.details?.startsWith(prefix)
+        && at >= day - 30 * 86400000 && at < day + 86400000) {
+      sent.add(webinarMailHash(String(row.after || "").trim().toLowerCase()));
+    }
+  }
+  return event.emails.filter(email => sent.has(webinarMailHash(email.trim().toLowerCase())));
+}
+
 async function handleServerEmail(req, res, authUser) {
+  let reminderConnection = null;
+  let accepted = false;
   let auditContext = {};
   let auditRecipient = "";
   let auditSubject = "";
@@ -41185,6 +41224,16 @@ async function handleServerEmail(req, res, authUser) {
       sendError(res, 403, "Запрос отправки письма отклонён сервером.");
       return;
     }
+    const body = await readJsonBody(req);
+    if (body.webinarHistory) {
+      try {
+        const event = body.webinarHistory;
+        const sent = await webinarMailHistory(event, await webinarMailStore(event, authUser));
+        return sendJson(res, 200, { ok: true, sent });
+      } catch {
+        return sendError(res, 503, "Не удалось проверить историю напоминаний.");
+      }
+    }
     const remoteAddress = String(req.socket.remoteAddress || "unknown");
     const now = Date.now();
     const recentAttempts = (serverEmailRateLimits.get(remoteAddress) || [])
@@ -41196,7 +41245,6 @@ async function handleServerEmail(req, res, authUser) {
     recentAttempts.push(now);
     serverEmailRateLimits.set(remoteAddress, recentAttempts);
 
-    const body = await readJsonBody(req);
     auditContext = body.auditContext && typeof body.auditContext === "object"
       ? body.auditContext
       : {};
@@ -41216,10 +41264,24 @@ async function handleServerEmail(req, res, authUser) {
     }
     const attachments = normalizeServerEmailAttachments(body);
     auditAttachmentNames = attachments.map((item) => item.fileName);
+    if (body.webinarReminder) {
+      const { pool, key } = await webinarMailStore(body.webinarReminder, authUser);
+      reminderConnection = await pool.getConnection();
+      await reminderConnection.beginTransaction();
+      const [insert] = await reminderConnection.execute(
+        "INSERT IGNORE INTO ais_webinar_reminders (webinar, recipient) VALUES (?,?)",
+        [key, webinarMailHash(to.toLowerCase())]);
+      if (!insert.affectedRows && body.webinarReminder.excludeSent !== false) {
+        await reminderConnection.rollback();
+        return sendJson(res, 200, { ok: true, alreadySent: true });
+      }
+    }
     const settings = await sendEmailThroughConfiguredMailbox({
       to, subject, message, attachments,
       requestDeliveryAndReadReceipts: body.requestDeliveryAndReadReceipts
     });
+    accepted = true;
+    if (reminderConnection) await reminderConnection.commit();
     const messageType = auditText(auditContext.messageType, 240) || "Письмо";
     const recipientMode = auditContext.recipientMode === "system"
       ? "системный ящик"
@@ -41247,6 +41309,8 @@ async function handleServerEmail(req, res, authUser) {
       from: settings.login
     });
   } catch (error) {
+    if (reminderConnection) await reminderConnection.rollback().catch(() => {});
+    if (accepted) error.deliveryUnknown = true;
     console.warn(`Не удалось отправить письмо через настроенный ящик: ${error.message}`);
     await writeEmailAudit(
       error.deliveryUnknown ? "Отправка письма не подтверждена" : "Ошибка отправки письма",
@@ -41263,6 +41327,8 @@ async function handleServerEmail(req, res, authUser) {
       error: error.message,
       deliveryUnknown: Boolean(error.deliveryUnknown)
     });
+  } finally {
+    reminderConnection?.release();
   }
 }
 

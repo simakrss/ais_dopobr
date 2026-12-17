@@ -75,8 +75,14 @@ async function main() {
 
     // At the lower boundary the next page starts at its top; upward returns to the previous bottom.
     await moveTo("bottom");
+    await page.emulateMedia({ reducedMotion: "no-preference" });
     await nativeWheel(120);
+    await page.waitForFunction(() => {
+      const area = document.querySelector("[data-pdf-scroll]");
+      return area.querySelectorAll("canvas").length === 2 && area.scrollTop > area.firstChild.offsetHeight - area.clientHeight + 20;
+    });
     await waitPage(2);
+    assert.equal(await scroll.locator("canvas").count(), 1);
     assert.equal(await scroll.evaluate(element => element.scrollTop), 0);
     assert.ok(await scroll.evaluate(element => element.scrollHeight <= element.clientHeight + 1), "Middle page must fit completely");
     await settleGesture();

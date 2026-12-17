@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.684",
+    version: "1.7.685",
     releasedAt: "2026-12-17"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.685",
+      releasedAt: "2026-12-17",
+      changes: ["Напоминания слушателям по умолчанию исключают уже уведомлённые адреса этого вебинара. При пустом выделении учитываются заявки за весь период импорта.", "При прокрутке PDF страницы плавно сменяют друг друга."]
+    },
     {
       version: "1.7.684",
       releasedAt: "2026-12-17",
@@ -44929,8 +44934,8 @@ MAX - https://bizvmax.ru/zifra_plus
     if (!program || String(program.type || "").trim().toUpperCase() !== "ПРО") throw new Error("Напоминания доступны только для вебинаров ПРО.");
     if (!["students", "teacher"].includes(audience)) throw new Error("Неизвестный вид сообщения.");
     // Decide before filtering by webinar: selecting another program must not expand the mailing list.
-    const allInPeriod = fromImport && !state.studentApplicationsImport.selected?.length;
-    const applications = fromImport && !allInPeriod ? getSelectedStudentContactRows(STUDENT_APPLICATIONS_IMPORT_TABLE_CONFIG_ID) : [];
+    const applications = fromImport ? getSelectedStudentContactRows(STUDENT_APPLICATIONS_IMPORT_TABLE_CONFIG_ID) : [];
+    const allInPeriod = fromImport && applications.length === 0;
     const sourceRows = allInPeriod ? state.studentApplicationsImport.rows || [] : applications;
     const selected = sourceRows.filter(row => String(getStudentApplicationProgram(row)?.id) === String(program.id));
     const importStudents = fromImport && audience === "students";
@@ -45024,6 +45029,7 @@ MAX - https://bizvmax.ru/zifra_plus
     };
     const fingerprint = JSON.stringify({ programId, audience, fields, recipients, skipped });
     return { programId, audience, teacherId, program, registrations, recipients, skipped, fields, errors, fingerprint,
+      webinarDate: isoDate,
       duplicateGroups: Array.from(duplicateEmails, ([email, records]) => ({
         email, entries: records.map(record => ({
           name: String(record.name || "").trim(),
@@ -45103,10 +45109,15 @@ MAX - https://bizvmax.ru/zifra_plus
           entityId: recipient.id, entityName: recipient.name,
           recipientMode: context.audience === "teacher" ? "employee" : "student",
           recipientLabel: context.audience === "teacher" ? "преподавателя" : "слушателя",
-          messageType: `Напоминание о вебинаре (${context.audience === "teacher" ? "преподавателю" : "слушателю"}): ${context.program.name}`,
+          messageType: `Напоминание о вебинаре (${context.audience === "teacher" ? "преподавателю" : `слушателю, ${context.webinarDate}`}): ${context.program.name}`,
+          webinarReminder: context.audience === "students" ? { programId: String(context.programId), date: context.webinarDate, excludeSent: options.excludeSent !== false } : undefined,
           skipConfirmation: true, quiet: true
         });
       } catch { sent = null; }
+      if (sent === "alreadySent") {
+        results.push({ ...recipient, status: "skipped" });
+        continue;
+      }
       results.push({ ...recipient, status: sent === true ? "sent" : sent === null ? "unknown" : "failed" });
       if (sent !== true) {
         stopped = sent === null
@@ -45208,6 +45219,8 @@ MAX - https://bizvmax.ru/zifra_plus
       <form class="custom-record-email-form"><div class="custom-record-email-body">
         ${audience === "teacher" ? `<label>Преподаватель<select name="teacherId" required><option value="">Выберите сотрудника</option>${teachers.map((teacher) => `<option value="${escapeAttr(teacher.id)}" ${suggested.length === 1 && suggested[0].id === teacher.id ? "selected" : ""}>${escapeHtml(teacher.name)} — ${escapeHtml(teacher.email || "Email не указан")}${suggested.includes(teacher) ? " · автор программы" : ""}</option>`).join("")}</select></label>` : ""}
         ${fromImport ? `<label class="webinar-recipient-choice"><input type="checkbox" name="includeEnrolled" checked>Включить слушателей со статусом «На зачисление»</label>` : ""}
+        ${audience === "students" ? `<label class="webinar-recipient-choice"><input type="checkbox" name="excludeSent" checked>Исключить тех, кому уже отправлено напоминание</label>
+        <p class="muted" role="status" data-webinar-history></p>` : ""}
         <div data-webinar-preview-summary></div>
         <label>Тема письма<input name="subject" maxlength="200" required></label>
         <label class="custom-record-email-message-field">Текст письма<textarea name="message" maxlength="100000" rows="12" required></textarea></label>
@@ -45216,7 +45229,7 @@ MAX - https://bizvmax.ru/zifra_plus
           <span>Запрашивать уведомления о доставке и прочтении</span>
         </label>
         <p class="muted" id="webinarReceiptHint">Только для этой отправки. Уведомление о доставке зависит от поддержки почтового сервера, а о прочтении — от почтовой программы и согласия получателя.</p>
-        <p class="muted">Проверьте текст и получателей. Письма отправляются отдельно через системную почту с паузой 3,5 секунды и фиксируются в журнале действий. Не закрывайте вкладку до завершения. Повторное открытие и отправка создадут новые письма.</p>
+        <p class="muted">Проверьте текст и получателей. Письма отправляются отдельно через системную почту с паузой 3,5 секунды и фиксируются в журнале действий. Не закрывайте вкладку до завершения.</p>
         <div data-webinar-send-results></div>
       </div><footer class="custom-record-email-footer webinar-message-footer"><span data-webinar-send-status role="status" aria-live="polite"></span><button class="ghost-button" type="button" data-webinar-refresh>Обновить предпросмотр</button><button class="ghost-button" type="button" data-webinar-stop hidden>Остановить</button><button class="primary-button" type="submit">Отправить</button><button class="icon-button" type="button" data-webinar-close aria-label="Закрыть">×</button></footer></form>
     </section>`;
@@ -45230,21 +45243,57 @@ MAX - https://bizvmax.ru/zifra_plus
     let stopRequested = false;
     let previewErrors = [];
     const excludedEmails = new Set();
+    const historyLabel = backdrop.querySelector("[data-webinar-history]");
+    let sentEmails = new Set(), historyState = "", historyRequest = 0;
+    const skipSent = () => Boolean(form.elements.excludeSent?.checked);
+    const exclusions = () => skipSent() ? new Set([...excludedEmails, ...sentEmails]) : excludedEmails;
     const updateRecipientSelection = () => {
-      const selected = getSelectedWebinarRecipients(context, excludedEmails);
+      const blocked = skipSent() && historyState !== "ready";
+      const available = context.recipients.length - (skipSent() ? sentEmails.size : 0);
+      const selected = blocked ? [] : getSelectedWebinarRecipients(context, exclusions());
+      if (historyLabel) historyLabel.textContent = historyState === "loading" ? "Проверяем историю отправок…"
+        : historyState === "error" ? "История отправок недоступна. Обновите предпросмотр перед отправкой."
+        : `Уже отправлено: ${sentEmails.size}. ${skipSent() ? "Эти адреса исключены." : "Повторная отправка разрешена."}`;
       backdrop.querySelectorAll("[data-webinar-selected-count]").forEach((item) => { item.textContent = String(selected.length); });
       backdrop.querySelectorAll("[data-webinar-recipient]").forEach((input) => {
-        input.checked = !excludedEmails.has(input.dataset.webinarRecipient);
+        const email = input.dataset.webinarRecipient;
+        input.disabled = blocked || sending || attempted || (skipSent() && sentEmails.has(email));
+        input.checked = !input.disabled && !excludedEmails.has(email);
+        input.closest("label").querySelector("[data-already-sent]").hidden = !sentEmails.has(email);
       });
       const selectAll = backdrop.querySelector("[data-webinar-select-all]");
       if (selectAll) {
-        selectAll.checked = Boolean(selected.length && selected.length === context.recipients.length);
-        selectAll.indeterminate = selected.length > 0 && selected.length < context.recipients.length;
-        selectAll.disabled = sending || attempted || !context.recipients.length;
+        selectAll.checked = Boolean(selected.length && selected.length === available);
+        selectAll.indeterminate = selected.length > 0 && selected.length < available;
+        selectAll.disabled = blocked || sending || attempted || !available;
       }
       sendButton.disabled = sending || attempted || previewErrors.length > 0 || !selected.length;
       sendButton.textContent = `Отправить (${selected.length})`;
     };
+    const refreshHistory = async () => {
+      if (!historyLabel) return;
+      const request = ++historyRequest;
+      sentEmails = new Set();
+      historyState = "loading";
+      updateRecipientSelection();
+      try {
+        const emails = context.recipients.map(item => item.email.toLowerCase());
+        const history = emails.length && context.webinarDate ? await fetchWithTimeout("send-mail.php", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Requested-With": "AIS-Web" },
+          body: JSON.stringify({ webinarHistory: { programId: String(programId), date: context.webinarDate, name: context.program.name, emails } })
+        }, 20000, "История недоступна", response => response.json()) : { ok: true, sent: [] };
+        if (request !== historyRequest) return;
+        if (!history.ok || !Array.isArray(history.sent)) throw new Error();
+        sentEmails = new Set(history.sent.map(email => email.toLowerCase()));
+        historyState = "ready";
+      } catch {
+        if (request !== historyRequest) return;
+        historyState = "error";
+      }
+      if (!sending && !attempted && backdrop.isConnected) updateRecipientSelection();
+    };
+    form.elements.excludeSent?.addEventListener("change", updateRecipientSelection);
     const close = () => {
       if (sending) { status.textContent = "Дождитесь завершения отправки или нажмите «Остановить»."; return; }
       backdrop.remove();
@@ -45302,7 +45351,7 @@ MAX - https://bizvmax.ru/zifra_plus
         ${context.otherApplications ? `<p class="muted">Пропущено выделенных заявок вне этого вебинара: ${context.otherApplications}.</p>` : ""}
         <details class="webinar-message-recipients" ${audience === "students" ? "open" : ""}><summary>Получатели: <span data-webinar-selected-count></span> из ${context.recipients.length}${context.skipped.length ? ` · без отдельного письма: ${context.skipped.length}` : ""}</summary>
           ${audience === "students" ? `<label class="webinar-recipient-choice webinar-recipient-select-all"><input type="checkbox" data-webinar-select-all>Выбрать всех</label><p class="muted">Снимите флажок, чтобы исключить адрес из этой рассылки. Записи слушателей и число регистраций не изменятся. Одинаковые email получают одно письмо.</p>` : ""}
-          <ul>${context.recipients.map((item) => `<li>${audience === "students" ? `<label class="webinar-recipient-choice"><input type="checkbox" data-webinar-recipient="${escapeAttr(item.email.toLowerCase())}" aria-label="${escapeAttr(`Отправить: ${item.name} — ${item.email}`)}"><span>${escapeHtml(item.name)} — ${escapeHtml(item.email)}</span></label>` : `${escapeHtml(item.name)} — ${escapeHtml(item.email)}`}</li>`).join("")}${context.skipped.map((item) => `<li class="muted">${escapeHtml(item.name)} — ${escapeHtml(item.email || "Email отсутствует")}: ${escapeHtml(item.reason)}</li>`).join("")}</ul>
+          <ul>${context.recipients.map((item) => `<li>${audience === "students" ? `<label class="webinar-recipient-choice"><input type="checkbox" data-webinar-recipient="${escapeAttr(item.email.toLowerCase())}" aria-label="${escapeAttr(`Отправить: ${item.name} — ${item.email}`)}"><span>${escapeHtml(item.name)} — ${escapeHtml(item.email)}<small data-already-sent hidden> · уже отправлено</small></span></label>` : `${escapeHtml(item.name)} — ${escapeHtml(item.email)}`}</li>`).join("")}${context.skipped.map((item) => `<li class="muted">${escapeHtml(item.name)} — ${escapeHtml(item.email || "Email отсутствует")}: ${escapeHtml(item.reason)}</li>`).join("")}</ul>
         </details>
         ${previewErrors.length ? `<p class="advertising-inline-message is-error" role="alert">${previewErrors.map(escapeHtml).join("<br>")}</p>` : ""}`;
       if (stats) {
@@ -45355,7 +45404,7 @@ MAX - https://bizvmax.ru/zifra_plus
         }));
         if (expanded && stats[expanded]) showList(expanded);
       }
-      updateRecipientSelection();
+      if (historyLabel) void refreshHistory(); else updateRecipientSelection();
       status.textContent = checkCount ? `Проверьте число регистраций в изменённом письме. Сейчас их ${context.fields.КоличествоРегистраций}.` : "Просмотр перед отправкой";
     };
     backdrop.closeWebinarMessageComposer = close;
@@ -45393,6 +45442,7 @@ MAX - https://bizvmax.ru/zifra_plus
       if (input.matches("[data-webinar-select-all]")) {
         context.recipients.forEach((item) => {
           const email = item.email.toLowerCase();
+          if (skipSent() && sentEmails.has(email)) return;
           if (input.checked) excludedEmails.delete(email); else excludedEmails.add(email);
         });
       } else if (input.matches("[data-webinar-recipient]")) {
@@ -45416,7 +45466,7 @@ MAX - https://bizvmax.ru/zifra_plus
       form.setAttribute("aria-busy", "true");
       try {
         const result = await deliverWebinarMessages(context, content, {
-          excludedEmails: [...excludedEmails],
+          excludedEmails: [...exclusions()], excludeSent: skipSent(),
           shouldStop: () => stopRequested,
           onProgress: (done, total, recipient) => {
             attempted = true;
@@ -45424,7 +45474,7 @@ MAX - https://bizvmax.ru/zifra_plus
           }
         });
         status.textContent = `Отправлено: ${result.sent} из ${result.total}. Не начато: ${result.remaining}. ${result.stopped}`;
-        backdrop.querySelector("[data-webinar-send-results]").innerHTML = `<ul class="webinar-message-results">${result.results.map((item) => `<li>${escapeHtml(item.name)} — ${escapeHtml(item.email)}: <strong>${item.status === "sent" ? "отправлено" : item.status === "unknown" ? "результат неизвестен" : "не отправлено"}</strong></li>`).join("")}</ul>`;
+        backdrop.querySelector("[data-webinar-send-results]").innerHTML = `<ul class="webinar-message-results">${result.results.map((item) => `<li>${escapeHtml(item.name)} — ${escapeHtml(item.email)}: <strong>${item.status === "sent" ? "отправлено" : item.status === "skipped" ? "уже отправлено ранее" : item.status === "unknown" ? "результат неизвестен" : "не отправлено"}</strong></li>`).join("")}</ul>`;
       } catch (error) { status.textContent = error.message || "Не удалось выполнить отправку."; }
       finally {
         sending = false;
@@ -45461,6 +45511,7 @@ MAX - https://bizvmax.ru/zifra_plus
     entityId = null,
     entityName = null,
     requestDeliveryAndReadReceipts,
+    webinarReminder,
     quiet = false
   }) {
     const normalizedSubject = normalizeServerEmailSubject(subject);
@@ -45517,6 +45568,7 @@ MAX - https://bizvmax.ru/zifra_plus
         },
         body: JSON.stringify({
           to: recipient,
+          ...(webinarReminder && !sendToSystemMailbox ? { webinarReminder } : {}),
           subject: normalizedSubject,
           message: String(message).trim(),
           ...(typeof requestDeliveryAndReadReceipts === "boolean" ? { requestDeliveryAndReadReceipts } : {}),
@@ -45553,6 +45605,7 @@ MAX - https://bizvmax.ru/zifra_plus
         serverError.deliveryUnknown = Boolean(payload.deliveryUnknown);
         throw serverError;
       }
+      if (webinarReminder && payload.alreadySent) return "alreadySent";
       if (!quiet) alert(`Письмо отправлено на адрес ${recipient}.`);
       return true;
     } catch (error) {
@@ -58011,7 +58064,7 @@ MAX - https://bizvmax.ru/zifra_plus
           }
           const pdfBlob = await response.blob();
           if (!pdfBlob.size) throw new Error("PDF-файл пуст.");
-          await import(new URL("pdf-preview.js?v=20261210-preview-wheel", APP_BASE_URL).href);
+          await import(new URL("pdf-preview.js?v=20261217-preview-slide", APP_BASE_URL).href);
           if (
             requestToken !== previewRequestToken
             || selectedEntryPath !== entry.path
@@ -75595,7 +75648,7 @@ MAX - https://bizvmax.ru/zifra_plus
   async function requestGeneratedDocumentPreview(generationRequest, processingOrigin, generationTaskId = "") {
     // Load the renderer while the server is generating; never delay the document request.
     if (typeof window !== "undefined" && typeof APP_BASE_URL !== "undefined") {
-      import(new URL("pdf-preview.js?v=20261210-preview-wheel", APP_BASE_URL).href)
+      import(new URL("pdf-preview.js?v=20261217-preview-slide", APP_BASE_URL).href)
         .then(() => window.AisPdfPreview.preload(APP_BASE_URL.href)).catch(() => null);
     }
     return fetchWithTimeout(documentProcessingApiUrl(
@@ -75947,7 +76000,7 @@ MAX - https://bizvmax.ru/zifra_plus
         pdfViewer?.destroy(); pdfViewer = null;
         pdfHost.hidden = false;
         try {
-          await import(new URL("pdf-preview.js?v=20261210-preview-wheel", APP_BASE_URL).href);
+          await import(new URL("pdf-preview.js?v=20261217-preview-slide", APP_BASE_URL).href);
           if (settled || current !== pdfViewerSequence) return;
           pdfViewer = window.AisPdfPreview.mount(pdfHost, previewBlob, {fileName, baseUrl: APP_BASE_URL.href});
         } catch {

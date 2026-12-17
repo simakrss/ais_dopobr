@@ -313,6 +313,20 @@ async function test() {
   assert.equal(imported.calls.length, 2);
 
   const teacherPreview = (includeEnrolled) => imported.c.getWebinarMessageContext("pro", "teacher", "t1", data, true, includeEnrolled);
+  selection.selected = ["obsolete-id"];
+  assert.equal(importPreview(false).recipients.length, 3, "Stale IDs do not suppress a new period");
+  selection.selected = [];
+  const race = harness();
+  const racePreview = race.c.getWebinarMessageContext("pro");
+  race.c.sendServerEmail = async args => {
+    assert.equal(args.webinarReminder.date, "2026-08-04");
+    assert.equal(args.webinarReminder.excludeSent, true);
+    return args.email === "first@example.test" ? "alreadySent" : true;
+  };
+  const raced = await race.c.deliverWebinarMessages(racePreview, mail);
+  assert.equal(raced.results[0].status, "skipped");
+  assert.equal(raced.sent, 1);
+  assert.equal(raced.remaining, 0);
   assert.equal(teacherPreview(false).fields.КоличествоРегистраций, "3");
   assert.equal(teacherPreview().fields.КоличествоРегистраций, "3");
   assert.equal(teacherPreview().allInPeriod, true);
@@ -495,6 +509,12 @@ function serveFixture() {
   let lastKnownClipboardText='';const readFieldClipboardText=async()=>'';
   const hideStudentDocumentRecognitionFieldMenu=()=>{};
   let calls=0;
+  window.fixtureSent = [];
+  const fetchWithTimeout=async (url,options)=>{
+    if(url!=="send-mail.php" || !JSON.parse(options.body).webinarHistory) throw Error("Unexpected request");
+    if(window.fixtureSent===null) throw Error("History unavailable");
+    return {ok:true,sent:window.fixtureSent};
+  };
   const sendServerEmail=async args=>{calls++;document.getElementById('testMailLog').textContent='Тестовых отправок: '+calls+'; получатель: '+args.email+'; уведомления: '+args.requestDeliveryAndReadReceipts;return true;};
   ${production}
   bindWebinarMessageActions();

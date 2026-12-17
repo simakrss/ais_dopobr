@@ -23,7 +23,8 @@
       <a data-pdf-download ${externalControls ? "hidden" : ""}>Скачать</a>
     </div><div class="pdf-preview-status" data-pdf-status role="status">Подготавливаем страницу…</div>
     <div class="pdf-preview-scroll" data-pdf-scroll><canvas data-pdf-canvas role="img" aria-label="Страница документа"></canvas></div>`;
-    const canvas = host.querySelector("[data-pdf-canvas]"), scroll = host.querySelector("[data-pdf-scroll]");
+    let canvas = host.querySelector("[data-pdf-canvas]");
+    const scroll = host.querySelector("[data-pdf-scroll]");
     const status = host.querySelector("[data-pdf-status]"), label = host.querySelector("[data-pdf-page]");
     const prev = host.querySelector("[data-pdf-prev]"), next = host.querySelector("[data-pdf-next]");
     host.querySelector("[data-pdf-open]").href = url;
@@ -37,6 +38,40 @@
       status.hidden = false; status.textContent = message; label.textContent = "Ошибка";
       onError(message);
     }
+    let wheelTurn = false;
+    async function slidePage(nextCanvas, backwards, current) {
+      // Stack the painted pages just for the turn. Keep a full viewport for short pages.
+      const offset = scroll.scrollTop;
+      const first = backwards ? nextCanvas : canvas;
+      const second = backwards ? canvas : nextCanvas;
+      const gap = 14;
+      const stride = Math.max(scroll.clientHeight, parseFloat(first.style.height) + gap);
+      first.style.marginBottom = (stride - parseFloat(first.style.height)) + "px";
+      second.style.marginBottom = Math.max(0, scroll.clientHeight - parseFloat(second.style.height)) + "px";
+      scroll.style.overflowAnchor = "none";
+      if (backwards) scroll.prepend(nextCanvas); else scroll.append(nextCanvas);
+      const start = backwards ? stride : offset;
+      const end = backwards ? Math.max(0, first.offsetHeight + 16 - scroll.clientHeight) : stride;
+      scroll.scrollTop = start;
+      const began = performance.now();
+      while (!closed && current === sequence) {
+        const now = await new Promise(requestAnimationFrame);
+        const t = Math.min(1, Math.max(0, (now - began) / 230));
+        scroll.scrollTop = start + (end - start) * t * t * (3 - 2 * t);
+        if (t >= 1) break;
+      }
+      first.style.marginBottom = second.style.marginBottom = "";
+      scroll.style.overflowAnchor = "";
+      if (closed || current !== sequence) {
+        nextCanvas.remove();
+        nextCanvas.width = nextCanvas.height = 0;
+        scroll.scrollTop = offset;
+        return;
+      }
+      canvas.remove();
+      canvas.width = canvas.height = 0;
+      canvas = nextCanvas;
+    }
     async function render() {
       if (closed || !pdf) return;
       resetWheel();
@@ -44,7 +79,9 @@
       running = true;
       do {
         rerender = false; const current = ++sequence, number = pageNumber;
-        status.hidden = false; status.textContent = `Страница ${number}…`; controls();
+        const slide = wheelTurn && !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        wheelTurn = false;
+        status.hidden = slide; status.textContent = `Страница ${number}…`; controls();
         try {
           const page = await pdf.getPage(number);
           if (closed || current !== sequence) continue;
@@ -52,13 +89,15 @@
           const original = page.getViewport({scale: 1, rotation: pageRotation});
           const scale = Math.max(160, scroll.clientWidth - 16) / original.width * zoom;
           const viewport = page.getViewport({scale, rotation: pageRotation});
-          // One page only, capped canvas memory for mobile Safari/Android.
+          // Paint offscreen while turning so the previous page never flashes white.
+          const target = slide ? canvas.cloneNode(false) : canvas;
           const ratio = Math.min(window.devicePixelRatio || 1, 2, Math.sqrt(4000000 / (viewport.width * viewport.height)));
-          canvas.width = Math.max(1, Math.floor(viewport.width * ratio)); canvas.height = Math.max(1, Math.floor(viewport.height * ratio));
-          canvas.style.width = `${viewport.width}px`; canvas.style.height = `${viewport.height}px`;
-          canvas.setAttribute("aria-label", `Страница ${number} из ${pdf.numPages}`);
-          renderTask = page.render({canvasContext: canvas.getContext("2d"), viewport, transform: [ratio, 0, 0, ratio, 0, 0]});
+          target.width = Math.max(1, Math.floor(viewport.width * ratio)); target.height = Math.max(1, Math.floor(viewport.height * ratio));
+          target.style.width = `${viewport.width}px`; target.style.height = `${viewport.height}px`;
+          target.setAttribute("aria-label", `Страница ${number} из ${pdf.numPages}`);
+          renderTask = page.render({canvasContext: target.getContext("2d"), viewport, transform: [ratio, 0, 0, ratio, 0, 0]});
           await renderTask.promise;
+          if (slide && !closed && current === sequence) await slidePage(target, pageScrollEdge === "end", current);
           if (!closed && current === sequence) {
             label.textContent = `${number} / ${pdf.numPages}`; status.hidden = true;
             // Apply after the new page has its final height (and the status is hidden).
@@ -102,6 +141,7 @@
       if (wheelDistance < 40) return;
       // A wheel burst must not queue pages while PDF.js is painting the next canvas.
       wheelReadyAt = now + 300;
+      wheelTurn = true;
       changePage(pageNumber + direction, direction < 0 ? "end" : "start");
     }
     scroll.addEventListener("wheel", onWheel, { passive: false });

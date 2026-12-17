@@ -662,7 +662,46 @@ if (($_SERVER['HTTP_X_REQUESTED_WITH'] ?? '') !== 'AIS-Web') {
 }
 
 check_same_origin();
-enforce_rate_limit();
+
+function webinar_mail_store(array $event, array $user): array
+{
+    if (!in_array($user['role'] ?? '', ['admin', 'manager'], true) || !is_string($event['programId'] ?? null)
+        || $event['programId'] === '' || strlen($event['programId']) > 240
+        || !preg_match('/^\d{4}-\d{2}-\d{2}$/D', $event['date'] ?? '')) {
+        throw new RuntimeException('Проверьте программу и дату вебинара.');
+    }
+    if (!defined('AIS_GATEWAY_LIBRARY_ONLY')) define('AIS_GATEWAY_LIBRARY_ONLY', true);
+    require_once __DIR__ . '/gateway.php';
+    $pdo = gateway_record_locks_pdo();
+    $pdo->exec("CREATE TABLE IF NOT EXISTS ais_webinar_reminders (
+  webinar CHAR(64) CHARACTER SET ascii NOT NULL,
+  recipient CHAR(64) CHARACTER SET ascii NOT NULL,
+  sent_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (webinar, recipient)
+) ENGINE=InnoDB");
+    $key = hash('sha256', implode("\n", [gateway_shared_state_key(), $event['programId'], $event['date']]));
+    return [$pdo, $key];
+}
+
+function webinar_mail_history(array $event, array $user): array
+{
+    [$pdo, $key] = webinar_mail_store($event, $user);
+    $query = $pdo->prepare('SELECT recipient FROM ais_webinar_reminders WHERE webinar=?');
+    $query->execute([$key]);
+    $sent = array_fill_keys($query->fetchAll(PDO::FETCH_COLUMN), true);
+    $prefix = 'Тип: ' . ais_audit_text('Напоминание о вебинаре (слушателю): ' . $event['name'], 240) . '; Получатель: ';
+    $day = strtotime($event['date'] . 'T00:00:00+03:00');
+    foreach (ais_audit_read_rows() as $row) {
+        if (($row['source'] ?? '') !== 'smtp' || ($row['action'] ?? '') !== 'Отправлено письмо'
+            || !str_starts_with($row['details'] ?? '', $prefix)) continue;
+        $at = strtotime($row['createdAt'] ?? '');
+        if ($at >= $day - 30 * 86400 && $at < $day + 86400) {
+            $sent[hash('sha256', mb_strtolower(trim($row['after'] ?? ''), 'UTF-8'))] = true;
+        }
+    }
+    return array_values(array_filter($event['emails'], static fn($email) =>
+        isset($sent[hash('sha256', mb_strtolower(trim($email), 'UTF-8'))])));
+}
 
 $raw = file_get_contents('php://input');
 if ($raw === false || strlen($raw) > AIS_MAIL_MAX_REQUEST_BYTES) {
@@ -674,6 +713,14 @@ if (!is_array($data)) {
     send_json(400, ['ok' => false, 'error' => 'Некорректный формат запроса.']);
 }
 
+if (isset($data['webinarHistory'])) {
+    try {
+        send_json(200, ['ok' => true, 'sent' => webinar_mail_history($data['webinarHistory'], $currentUser)]);
+    } catch (Throwable $error) {
+        send_json(503, ['ok' => false, 'error' => 'Не удалось проверить историю напоминаний.']);
+    }
+}
+enforce_rate_limit();
 $to = trim((string) ($data['to'] ?? ''));
 $subject = normalize_mail_subject((string) ($data['subject'] ?? ''));
 $message = trim((string) ($data['message'] ?? ''));
@@ -719,9 +766,21 @@ $attachmentAuditText = count($attachmentFileNames) > 0
     ? 'Вложения: ' . implode(', ', $attachmentFileNames)
     : 'Без вложений';
 
+$reminderPdo = null;
 try {
     $settings = apply_email_receipt_override(load_mail_settings(), $data);
+    if (isset($data['webinarReminder'])) {
+        [$reminderPdo, $key] = webinar_mail_store($data['webinarReminder'], $currentUser);
+        $reminderPdo->beginTransaction();
+        $insert = $reminderPdo->prepare('INSERT IGNORE INTO ais_webinar_reminders (webinar, recipient) VALUES (?,?)');
+        $insert->execute([$key, hash('sha256', mb_strtolower($to, 'UTF-8'))]);
+        if (!$insert->rowCount() && ($data['webinarReminder']['excludeSent'] ?? true) !== false) {
+            $reminderPdo->rollBack();
+            send_json(200, ['ok' => true, 'alreadySent' => true]);
+        }
+    }
     $receiptStatus = send_smtp_mail($settings, $to, $subject, $message, $attachments);
+    if ($reminderPdo) $reminderPdo->commit();
     ais_audit_try_append([
         'action' => 'Отправлено письмо',
         'area' => 'Электронная почта',
@@ -748,6 +807,9 @@ try {
         'source' => 'smtp',
     ], $currentUser);
 } catch (Throwable $error) {
+    if ($reminderPdo && $reminderPdo->inTransaction()) $reminderPdo->rollBack();
+    if (isset($receiptStatus)) $error = new SmtpDeliveryUnknownException('Проверьте отправку в почтовом ящике.');
+    if ($error instanceof PDOException) $error = new RuntimeException('Нет связи с общей базой напоминаний.');
     error_log('AIS mail sender failed for recipient: ' . $to);
     ais_audit_try_append([
         'action' => $error instanceof SmtpDeliveryUnknownException
