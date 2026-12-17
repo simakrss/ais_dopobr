@@ -89,6 +89,24 @@ function harness() {
 }
 
 async function test() {
+  {
+    const server = fs.readFileSync(path.join(root, "app-server.js"), "utf8");
+    const crypto = require("node:crypto");
+    const address = "one@example.test";
+    const recipient = crypto.createHash("sha256").update(address).digest("hex");
+    const rows = ["2026-12-17T10:27:12Z", "2026-12-16T10:00:00Z"].map(createdAt => ({
+      createdAt, source: "smtp", action: "Отправлено письмо", after: "TWO@example.test",
+      details: "Тип: Напоминание о вебинаре (слушателю): ABC; Получатель: слушатель"
+    }));
+    const history = new Function("crypto", "auditText", "readAuditRows",
+      server.slice(server.indexOf("function webinarMailHash("), server.indexOf("async function handleServerEmail("))
+      + "\nreturn webinarMailHistory;")(crypto, value => value, async () => rows);
+    const result = await history({ name: "ABC", date: "2026-12-18",
+      emails: [address, address.toUpperCase(), "two@example.test", "new@example.test"] },
+      { key: "test", pool: { execute: async () => [[{ recipient, sent_ts: "1797510000" }]] } });
+    assert.deepEqual(result.sent, [address, "two@example.test"]);
+    assert.deepEqual(result.sentAt, { [address]: 1797510000, "two@example.test": Date.parse(rows[0].createdAt) / 1000 });
+  }
   const h = harness(); const c = h.c;
   const defaults = c.normalizeWebinarMessageTemplates();
   assert.equal(defaults.length, 2);
@@ -513,7 +531,7 @@ function serveFixture() {
   const fetchWithTimeout=async (url,options)=>{
     if(url!=="send-mail.php" || !JSON.parse(options.body).webinarHistory) throw Error("Unexpected request");
     if(window.fixtureSent===null) throw Error("History unavailable");
-    return {ok:true,sent:window.fixtureSent};
+    return {ok:true,sent:window.fixtureSent,sentAt:window.fixtureTimes || {}};
   };
   const sendServerEmail=async args=>{calls++;document.getElementById('testMailLog').textContent='Тестовых отправок: '+calls+'; получатель: '+args.email+'; уведомления: '+args.requestDeliveryAndReadReceipts;return true;};
   ${production}

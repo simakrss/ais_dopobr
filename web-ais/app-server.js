@@ -41168,8 +41168,8 @@ async function webinarMailStore(event, user) {
 }
 
 async function webinarMailHistory(event, store) {
-  const [rows] = await store.pool.execute("SELECT recipient FROM ais_webinar_reminders WHERE webinar=?", [store.key]);
-  const sent = new Set(rows.map(row => row.recipient));
+  const [rows] = await store.pool.execute("SELECT recipient, UNIX_TIMESTAMP(sent_at) AS sent_ts FROM ais_webinar_reminders WHERE webinar=?", [store.key]);
+  const sent = new Map(rows.map(row => [row.recipient, Number(row.sent_ts)]));
   // Older successful mail audit entries only contain the program name, not a session ID.
   const prefix = "Тип: " + auditText("Напоминание о вебинаре (слушателю): " + event.name, 240) + "; Получатель: ";
   const day = Date.parse(event.date + "T00:00:00+03:00");
@@ -41177,14 +41177,21 @@ async function webinarMailHistory(event, store) {
     const at = Date.parse(row.createdAt);
     if (row.source === "smtp" && row.action === "Отправлено письмо" && row.details?.startsWith(prefix)
         && at >= day - 30 * 86400000 && at < day + 86400000) {
-      sent.add(webinarMailHash(String(row.after || "").trim().toLowerCase()));
+      const hash = webinarMailHash(String(row.after || "").trim().toLowerCase());
+      sent.set(hash, Math.max(sent.get(hash) || 0, Math.floor(at / 1000)));
     }
   }
-  return event.emails.filter(email => sent.has(webinarMailHash(email.trim().toLowerCase())));
+  const sentAt = {};
+  for (const address of event.emails) {
+    const email = address.trim().toLowerCase();
+    const hash = webinarMailHash(email);
+    if (sent.has(hash)) sentAt[email] = sent.get(hash);
+  }
+  return { sent: Object.keys(sentAt), sentAt };
 }
 
 async function handleServerEmail(req, res, authUser) {
-  let reminderConnection = null;
+  let reminderConnection = null, reminderKeys;
   let accepted = false;
   let auditContext = {};
   let auditRecipient = "";
@@ -41228,8 +41235,8 @@ async function handleServerEmail(req, res, authUser) {
     if (body.webinarHistory) {
       try {
         const event = body.webinarHistory;
-        const sent = await webinarMailHistory(event, await webinarMailStore(event, authUser));
-        return sendJson(res, 200, { ok: true, sent });
+        const history = await webinarMailHistory(event, await webinarMailStore(event, authUser));
+        return sendJson(res, 200, { ok: true, ...history });
       } catch {
         return sendError(res, 503, "Не удалось проверить историю напоминаний.");
       }
@@ -41268,9 +41275,10 @@ async function handleServerEmail(req, res, authUser) {
       const { pool, key } = await webinarMailStore(body.webinarReminder, authUser);
       reminderConnection = await pool.getConnection();
       await reminderConnection.beginTransaction();
+      reminderKeys = [key, webinarMailHash(to.toLowerCase())];
       const [insert] = await reminderConnection.execute(
         "INSERT IGNORE INTO ais_webinar_reminders (webinar, recipient) VALUES (?,?)",
-        [key, webinarMailHash(to.toLowerCase())]);
+        reminderKeys);
       if (!insert.affectedRows && body.webinarReminder.excludeSent !== false) {
         await reminderConnection.rollback();
         return sendJson(res, 200, { ok: true, alreadySent: true });
@@ -41281,7 +41289,10 @@ async function handleServerEmail(req, res, authUser) {
       requestDeliveryAndReadReceipts: body.requestDeliveryAndReadReceipts
     });
     accepted = true;
-    if (reminderConnection) await reminderConnection.commit();
+    if (reminderConnection) {
+      await reminderConnection.execute("UPDATE ais_webinar_reminders SET sent_at=CURRENT_TIMESTAMP WHERE webinar=? AND recipient=?", reminderKeys);
+      await reminderConnection.commit();
+    }
     const messageType = auditText(auditContext.messageType, 240) || "Письмо";
     const recipientMode = auditContext.recipientMode === "system"
       ? "системный ящик"

@@ -26053,6 +26053,16 @@ body.orderable-tab-dragging [data-orderable-tabs] [data-orderable-tab] {
   margin: 0 0 8px;
 }
 
+@media (min-width: 761px) {
+  .webinar-registration-stats:has(> div:nth-child(5)) {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+}
+
+.webinar-registration-stats > div:only-child {
+  grid-column: 1 / -1;
+}
+
 .webinar-registration-stats > div {
   display: flex;
   flex-direction: column;

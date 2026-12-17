@@ -686,9 +686,9 @@ function webinar_mail_store(array $event, array $user): array
 function webinar_mail_history(array $event, array $user): array
 {
     [$pdo, $key] = webinar_mail_store($event, $user);
-    $query = $pdo->prepare('SELECT recipient FROM ais_webinar_reminders WHERE webinar=?');
+    $query = $pdo->prepare('SELECT recipient, UNIX_TIMESTAMP(sent_at) FROM ais_webinar_reminders WHERE webinar=?');
     $query->execute([$key]);
-    $sent = array_fill_keys($query->fetchAll(PDO::FETCH_COLUMN), true);
+    $sent = $query->fetchAll(PDO::FETCH_KEY_PAIR);
     $prefix = 'Тип: ' . ais_audit_text('Напоминание о вебинаре (слушателю): ' . $event['name'], 240) . '; Получатель: ';
     $day = strtotime($event['date'] . 'T00:00:00+03:00');
     foreach (ais_audit_read_rows() as $row) {
@@ -696,11 +696,17 @@ function webinar_mail_history(array $event, array $user): array
             || !str_starts_with($row['details'] ?? '', $prefix)) continue;
         $at = strtotime($row['createdAt'] ?? '');
         if ($at >= $day - 30 * 86400 && $at < $day + 86400) {
-            $sent[hash('sha256', mb_strtolower(trim($row['after'] ?? ''), 'UTF-8'))] = true;
+            $hash = hash('sha256', mb_strtolower(trim($row['after'] ?? ''), 'UTF-8'));
+            $sent[$hash] = max($sent[$hash] ?? 0, $at);
         }
     }
-    return array_values(array_filter($event['emails'], static fn($email) =>
-        isset($sent[hash('sha256', mb_strtolower(trim($email), 'UTF-8'))])));
+    $sentAt = [];
+    foreach ($event['emails'] as $address) {
+        $email = mb_strtolower(trim($address), 'UTF-8');
+        $hash = hash('sha256', $email);
+        if (isset($sent[$hash])) $sentAt[$email] = (int) $sent[$hash];
+    }
+    return ['sent' => array_keys($sentAt), 'sentAt' => (object) $sentAt];
 }
 
 $raw = file_get_contents('php://input');
@@ -715,7 +721,7 @@ if (!is_array($data)) {
 
 if (isset($data['webinarHistory'])) {
     try {
-        send_json(200, ['ok' => true, 'sent' => webinar_mail_history($data['webinarHistory'], $currentUser)]);
+        send_json(200, ['ok' => true] + webinar_mail_history($data['webinarHistory'], $currentUser));
     } catch (Throwable $error) {
         send_json(503, ['ok' => false, 'error' => 'Не удалось проверить историю напоминаний.']);
     }
@@ -773,14 +779,18 @@ try {
         [$reminderPdo, $key] = webinar_mail_store($data['webinarReminder'], $currentUser);
         $reminderPdo->beginTransaction();
         $insert = $reminderPdo->prepare('INSERT IGNORE INTO ais_webinar_reminders (webinar, recipient) VALUES (?,?)');
-        $insert->execute([$key, hash('sha256', mb_strtolower($to, 'UTF-8'))]);
+        $reminderKeys = [$key, hash('sha256', mb_strtolower($to, 'UTF-8'))];
+        $insert->execute($reminderKeys);
         if (!$insert->rowCount() && ($data['webinarReminder']['excludeSent'] ?? true) !== false) {
             $reminderPdo->rollBack();
             send_json(200, ['ok' => true, 'alreadySent' => true]);
         }
     }
     $receiptStatus = send_smtp_mail($settings, $to, $subject, $message, $attachments);
-    if ($reminderPdo) $reminderPdo->commit();
+    if ($reminderPdo) {
+        $reminderPdo->prepare('UPDATE ais_webinar_reminders SET sent_at=CURRENT_TIMESTAMP WHERE webinar=? AND recipient=?')->execute($reminderKeys);
+        $reminderPdo->commit();
+    }
     ais_audit_try_append([
         'action' => 'Отправлено письмо',
         'area' => 'Электронная почта',
