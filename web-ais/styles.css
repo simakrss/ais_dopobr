@@ -13853,11 +13853,10 @@ body.card-window-moving {
 }
 
 .document-generation-indicator-body > span {
-  overflow: hidden;
   color: var(--muted);
   font-size: 12px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .document-generation-progress {

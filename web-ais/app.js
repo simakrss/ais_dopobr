@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.683",
+    version: "1.7.684",
     releasedAt: "2026-12-17"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.684",
+      releasedAt: "2026-12-17",
+      changes: ["На узком экране видны номер в очереди и подсказка об автоматическом продолжении формирования документа."]
+    },
     {
       version: "1.7.683",
       releasedAt: "2026-12-17",
@@ -75231,7 +75236,7 @@ MAX - https://bizvmax.ru/zifra_plus
         setDocumentGenerationStatus(id, "Формирование документа…");
         continue;
       }
-      setDocumentGenerationStatus(id, "Документ в очереди, место " + ticket.position + ". Оставьте вкладку открытой. Обработка начнётся автоматически.");
+      setDocumentGenerationStatus(id, "В очереди, место " + ticket.position + ". Оставьте вкладку открытой. Обработка начнётся автоматически.");
       await new Promise((resolve, reject) => {
         const abort = () => {
           window.clearTimeout(timer);
