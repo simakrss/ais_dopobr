@@ -8,7 +8,7 @@ async function main(){
  assert.ok(path.resolve(root).toLowerCase().startsWith("d:\\jupiter\\"));
  const stateRoot=path.join(root,"policy");fs.mkdirSync(stateRoot);fs.mkdirSync(path.join(stateRoot,"https"));
  const fakeModule=path.join(root,"fake-policy.py");
- fs.writeFileSync(fakeModule,"from pathlib import Path\nclass WindowsMutex:\n def __init__(self,root):self.root=root\n def __enter__(self):return self\n def __exit__(self,*args):pass\ndef _safe_root(root):\n assert Path(root).is_dir()\n");
+ fs.writeFileSync(fakeModule,"from pathlib import Path\nclass Deferred(Exception):\n def __init__(self,reason):self.reason=reason\nclass WindowsMutex:\n def __init__(self,root):self.root=root\n def __enter__(self):\n  flag=self.root/'owner'\n  if flag.exists():raise Deferred(flag.read_text())\n  return self\n def __exit__(self,*args):pass\ndef _safe_root(root):\n assert Path(root).is_dir()\n");
  const helper=path.join(root,"helper.py");
  fs.writeFileSync(helper,relay.NETWORK_STATE_HELPER.replace("D:/Jupiter/VITU-Jupiter/data/hosting-ftp",stateRoot.replaceAll("\\","/")).replace("D:/Jupiter/VITU-Jupiter/runtime/hosting-ftp/transport.py",fakeModule.replaceAll("\\","/")));
  const statePath=path.join(stateRoot,"ais-relay.json"),ftpPath=path.join(stateRoot,"timeweb.json"),httpPath=path.join(stateRoot,"https/timeweb.json");
@@ -40,6 +40,41 @@ async function main(){
   fs.writeFileSync(httpPath,'{"version":1}');change({failures:1.5,cooldownUntil:0});check(!cmd("reserve",35).allowed,"corrupt own counters fail closed");
   change({failures:0,cooldownUntil:0,nextClaimAt:0});cmd("reserve",36);check(!cmd("success",37).allowed,"stale completion cannot clear a different reservation");
   check(!/token|url|secret|payload/i.test(fs.readFileSync(statePath,"utf8")),"durable state carries only numeric policy fields");
+  const owner=path.join(stateRoot,"owner"),beforeBusy=fs.readFileSync(statePath);
+  fs.writeFileSync(owner,"another-project-is-using-ftp");
+  const busy=cmd("reserve",38,true);
+  check(!busy.allowed&&busy.ownerBusy&&!busy.review&&Math.abs(busy.retryAt-Date.now()-3000)<1200,"brief owner contention is local");
+  check(fs.readFileSync(statePath).equals(beforeBusy),"busy claim never changes the checkpoint");
+  fs.writeFileSync(owner,"authentication-stopped");
+  const other=cmd("reserve",39,true);
+  check(!other.allowed&&other.review&&!other.ownerBusy&&other.retryAt>Date.now()+298000,"unknown deferrals fail closed");
+  fs.unlinkSync(owner);
+  check(cmd("success",36).allowed,"original operation can still finish");
+  let gateCalls=0,network=0;
+  const localGate=relay.createNetworkPolicy({command:async action=>{
+   if(action==="reserve"&&++gateCalls===1)return {...busy,retryAt:Date.now()+3000};
+   return {allowed:true,retryAt:0};
+  }});
+  const gated=relay.createClient("a".repeat(64),{networkPolicy:localGate,fetch:async()=>{network++;return new Response('{"ok":true}');}});
+  let worker,poll,limit;
+  try {
+   await new Promise((resolve,reject)=>{
+    limit=setTimeout(()=>reject(new Error("worker did not recheck busy owner")),6500);
+    worker=relay.startWorker({getClient:async()=>gated,getCapabilities:async()=>[],onError:reject});
+    poll=setInterval(()=>{
+     if(network){clearInterval(poll);clearTimeout(limit);resolve();}
+    },50);
+   });
+   check(gateCalls===2&&network===1,"busy worker rechecks locally and makes just one HTTP request");
+  } finally {clearInterval(poll);clearTimeout(limit);worker?.stop();}
+  let checkpointFailures=0;
+  const finalPolicy=relay.createNetworkPolicy({command:async action=>{
+   if(action==="failure")checkpointFailures++;
+   return action==="success"?busy:{allowed:true,retryAt:0};
+  }});
+  const finalized=relay.createClient("a".repeat(64),{networkPolicy:finalPolicy,fetch:async()=>new Response('{"ok":true}')});
+  await assert.rejects(finalized.call("claim"),e=>e.deliveryDeferred&&!e.claimOwnerBusy);
+  check(checkpointFailures===0,"a blocked success checkpoint never posts a new failure");
   let bridgeCalls=0;
   const unavailableBridge=async()=>{bridgeCalls++;throw new Error("managed policy unavailable");};
   const ordinaryWindows=relay.createNetworkPolicy({platform:"win32",hostname:"TEACHER-PC",managedCommand:unavailableBridge});

@@ -13,7 +13,7 @@ const KINDS = ["pdf", "ocr", "vitu-emails"];
 // Windows background clients share the existing backup/restore mutex. This
 // bridge accepts only fixed operations and numeric values; no URL/key/payload.
 const NETWORK_STATE_HELPER = String.raw`
-import importlib.util,json,math,os,sys,time
+import contextlib,importlib.util,json,math,os,sys,time
 from pathlib import Path
 ROOT=Path('D:/Jupiter/VITU-Jupiter/data/hosting-ftp')
 MODULE=Path('D:/Jupiter/VITU-Jupiter/runtime/hosting-ftp/transport.py')
@@ -22,7 +22,21 @@ try:
  action=sys.argv[1];ident=int(sys.argv[2]);claim=int(sys.argv[3]);idle=int(sys.argv[4]);retry=float(sys.argv[5])
  if action not in ('read','reserve','success','failure') or not 0<=ident<2**53 or claim not in (0,1) or idle not in (0,1) or not math.isfinite(retry) or not 0<=retry<1e15:raise ValueError()
  spec=importlib.util.spec_from_file_location('ais_shared_ftp_lock',MODULE);mod=importlib.util.module_from_spec(spec);spec.loader.exec_module(mod)
- with mod.WindowsMutex(ROOT):
+ # A concurrent publisher is normal. Wait only for local ownership, never
+ # retry HTTP. Give an in-flight ticket longer to record its final result.
+ limit=time.monotonic()+(5 if action in ('success','failure') else 1)
+ with contextlib.ExitStack() as stack:
+  while True:
+   try:
+    stack.enter_context(mod.WindowsMutex(ROOT))
+    break
+   except getattr(mod,'Deferred',()) as exc:
+    if getattr(exc,'reason',None)!='another-project-is-using-ftp':raise
+    if time.monotonic()>=limit:
+     print(json.dumps({'allowed':False,'retryAt':time.time()*1000+3000,'ownerBusy':True}))
+     sys.exit(0)
+    time.sleep(0.2)
+  now=time.time()*1000
   mod._safe_root(ROOT)
   target=ROOT/'ais-relay.json'
   state=json.loads(target.read_text('utf-8')) if target.exists() else {'version':1,'failures':0,'cooldownUntil':0,'nextClaimAt':0,'idle':0,'operationId':0}
@@ -107,7 +121,11 @@ function createNetworkPolicy(options={}) {
     async begin(action){
       const id=crypto.randomInt(1,2**48),claim=action==="claim";
       const result=await command("reserve",id,claim,false,0);
-      if(!result.allowed)throw deferred(result.retryAt,result.review);
+      if(!result.allowed){
+        const error=deferred(result.retryAt,result.review);
+        if(claim&&result.ownerBusy===true&&!result.review)error.claimOwnerBusy=true;
+        throw error;
+      }
       return {id,claim};
     },
     async success(ticket,result){
@@ -196,6 +214,7 @@ function createClient(secret, options = {}) {
     // supplies its last confirmed lease deadline; queuing never extends it.
     const requestDeadline = Math.min(Date.now() + 20000, deadlineAt);
     const ticket=await networkPolicy.begin(action);
+    let result;
     try {
     signal?.throwIfAborted();
     const body = JSON.stringify(payload), resource = `/wp-json/ais-document-relay/v1/${action}`;
@@ -216,11 +235,8 @@ function createClient(secret, options = {}) {
       if (length > 1024 * 1024) throw failure("Сайт вернул слишком большой ответ очереди.");
       chunks.push(chunk);
     }
-    let result;
     try { result = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch { throw Object.assign(failure(`Очередь zifra-plus.ru недоступна (HTTP ${response.status}).`),{retryAt:retryAfter(response.headers.get("Retry-After"))}); }
     if (!response.ok) throw Object.assign(failure("Очередь отклонила запрос.", response.status),{retryAt:retryAfter(response.headers.get("Retry-After"))});
-    await networkPolicy.success(ticket,result);
-    return result;
     } catch(error) {
       // An explicit caller cancellation is not a provider/network failure. Its
       // separate owner-authenticated cancel still observes shared cooldowns.
@@ -228,6 +244,10 @@ function createClient(secret, options = {}) {
       else await networkPolicy.failed(ticket,error);
       throw error;
     }
+    // Recording a confirmed reply is local. A blocked checkpoint must
+    // not turn a successful HTTP response into a second failure write.
+    await networkPolicy.success(ticket,result);
+    return result;
     } finally { release(); }
   }
   async function put(action, identity, bytes, signal) {
@@ -304,6 +324,7 @@ function startWorker({getClient, getCapabilities, execute, isPaused = () => fals
       const capabilities = isPaused() ? [] : await getCapabilities();
       let claimSentAt = Date.now();
       const claim = await client.call("claim", {worker, capabilities}, undefined, {onSent:at=>{claimSentAt=at;}});
+      lastError = "";
       if (!claim.job || stopped) {nextPollMs=Math.max(30000,client.nextClaimDelay?.()||30000);return;}
       const {id, lease, kind, size, digest} = claim.job;
       const identity = {id, lease, worker};
@@ -343,8 +364,13 @@ function startWorker({getClient, getCapabilities, execute, isPaused = () => fals
         await client.call("complete", identity, controller.signal);
         completed++;
       } finally { leaseActive = false; clearTimeout(leaseTimer); current = null; }
-      lastError = "";
     } catch (error) {
+      // Only a claim denied before sending may recheck the local gate
+      // promptly. Every attempt re-reads both provider cooldowns.
+      if (error.claimOwnerBusy && error.deliveryDeferred) {
+        nextPollMs=Math.max(POLL_MS,(Number(error.retryAt)||0)-Date.now());
+        return;
+      }
       nextPollMs=Math.max(60000,(Number(error.retryAt)||0)-Date.now());
       const message = error.deliveryDeferred?"Очередь документов: действует сетевая пауза.":"Очередь документов временно недоступна.";
       if (message !== lastError) onError(message);
