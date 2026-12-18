@@ -189,6 +189,14 @@ assert.match(showSource, /pointerdown/u, "Щелчок вне меню долж�
 assert.match(showSource, /(?:Escape|Tab)/u, "Меню должно закрываться с клавиатуры");
 
 assert.match(showSource, /Сообщение для диалога/u);
+const dialogueSource = extractNamedFunction("openApplicationDialogue");
+const popupSource = extractNamedFunction("showFieldCopyPopup");
+assert.match(dialogueSource, /custom-record-email-backdrop/u);
+assert.match(popupSource, /closest.*\.custom-record-email-backdrop.*classList\.add\("webinar-field-popup"\)/u);
+const styles = fs.readFileSync(path.join(__dirname, "..", "styles.css"), "utf8");
+const layer = selector => Number(styles.split(selector + " {")[1]?.split("}")[0]?.match(/z-index:\s*(\d+)/u)?.[1]);
+assert.ok(layer(".field-copy-popup.webinar-field-popup") > layer(".custom-record-email-backdrop"),
+  "Меню поля должно находиться над окном сообщения");
 const dialogue = vm.runInNewContext(
   ["getStudentApplicationProgramTitle", "splitFullName", "getStudentCommunicationAddressee", "getApplicationDialogue"]
     .map(extractNamedFunction).join("\n") + "\ngetApplicationDialogue",

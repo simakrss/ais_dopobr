@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.695",
+    version: "1.7.696",
     releasedAt: "2026-12-18"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.696",
+      releasedAt: "2026-12-18",
+      changes: ["Контекстное меню текста и ссылок в окне «Сообщение для диалога» показывается поверх окна."]
+    },
     {
       version: "1.7.695",
       releasedAt: "2026-12-18",
@@ -15634,7 +15639,8 @@ MAX - https://bizvmax.ru/zifra_plus
     }
     const dialogue = document.querySelector("[data-application-dialogue]");
     if (dialogue) {
-      dialogue.closeApplicationDialogue();
+      if (document.querySelector("[data-field-copy-popup]")) hideFieldCopyPopup({ restoreFocus: true });
+      else dialogue.closeApplicationDialogue();
       restoreCancelledAisHistoryNavigation(currentSnapshot);
       return;
     }
@@ -48079,7 +48085,8 @@ MAX - https://bizvmax.ru/zifra_plus
     }
     const dialogue = document.querySelector("[data-application-dialogue]");
     if (dialogue) {
-      dialogue.closeApplicationDialogue();
+      if (document.querySelector("[data-field-copy-popup]")) hideFieldCopyPopup({ restoreFocus: true });
+      else dialogue.closeApplicationDialogue();
       return true;
     }
     const promoDialog = document.querySelector("[data-student-program-promo-dialog]");
@@ -53073,7 +53080,7 @@ MAX - https://bizvmax.ru/zifra_plus
     const popupY = keyboardOpen && controlRect ? controlRect.bottom + 4 : requestedY;
     const popup = document.createElement("div");
     popup.className = "field-copy-popup";
-    if (control?.closest?.("[data-webinar-message-composer], .webinar-formula-backdrop, [data-student-program-promo-dialog]")) popup.classList.add("webinar-field-popup");
+    if (control?.closest?.(".custom-record-email-backdrop, .webinar-formula-backdrop")) popup.classList.add("webinar-field-popup");
     popup.dataset.fieldCopyPopup = "";
     popup.setAttribute("role", "menu");
     popup.setAttribute("aria-label", String(options.menuLabel || "Действия с полем"));
