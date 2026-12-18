@@ -178,7 +178,7 @@ function ais_pg_application_payment_link($data) {
     }
     $expires = time() + 7 * 86400;
     $url = 'https://zifra-plus.ru/pay/' . $id . '-' . $expires . '-' . ais_pg_pay_signature($order, $expires);
-    return array('ok' => true, 'payable' => true, 'orderId' => $id, 'url' => $url);
+    return array('ok' => true, 'payable' => true, 'orderId' => $id, 'amount' => (string) $order->get_total(), 'url' => $url);
 }
 
 // A signed payment capability only. Never sign the visitor in or expose checkout/order data.
