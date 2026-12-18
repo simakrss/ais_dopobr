@@ -11,7 +11,22 @@ function is_wp_error($value) { return $value instanceof WP_Error; }
 function sanitize_email($value) { return trim($value); }
 function is_email($value) { return filter_var($value, FILTER_VALIDATE_EMAIL); }
 function sanitize_text_field($value) { return strip_tags($value); }
-class GatewayFixture { public $enabled = 'yes', $id = 'yookassa_epl'; }
+function remove_filter($hook, $callback, $priority) { unset($GLOBALS['filters'][$hook]); }
+class GatewayFixture {
+    public $enabled = 'yes', $id = 'yookassa_epl';
+    function createPayment($order) {
+        $GLOBALS['attempts']++;
+        $request = new class {
+            function getAmount() { return new class { function getCurrency() { return 'RUB'; } function getValue() { return '5000.00'; } }; }
+            function setPaymentMethodId($id) { check($id === null, 'No saved method'); }
+            function setSavePaymentMethod($save) { check(!$save, 'No payment method storage'); }
+            function setConfirmation($c) { check($c['type'] === 'redirect', 'Provider confirmation'); }
+        };
+        $GLOBALS['filters']['woocommerce_yookassa_create_payment_request']($request, $order);
+        return YooKassaClientFactory::getYooKassaClient()->getPaymentInfo('test-payment');
+    }
+    function savePaymentData($p, $order) { return 1; }
+}
 function WC() { return new class { function payment_gateways() { return new class { function payment_gateways() { return array('yookassa_epl' => new GatewayFixture()); } }; } }; }
 $wpdb = new class { function prepare($sql, $arg) { return $sql; } function get_var($sql) { return '1'; } };
 class WC_Order_Item_Product { public $total; function set_name($v) {} function set_quantity($v) {} function set_subtotal($v) {} function set_total($v) { $this->total = $v; } }
@@ -35,6 +50,7 @@ class OrderFixture {
     function get_status() { return $this->status; }
     function update_status($v, $note) { $this->status = $v; }
     function get_transaction_id() { return $this->transaction; }
+    function set_transaction_id($id) { $this->transaction = $id; }
     function get_date_paid() { return new class { function date($v) { return '2026-11-12T12:00:00+03:00'; } }; }
     function get_checkout_payment_url() { return 'https://zifra-plus.ru/checkout/order-pay/' . $this->id . '/?key=fixture'; }
 }
@@ -44,6 +60,11 @@ function wc_get_order($id) { return $GLOBALS['orders'][$id] ?? null; }
 class YooKassaClientFactory { static function getYooKassaClient() { return new class { function getPaymentInfo($id) { return new class {
     function getAmount() { return new class { function getCurrency() { return 'RUB'; } function getValue() { return '5000.00'; } }; }
     function getStatus() { return $GLOBALS['remote_status']; }
+    function getId() { return 'test-payment'; }
+    function getConfirmation() { return new class {
+        function getType() { return 'redirect'; }
+        function getConfirmationUrl() { return $GLOBALS['confirmation_url']; }
+    }; }
     function getPaid() { return $GLOBALS['remote_status'] === 'succeeded'; }
 }; } }; } }
 function check($value, $message) { if (!$value) throw new RuntimeException($message); }
@@ -64,9 +85,36 @@ class ApplicationOrderFixture extends OrderFixture {
 }
 $orders[51] = new ApplicationOrderFixture(51);
 $request = ['orderId' => '51', 'productId' => '73', 'email' => 'BUYER@example.test'];
-check(ais_pg_application_payment_link($request)['url'] === 'https://zifra-plus.ru/checkout/order-pay/51/?key=fixture', 'Original checkout URL');
+function wp_json_encode($value) { return json_encode($value); }
+function wp_salt($key) { return 'test-only'; }
+function wc_format_decimal($n, $digits) { return number_format((float) $n, $digits, '.', ''); }
+$orders[51]->total = '5000.00';
+$url = ais_pg_application_payment_link($request)['url'];
+check(preg_match('~^https://zifra-plus\.ru/pay/51-([0-9]{10})-([a-f0-9]{32})$~', $url, $parts), 'Simple payment link');
+$expires = (int) $parts[1]; $signature = $parts[2];
+foreach ([0, 123, 456] as $viewer) {
+    check(ais_pg_pay_order(51, $expires, $signature) === $orders[51], 'Pay only, independent of login');
+}
+check(!ais_pg_pay_order(51, $expires, str_repeat('0', 32)), 'Wrong signature');
+check(!ais_pg_pay_order(51, $expires + 60, $signature), 'Changed expiry');
+check(!ais_pg_pay_order(51, 1, ais_pg_pay_signature($orders[51], 1)), 'Expired link');
+$orders[51]->total = '5001.00';
+check(!ais_pg_pay_order(51, $expires, $signature), 'Changed amount');
+$orders[51]->total = '5000.00';
+$orders[51]->status = 'processing';
+check(!ais_pg_pay_order(51, $expires, $signature), 'Paid order');
+$orders[51]->status = 'pending';
 check(is_wp_error(ais_pg_application_payment_link(['email'=>'another@example.test'] + $request)), 'Wrong customer');
 check(!ais_pg_application_payment_link(['productId'=>'1'] + $request)['payable'], 'Wrong product');
+$attempts = 0;
+$confirmation_url = 'https://yoomoney.ru/api-pages/v2/payment-confirm/epl?orderId=fixture';
+check(ais_pg_pay_start(51, $expires, $signature) === $confirmation_url, 'Guest payment');
+check(ais_pg_pay_start(51, $expires, $signature) === $confirmation_url && $attempts === 1, 'Reuse pending');
+$confirmation_url = 'https://yoomoney.ru.example.test/';
+check(ais_pg_pay_start(51, $expires, $signature) === '', 'Reject foreign redirect');
+$remote_status = 'succeeded';
+check(ais_pg_pay_start(51, $expires, $signature) === '' && $attempts === 1, 'No repeat payment');
+$remote_status = 'pending';
 $notice = $filters['pre_do_shortcode_tag'];
 $_GET = ['pay_for_order'=>'true', 'key'=>'fixture'];
 $viewer = 0;

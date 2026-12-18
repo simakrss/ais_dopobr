@@ -2,7 +2,7 @@
 /**
  * Plugin Name: АИС — генератор образовательных программ
  * Description: Копирование проверяемых черновиков и создание файлов подключения к вебинарам.
- * Version: 1.7.15
+ * Version: 1.7.16
  * Install as a MU plugin. The signing key belongs OUTSIDE public_html.
  */
 defined('ABSPATH') || exit;
@@ -173,8 +173,140 @@ function ais_pg_application_payment_link($data) {
     if (!$found || $order->is_paid() || !$order->needs_payment()) {
         return array('ok' => true, 'payable' => false);
     }
-    return array('ok' => true, 'payable' => true, 'orderId' => $id, 'url' => $order->get_checkout_payment_url());
+    if (!$order->get_order_key() || $order->get_currency() !== 'RUB' || !ais_pg_pay_gateway($order)) {
+        return ais_pg_error('Оплата через ЮKassa недоступна.', 503);
+    }
+    $expires = time() + 7 * 86400;
+    $url = 'https://zifra-plus.ru/pay/' . $id . '-' . $expires . '-' . ais_pg_pay_signature($order, $expires);
+    return array('ok' => true, 'payable' => true, 'orderId' => $id, 'url' => $url);
 }
+
+// A signed payment capability only. Never sign the visitor in or expose checkout/order data.
+function ais_pg_pay_signature($order, $expires) {
+    $payload = wp_json_encode(array('ais-pay-v1', $order->get_id(), $order->get_order_key(),
+        $order->get_user_id(), $order->get_billing_email(), $order->get_currency(), $order->get_total(), $expires));
+    if (!$payload) throw new RuntimeException('Invalid payment data');
+    return substr(hash_hmac('sha256', $payload, wp_salt('auth')), 0, 32);
+}
+
+function ais_pg_pay_gateway($order) {
+    $gateways = ais_pg_yookassa_gateways();
+    foreach (array_unique(array($order->get_payment_method(), 'yookassa_epl', 'yookassa_widget')) as $id) {
+        if (in_array($id, array('yookassa_epl', 'yookassa_widget'), true) && isset($gateways[$id])) return $gateways[$id];
+    }
+    return null;
+}
+
+function ais_pg_pay_order($id, $expires, $signature) {
+    if ($expires < time() || !function_exists('wc_get_order')) return null;
+    $order = wc_get_order($id);
+    if (!$order || $order->get_type() !== 'shop_order' || !$order->get_order_key()
+        || $order->get_meta('_ais_student_payment_intent') || $order->get_currency() !== 'RUB'
+        || $order->is_paid() || !$order->needs_payment() || (float) $order->get_total() <= 0
+        || !hash_equals(ais_pg_pay_signature($order, $expires), $signature)) return null;
+    return $order;
+}
+
+function ais_pg_pay_redirect_url($payment, $order) {
+    if (!$payment || $payment->getPaid() || $payment->getStatus() !== 'pending'
+        || $payment->getAmount()->getCurrency() !== 'RUB'
+        || wc_format_decimal($payment->getAmount()->getValue(), 2) !== wc_format_decimal($order->get_total(), 2)) return '';
+    $confirmation = $payment->getConfirmation();
+    if (!$confirmation || $confirmation->getType() !== 'redirect') return '';
+    $url = $confirmation->getConfirmationUrl();
+    return is_string($url) && preg_match('~^https://(?:[a-z0-9-]+\.)*(?:yookassa|yoomoney)\.ru/~i', $url) ? $url : '';
+}
+
+function ais_pg_pay_start($id, $expires, $signature) {
+    global $wpdb;
+    $lock = 'ais-pay-order-' . $id;
+    if ((string) $wpdb->get_var($wpdb->prepare('SELECT GET_LOCK(%s, 2)', $lock)) !== '1') return '';
+    try {
+        $order = ais_pg_pay_order($id, $expires, $signature);
+        if (!$order || !($gateway = ais_pg_pay_gateway($order))) return '';
+        $previous = $order->get_transaction_id();
+        if ($previous) {
+            if (!in_array($order->get_payment_method(), array('yookassa_epl', 'yookassa_widget'), true)) return '';
+            $existing = YooKassaClientFactory::getYooKassaClient()->getPaymentInfo($previous);
+            if (!$existing || $existing->getId() !== $previous) return '';
+            if ($existing->getStatus() !== 'canceled' || $existing->getPaid()) return ais_pg_pay_redirect_url($existing, $order);
+        }
+        // Keep the installed module's receipt, order binding and notification handling.
+        // Never reuse a logged-in visitor's payment method or clear their cart.
+        $redirect = function ($request, $target) use ($id, $order) {
+            if ((int) $target->get_id() !== $id || $request->getAmount()->getCurrency() !== 'RUB'
+                || wc_format_decimal($request->getAmount()->getValue(), 2) !== wc_format_decimal($order->get_total(), 2)) {
+                throw new RuntimeException('Order changed');
+            }
+            $request->setPaymentMethodId(null);
+            $request->setSavePaymentMethod(false);
+            $request->setConfirmation(array('type' => 'redirect', 'return_url' => home_url('/')));
+            return $request;
+        };
+        add_filter('woocommerce_yookassa_create_payment_request', $redirect, PHP_INT_MAX, 2);
+        try {
+            $payment = $gateway->createPayment($order);
+        } finally {
+            remove_filter('woocommerce_yookassa_create_payment_request', $redirect, PHP_INT_MAX);
+        }
+        if (!$payment || is_wp_error($payment) || !$payment->getId()) return '';
+        $order->set_payment_method($gateway);
+        $order->set_transaction_id($payment->getId());
+        if (!$gateway->savePaymentData($payment, $order)) return '';
+        $order->save();
+        return ais_pg_pay_redirect_url($payment, $order);
+    } finally {
+        $wpdb->get_var($wpdb->prepare('SELECT RELEASE_LOCK(%s)', $lock));
+    }
+}
+
+add_action('template_redirect', function () {
+    if (ais_pg_role() !== 'shop' || !preg_match('~^/pay/([1-9][0-9]{0,17})-([0-9]{10})-([a-f0-9]{32})/?$~D',
+        wp_parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH), $m)) return;
+    if (!defined('DONOTCACHEPAGE')) define('DONOTCACHEPAGE', true);
+    nocache_headers();
+    header('Referrer-Policy: no-referrer');
+    header('X-Robots-Tag: noindex, nofollow, noarchive');
+    header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'");
+    header('Content-Type: text/html; charset=UTF-8');
+    $id = (int) $m[1]; $expires = (int) $m[2]; $signature = $m[3];
+    $action = 'ais-pay-' . $signature;
+    $message = 'Оплата по этой ссылке недоступна. Если заказ ещё не оплачен, запросите новую ссылку у учебного центра.';
+    $form = '';
+    $status = 410;
+    try {
+        $order = ais_pg_pay_order($id, $expires, $signature);
+        if ($order && ais_pg_pay_gateway($order)) {
+            $status = 200;
+            $message = 'Заказ №' . $id . ' · ' . number_format((float) $order->get_total(), 2, ',', ' ') . ' ₽';
+            if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+                if (count($_POST) !== 1 || !is_string($_POST['confirm'] ?? null) || !wp_verify_nonce($_POST['confirm'], $action)) {
+                    $status = 403;
+                    $message = 'Обновите страницу для подтверждения оплаты.';
+                } else {
+                    wp_set_current_user(0);
+                    $url = ais_pg_pay_start($id, $expires, $signature);
+                    if ($url && wp_redirect($url, 303, 'AIS')) exit;
+                    $status = 409;
+                    $message = 'Не удалось открыть оплату. Проверьте статус заказа у учебного центра перед повторной попыткой.';
+                }
+            } else {
+                $form = '<form method="post"><button name="confirm" value="' . esc_attr(wp_create_nonce($action)) . '">Оплатить через ЮKassa</button></form>';
+            }
+        }
+    } catch (Throwable $e) {
+        $status = 503;
+        $message = 'Оплата временно недоступна. Обратитесь в учебный центр.';
+    }
+    status_header($status);
+    echo '<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+        . '<title>Оплата заказа · Цифровизация Плюс</title><style>body{background:#f4f8f6;color:#193735;font:18px/1.5 system-ui;margin:16px}'
+        . 'main{max-width:440px;margin:12vh auto;padding:24px;border:1px solid #d5e4de;border-radius:16px;background:white}'
+        . 'h1{font-size:26px;margin:8px 0}button{width:100%;background:#08796f;border:none;border-radius:9px;color:white;font:inherit;padding:12px;cursor:pointer}</style>'
+        . '<main><small>Цифровизация Плюс</small><h1>Оплата заказа</h1><p>' . esc_html($message) . '</p>' . $form . '</main></html>';
+    exit;
+}, -100);
+
 
 function ais_pg_student_payment($data, $status_only = false) {
     if (ais_pg_role() !== 'shop' || !function_exists('wc_get_order')) return ais_pg_error('Магазин недоступен.', 503);
