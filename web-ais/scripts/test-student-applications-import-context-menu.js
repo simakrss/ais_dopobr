@@ -202,7 +202,7 @@ const dialogue = vm.runInNewContext(
     .map(extractNamedFunction).join("\n") + "\ngetApplicationDialogue",
   { getStudentApplicationReceiptAmount: row => row.paymentAmount || 0, isChecked: Boolean }
 );
-const paymentLink = "https://zifra-plus.ru/checkout/order-pay/51/?pay_for_order=true&key=fixture";
+const paymentLink = "https://zifra-plus.ru/pay/51-1800000000-0123456789abcdef0123456789abcdef";
 for (const [name, greeting] of [
   ["Иванова Анна Петровна", "Анна Петровна"], ["Иванова Анна", "Анна"], ["Анна", "Анна"],
   ["Анна Петровна", "Анна Петровна"], ["Анна Петровна Иванова", "Анна Петровна"]

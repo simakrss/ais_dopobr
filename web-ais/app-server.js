@@ -42122,10 +42122,11 @@ async function route(req, res) {
       if (result.payable === false) return sendJson(res, 200, { payable: false });
       const url = new URL(result.url);
       if (result.orderId !== orderId || !result.payable || url.origin !== "https://zifra-plus.ru" || url.username || url.password
-          || !url.pathname.endsWith("/order-pay/" + orderId + "/") || !url.searchParams.get("key")) {
+          || url.search || url.hash || !url.pathname.startsWith("/pay/" + orderId + "-")
+          || !/^\/pay\/[1-9]\d{0,17}-\d{10}-[a-f0-9]{32}$/.test(url.pathname)) {
         return sendError(res, 502, "Не удалось подтвердить ссылку для этого заказа.");
       }
-      return sendJson(res, 200, { payable: true, url: url.href });
+      return sendJson(res, 200, { payable: true, url: url.href, amount: Number(result.amount) });
     } catch {
       return sendError(res, 502, "Не удалось проверить заказ в магазине.");
     }

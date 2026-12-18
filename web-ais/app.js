@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.699",
+    version: "1.7.700",
     releasedAt: "2026-12-18"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.700",
+      releasedAt: "2026-12-18",
+      changes: ["В сообщении для диалога по заявке появилась ссылка на оплату заказа без входа в магазин. Срок действия — 7 дней."]
+    },
     {
       version: "1.7.699",
       releasedAt: "2026-12-18",
@@ -23384,7 +23389,7 @@ MAX - https://bizvmax.ru/zifra_plus
     const greeting = addressee ? `Здравствуйте, ${addressee}!` : "Здравствуйте!";
     return { text: `${greeting} Спасибо за заявку на программу «${title}». Будем рады видеть вас среди наших слушателей!
 
-Пока мы не видим подтверждения оплаты. Подскажите, пожалуйста, когда вам будет удобно оплатить обучение?${paymentUrl ? `\n\nОплатить заказ можно по ссылке ${paymentUrl}` : ""}
+Пока мы не видим подтверждения оплаты. Подскажите, пожалуйста, когда вам будет удобно оплатить обучение?${paymentUrl ? `\n\nОплатить заказ можно без входа в аккаунт (ссылка действует 7 дней)\n${paymentUrl}` : ""}
 
 Если остались вопросы о программе или нужна помощь с оплатой, напишите нам — с удовольствием поможем!` };
   }
@@ -23396,7 +23401,8 @@ MAX - https://bizvmax.ru/zifra_plus
     backdrop.className = "modal-backdrop custom-record-email-backdrop";
     backdrop.dataset.applicationDialogue = "";
     backdrop.innerHTML = `<section class="modal custom-record-email-dialog student-program-promo-dialog" role="dialog" aria-modal="true" aria-labelledby="applicationDialogueTitle">
-      <header class="modal-head custom-record-email-head"><div><h2 id="applicationDialogueTitle">Сообщение для диалога</h2><p>${escapeHtml(row.name || "")}</p></div>
+      <header class="modal-head custom-record-email-head"><div><h2 id="applicationDialogueTitle">Сообщение для диалога</h2><p>${escapeHtml(row.name || "")}</p>
+        <div data-dialogue-amount role="status" hidden></div></div>
         <button type="button" class="icon-button" data-dialogue-close aria-label="Закрыть">×</button></header>
       <div class="custom-record-email-body">
         <label class="custom-record-email-message-field">Текст сообщения<textarea rows="10"></textarea></label>
@@ -23406,7 +23412,7 @@ MAX - https://bizvmax.ru/zifra_plus
         <button type="button" class="primary-button" data-dialogue-copy>Копировать сообщение</button>
       </footer></section>`;
     const editor = backdrop.querySelector("textarea");
-    const status = backdrop.querySelector('[role="status"]');
+    const status = backdrop.querySelector("[data-promo-status]");
     const copy = backdrop.querySelector("[data-dialogue-copy]");
     editor.value = text;
     const controller = new AbortController();
@@ -23432,6 +23438,15 @@ MAX - https://bizvmax.ru/zifra_plus
           return;
         }
         if (!data.payable || !data.url) throw new Error();
+        if (data.amount > 0) {
+          const note = backdrop.querySelector("[data-dialogue-amount]");
+          const { contractAmount } = getStudentApplicationFinancialTerms(row, program);
+          const mismatch = contractAmount > 0 && Math.round(contractAmount * 100) !== Math.round(data.amount * 100);
+          note.textContent = "К оплате в магазине: " + money(data.amount)
+            + (mismatch ? " · В АИС: " + money(contractAmount) + ". Проверьте сумму перед отправкой." : "");
+          if (mismatch) note.style.color = "var(--danger, #a63a12)";
+          note.hidden = false;
+        }
         editor.value = getApplicationDialogue(row, program, data.url).text;
         status.textContent = "";
       } catch {
