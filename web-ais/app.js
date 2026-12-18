@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.704",
+    version: "1.7.705",
     releasedAt: "2026-12-18"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.705",
+      releasedAt: "2026-12-18",
+      changes: ["Перед групповой подготовкой документов АИС показывает образец для одного слушателя. Даты и номера сохраняются только после подтверждения документа и письма."]
+    },
     {
       version: "1.7.704",
       releasedAt: "2026-12-18",
@@ -64582,60 +64587,49 @@ MAX - https://bizvmax.ru/zifra_plus
         records[0].id
       ).value;
     }
-    const preparedRecords = [];
-    for (let index = 0; index < records.length; index += 1) {
-      if (signal?.aborted) { result.cancelled = true; break; }
-      const source = records[index];
-      updateProgress(index, `Подготовка данных: ${source.name || source.id}`);
-      let record = autoFill
-        ? prepareStudentRecordForBulkDocument(source, operation, preferredDate, sharedOrderNo)
-        : { ...source };
-      const acquired = autoFill
-        ? await acquireRecordLock("students", source.id, { promptTakeover: false })
-        : false;
-      if (autoFill && !acquired) {
+    const mailBatchId = records.length > 1 ? createMailBatchId() : "";
+    const previewOrderOnly = isGroupOrder && records.length > 1;
+    let sampleApproved = false;
+    let progress = 0;
+
+    async function saveAutofill(record, reviewedSource = null) {
+      if (!await acquireRecordLock("students", record.id, { promptTakeover: false })) {
+        if (reviewedSource) throw new Error("Карточка заблокирована другой сессией. Повторите проверку позже.");
         result.skipped += 1;
-        result.details.push({ tone: "warning", name: source.name, message: "Запись заблокирована другой сессией." });
-        continue;
+        result.details.push({ tone: "warning", name: record.name, message: "Запись заблокирована другой сессией." });
+        return false;
       }
       try {
-        if (signal?.aborted) { result.cancelled = true; break; }
-        if (autoFill) {
-          replaceStudentBulkRecord(record);
-          addAudit("Автозаполнение для группового документа", configs.students.title, record.name || record.id, {
-            entityType: "students",
-            entityId: record.id,
-            entityLabel: record.name,
-            source: "bulk-document-autofill"
-          });
+        if (signal?.aborted) { result.cancelled = true; return false; }
+        if (reviewedSource) {
+          const [current] = getRowsByIds("students", [record.id]);
+          if (JSON.stringify(current) !== reviewedSource.data || (
+            sharedStateRevision !== reviewedSource.revision
+            && JSON.stringify(prepareStudentRecordForBulkDocument(current, operation, preferredDate)) !== JSON.stringify(record)
+          )) {
+            throw new Error("Во время проверки данные изменились. Проверьте образец заново.");
+          }
         }
-        preparedRecords.push(record);
+        if (!replaceStudentBulkRecord(record)) throw new Error("Карточка слушателя больше не найдена.");
+        addAudit("Автозаполнение для группового документа", configs.students.title, record.name || record.id, {
+          entityType: "students",
+          entityId: record.id,
+          entityLabel: record.name,
+          source: "bulk-document-autofill"
+        });
+        return true;
       } finally {
-        if (acquired) await releaseRecordLock();
+        await releaseRecordLock();
       }
     }
-    if (autoFill) result.notice = await persistStudentBulkChanges();
-    const mailBatchId = records.length > 1 ? createMailBatchId() : "";
-    const generationGroups = isGroupOrder && emailDeliveryMode !== "student"
-      ? [...preparedRecords.reduce((groups, record) => {
-          const orderField = operation === "enrollmentOrder" ? "enrollmentOrderNo" : "expulsionOrderNo";
-          const key = normalizeOrderDocumentNumber(record[orderField]) || `record:${record.id}`;
-          const group = groups.get(key) || { record, count: 0 };
-          group.count += 1;
-          groups.set(key, group);
-          return groups;
-        }, new Map()).values()]
-      : preparedRecords.map((record) => ({ record, count: 1 }));
-    let sampleApproved = false;
-    for (let index = 0; index < generationGroups.length; index += 1) {
-      if (signal?.aborted) { result.cancelled = true; break; }
-      const { record, count } = generationGroups[index];
-      updateProgress(preparedRecords.length + index, `Формирование: ${record.name || record.id}`);
+
+    async function generate(record, count, onApproved) {
+      if (sampleApproved) updateProgress(progress++, `Формирование: ${record.name || record.id}`);
       const documentTemplate = getStudentBulkDocumentTemplate(record, operation);
       if (!documentTemplate) {
         result.failed += count;
         result.details.push({ tone: "error", name: record.name, message: "Не найден подходящий шаблон в Конструкторе документов." });
-        continue;
+        return;
       }
       const programType = operation === "education" ? getStudentProgramTypeCode(record) : "";
       const missing = getMissingStudentDocumentFields(record, documentTemplate, programType);
@@ -64646,7 +64640,7 @@ MAX - https://bizvmax.ru/zifra_plus
           name: isGroupOrder ? `Группа (${count})` : record.name,
           message: `Не заполнены поля: ${missing.map((item) => item.label).join(", ")}.`
         });
-        continue;
+        return;
       }
       if (
         emailDeliveryMode === "student"
@@ -64654,7 +64648,7 @@ MAX - https://bizvmax.ru/zifra_plus
       ) {
         result.skipped += count;
         result.details.push({ tone: "warning", name: record.name, message: "Документ не сформирован: не указан корректный Email слушателя." });
-        continue;
+        return;
       }
       const effectiveTemplate = {
         ...documentTemplate,
@@ -64664,6 +64658,8 @@ MAX - https://bizvmax.ru/zifra_plus
       const storageRequest = getStudentBulkDocumentStorageRequest(record, effectiveTemplate);
       const bulkReview = sampleApproved ? null : {
         count: records.length,
+        orderSample: previewOrderOnly,
+        onApproved,
         name: record.name || record.id,
         expectsEmail: effectiveTemplate.emailDeliveryMode !== "off"
       };
@@ -64671,7 +64667,7 @@ MAX - https://bizvmax.ru/zifra_plus
       try {
         generated = await downloadStudentDocumentFromTemplate(
           effectiveTemplate,
-          record,
+          bulkReview?.orderSample ? { ...record, [Symbol.for("ais.orderSample")]: true } : record,
           null,
           "Не удалось сформировать групповой документ",
           {
@@ -64688,16 +64684,17 @@ MAX - https://bizvmax.ru/zifra_plus
       } catch (error) {
         result.failed += count;
         result.details.push({ tone: "error", name: record.name, message: `Документ не сформирован: ${error.message}` });
-        if (!sampleApproved) { result.cancelled = true; break; }
-        continue;
+        if (!sampleApproved) result.cancelled = true;
+        return;
       }
       if (!sampleApproved && !generated?.bulkApproved) {
         result.cancelled = true;
         if (!generated?.cancelled) result.details.push({ tone: "error", name: record.name, message: "Не удалось проверить образец. Групповая операция остановлена." });
-        break;
+        return;
       }
+      if (generated?.cancelled) { result.cancelled = true; return; }
       sampleApproved = true;
-      if (generated?.cancelled) { result.cancelled = true; break; }
+      if (bulkReview?.orderSample) return;
       if (generated?.generated) {
         result.success += count;
         if (operation === "enrollmentOrder") {
@@ -64746,6 +64743,73 @@ MAX - https://bizvmax.ru/zifra_plus
         result.failed += count;
         result.details.push({ tone: "error", name: record.name, message: "Документ не сформирован." });
       }
+    }
+
+    const preparedRecords = [];
+    let studentsAfterReview = null;
+    for (const selected of records) {
+      if (signal?.aborted || result.cancelled) { result.cancelled = true; break; }
+      const source = studentsAfterReview ? studentsAfterReview.get(String(selected.id)) : selected;
+      if (!source) {
+        result.skipped += 1;
+        result.details.push({ tone: "warning", name: selected.name, message: "Карточка слушателя больше не найдена." });
+        continue;
+      }
+      const label = sampleApproved ? "Подготовка данных" : "Подготовка образца";
+      updateProgress(progress++, `${label}: ${source.name || source.id}`);
+      const lock = autoFill && !sampleApproved && getRecordLockForEntity("students", source.id);
+      if (lock && !lock.ownedByClient) {
+        result.skipped += 1;
+        result.details.push({ tone: "warning", name: source.name, message: "Запись заблокирована другой сессией." });
+        continue;
+      }
+      const record = autoFill
+        ? prepareStudentRecordForBulkDocument(source, operation, preferredDate, sharedOrderNo)
+        : { ...source };
+      if (!sampleApproved) {
+        // Preview a draft, without holding a lock or changing the card during review.
+        const snapshot = autoFill ? { data: JSON.stringify(source), revision: sharedStateRevision } : null;
+        await generate(record, 1, async () => {
+          if (autoFill && !await saveAutofill(record, snapshot)) return;
+          if (!previewOrderOnly) {
+            if (autoFill) result.notice = await persistStudentBulkChanges();
+            updateProgress(progress++, `Формирование: ${record.name || record.id}`);
+          }
+        });
+        if (result.cancelled) return result;
+        if (sampleApproved && autoFill) {
+          // Other cards may have changed while the user was reviewing the sample.
+          studentsAfterReview = new Map(state.data.collections.students.map(row => [String(row.id), row]));
+        }
+        // Individual documents have already been finalized from the reviewed token.
+        // An order must be rebuilt with the complete list after preparation.
+        if (!sampleApproved || !previewOrderOnly) continue;
+      } else if (autoFill && !await saveAutofill(record)) {
+        continue;
+      }
+      preparedRecords.push(record);
+    }
+    if (!sampleApproved) {
+      result.cancelled = true;
+      return result;
+    }
+    if (autoFill && preparedRecords.length) {
+      const notice = await persistStudentBulkChanges();
+      if (notice) result.notice = notice;
+    }
+    const generationGroups = isGroupOrder && emailDeliveryMode !== "student"
+      ? [...preparedRecords.reduce((groups, record) => {
+          const orderField = operation === "enrollmentOrder" ? "enrollmentOrderNo" : "expulsionOrderNo";
+          const key = normalizeOrderDocumentNumber(record[orderField]) || `record:${record.id}`;
+          const group = groups.get(key) || { record, count: 0 };
+          group.count += 1;
+          groups.set(key, group);
+          return groups;
+        }, new Map()).values()]
+      : preparedRecords.map((record) => ({ record, count: 1 }));
+    for (const { record, count } of generationGroups) {
+      if (signal?.aborted || result.cancelled) { result.cancelled = true; break; }
+      await generate(record, count);
     }
     if (firstLocalDocument && revealGeneratedFile) {
       try {
@@ -65245,7 +65309,7 @@ MAX - https://bizvmax.ru/zifra_plus
     const submit = form.querySelector("button[type='submit']");
     const hints = {
       message: "Перед отправкой проверьте письмо для одного слушателя. После подтверждения АИС подготовит отдельное письмо для каждого получателя.",
-      document: "Автозаполнение сохраняет даты и номера до проверки. Проверьте один документ и, если включена отправка, письмо к нему. После подтверждения АИС обработает всю группу.",
+      document: "Сначала АИС подготовит образец для одного слушателя без сохранения изменений. Проверьте документ и, если включена отправка, письмо. После подтверждения АИС заполнит данные и обработает всю группу.",
       orderDetails: "Один номер и дата приказа будут записаны всем выбранным слушателям. Если номер не введён, он сформируется по системной формуле.",
       frdoDate: "Дата выгрузки в ФРДО будет записана во все выбранные карточки программ КПК и ППП с учётом блокировок записей.",
       portalAccess: "Перед рассылкой проверьте одно письмо. Каждый слушатель получит свои данные для входа.",
@@ -76638,7 +76702,7 @@ MAX - https://bizvmax.ru/zifra_plus
           </header>
           <div class="generated-document-preview-summary">
             <strong>${escapeHtml(fileName)}</strong>
-            <span data-generated-document-preview-description>${options.bulkCount ? "Проверьте образец для группы. Правки документа относятся только к этому файлу.<br>" : ""}${!previewAvailable
+            <span data-generated-document-preview-description>${options.orderSample ? "Образец на одного слушателя. Полный список войдёт в приказ после подтверждения.<br>" : options.bulkCount ? "Проверьте образец для группы. Правки документа относятся только к этому файлу.<br>" : ""}${!previewAvailable
               ? "PDF-конвертер недоступен. Документ сформирован в формате DOCX без изменения оформления. Скачайте файл для проверки; после подтверждения он будет сохранён в этом формате."
               : outputFormat === "docx"
               ? "Предпросмотр показан в PDF. После подтверждения будет использован исходный файл DOCX."
@@ -77388,9 +77452,9 @@ MAX - https://bizvmax.ru/zifra_plus
             </div>
           </div>
           <footer class="modal-actions generated-document-email-actions">
-            <small>${options.bulkCount ? `Выбрано: ${options.bulkCount}. Проверьте образец. Правки относятся только к этому письму. Для остальных текст формируется отдельно.` : "«Продолжить» — сохранить документ и отправить письмо. «Пропустить» — сохранить документ без отправки."}</small>
+            <small>${options.orderSample ? "Проверьте образец письма. После подтверждения АИС сформирует приказ с полным списком." : options.bulkCount ? `Выбрано: ${options.bulkCount}. Проверьте образец. Правки относятся только к этому письму. Для остальных текст формируется отдельно.` : "«Продолжить» — сохранить документ и отправить письмо. «Пропустить» — сохранить документ без отправки."}</small>
             ${options.canReturnToDocument ? '<button class="ghost-button" data-action="back-generated-document-email-preview" type="button" title="Вернуться к документу; правки письма сохранятся">← К предпросмотру документа</button>' : ""}
-            <button class="ghost-button" data-action="edit-generated-document-email" type="button">Редактировать</button>
+            <button class="ghost-button" data-action="edit-generated-document-email" type="button" ${options.orderSample ? "hidden" : ""}>Редактировать</button>
             <button class="primary-button" data-action="apply-generated-document-email" type="button" hidden>Применить изменения</button>
             ${options.bulkCount ? '<button class="ghost-button" data-action="cancel-generated-document-email-preview" type="button">Отменить рассылку</button>' : '<button class="ghost-button" data-action="skip-generated-document-email-preview" type="button" title="Продолжить сохранение документа без отправки письма">Пропустить</button>'}
             <button class="primary-button" data-action="confirm-generated-document-email-preview" type="button">${options.bulkCount ? "Отправить всем" : "Продолжить"}</button>
@@ -77449,7 +77513,7 @@ MAX - https://bizvmax.ru/zifra_plus
       const setEditing = (editing) => {
         workspace?.classList.toggle("is-editing", editing);
         if (editor) editor.hidden = !editing;
-        if (editButton) editButton.hidden = editing;
+        if (editButton) editButton.hidden = editing || Boolean(options.orderSample);
         if (applyButton) applyButton.hidden = !editing;
         if (editing) {
           window.setTimeout(() => messageInput?.focus({ preventScroll: true }), 0);
@@ -77799,10 +77863,11 @@ MAX - https://bizvmax.ru/zifra_plus
           const confirmed = await showGeneratedDocumentPreview(preview.blob, {
             title: reviewTitle,
             bulkCount: bulkReview?.count,
+            orderSample: bulkReview?.orderSample,
             fileName: preview.fileName,
             outputFormat: preview.outputFormat,
             previewAvailable: preview.previewAvailable,
-            editorAvailable: preview.editorAvailable,
+            editorAvailable: bulkReview?.orderSample ? false : preview.editorAvailable,
             emailDescription: emailRequest?.recipientDescription || "",
             previewToken: pendingPreviewToken,
             previewLifetime: preview.previewLifetime,
@@ -77822,6 +77887,7 @@ MAX - https://bizvmax.ru/zifra_plus
           const reviewedEmailRequest = await showGeneratedDocumentEmailPreview(emailRequest, {
             title: reviewTitle,
             bulkCount: bulkReview?.count,
+            orderSample: bulkReview?.orderSample,
             fileName: preview.fileName || fileName,
             canReturnToDocument: true,
             previewLifetime: preview.previewLifetime,
@@ -77854,6 +77920,15 @@ MAX - https://bizvmax.ru/zifra_plus
         }
       }
       throwIfDocumentGenerationCancelled(generationTaskId);
+      if (bulkReview) {
+        await bulkReview.onApproved?.();
+        throwIfDocumentGenerationCancelled(generationTaskId);
+        if (bulkReview.orderSample) {
+          await cancelGeneratedDocumentPreview(pendingPreviewToken, documentProcessingOrigin);
+          pendingPreviewToken = "";
+          return { generated: false, bulkApproved: true };
+        }
+      }
       const requestedStorage = typeof options.storageRequest === "function"
         ? await options.storageRequest()
         : options.storageRequest || await awaitDocumentGenerationStage(generationTaskId, () => prepareStudentDocumentStorageRequest(
@@ -79168,6 +79243,7 @@ MAX - https://bizvmax.ru/zifra_plus
   function getStudentOrderDocumentRecords(record, orderFieldName) {
     const targetNumber = normalizeOrderDocumentNumber(record?.[orderFieldName]);
     if (!targetNumber) return [];
+    if (record[Symbol.for("ais.orderSample")]) return [record];
     const currentId = String(record?.id || state.modal?.id || "").trim();
     const rows = state.data.collections.students || [];
     const result = [];
