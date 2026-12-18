@@ -84,7 +84,67 @@ async function simultaneous() {
   assert.equal(await worker(tick,[]),"waiting");
   assert.equal(call("get",last.id).fault,409);
 }
+// Run the actual CLI with a synthetic route. The same exit/signal is safe to
+// retry before route(), but not once a document could already have been saved.
+function dispatchBoundary(){
+  const {spawnSync}=require("node:child_process");
+  const dir=fs.mkdtempSync(path.join(data,"dispatch-"));
+  const file=n=>path.join(dir,n);
+  const cli=file("server-cli.js");
+  fs.copyFileSync(path.join(root,"server-cli.js"),cli);
+  fs.writeFileSync(file("app-server.js"),[
+    'const fs=require("node:fs");',
+    'exports.startOcrRuntimePreparation=()=>{};',
+    'exports.ensureStorage=async()=>{if(process.env.STOP_AT==="before")process.exit(134);};',
+    'exports.route=async(req,res)=>{fs.writeFileSync("entered",req.url);',
+    'if(process.env.STOP_AT==="after")process.exit(134); res.end("ok");};',
+    'for(const n of ["SharedRecordLocks","StudentApplicationsMySql","AssistantStatisticsMySql","AdvertisingAbitMySql","AdvertisingMoodleMySql"])exports["close"+n+"Storage"]=async()=>{};'
+  ].join("\n"));
+  const args=["req","in","meta","out"].map(file);
+  const prefix="AIS-PDF-INBOX-1\n";
+  const request=JSON.stringify({method:"POST",url:"/api/contracts/student-document",headers:{"x-ais-pdf-defer":"1"}});
+  const ticket=prefix+request;
+  fs.writeFileSync(file("in"),"{}");
+  function inspect(code){
+    const body=String.raw`define("AIS_GATEWAY_LIBRARY_ONLY",true);require "gateway.php";
+      echo json_encode(gateway_unstarted_pdf($argv[1],stream_get_contents(STDIN),["exitcode"=>(int)$argv[2],"termsig"=>6]));`;
+    const r=spawnSync(php,["-r",body,file("req"),String(code)],{input:ticket,cwd:root,encoding:"utf8"});
+    assert.equal(r.status,0,r.stderr);
+    return JSON.parse(r.stdout);
+  }
+  for(const stop of ["before","after","ok","legacy","invalid"]){
+    const legacy=stop==="legacy";
+    const text=legacy?request:stop==="invalid"?ticket.replace("student-document","not-a-document"):ticket;
+    fs.writeFileSync(file("req"),text);
+    fs.rmSync(file("entered"),{force:true});
+    const p=spawnSync(process.execPath,[cli,...args,...(legacy?[]:["--pdf-inbox"])],
+      {cwd:dir,env:{...process.env,STOP_AT:stop},timeout:6000,encoding:"utf8"});
+    if(stop==="invalid"){
+      assert.equal(p.status,1);
+      assert.equal(fs.existsSync(file("entered")),false);
+      assert.equal(inspect(-1),null);
+      continue;
+    }
+    assert.equal(p.status,["before","after"].includes(stop)?134:0,p.stderr);
+    assert.equal(fs.existsSync(file("entered")),stop!=="before");
+    assert.equal(fs.existsSync(file("req")),stop==="before"||legacy);
+    if(stop==="before"){
+      const deferred=inspect(-1);
+      assert.equal(deferred.status,202);
+      assert.equal(deferred.headers["X-AIS-PDF-Stage"],"node-start");
+      assert.equal(deferred.headers["X-AIS-PDF-Signal"],"6");
+      assert.equal(inspect(75).headers["X-AIS-PDF-Stage"],"capacity");
+      assert.throws(()=>JSON.parse(text));
+    }else{
+      assert.equal(inspect(-1),null);
+      assert.equal(inspect(75),null);
+    }
+  }
+  fs.rmSync(dir,{recursive:true,force:true});
+}
+
 async function main(){
+  dispatchBoundary();
   for(const status of [0,408,429,500,502,503,504]){
     for (const action of ["submit","put"])await rejection(action,status,true,{html:status===502});
     for (const action of ["commit","status"])await rejection(action,status,false);
@@ -93,6 +153,6 @@ async function main(){
   await rejection("submit",429,false,{kind:"ocr"});
   await rejection("submit",429,false,{defer:false});
   await simultaneous();
-  console.log("35 relay faults, five simultaneous submissions, three competing workers, delayed FIFO, no replay, access checks OK");
+  console.log("5 CLI dispatch scenarios, 35 relay faults, five simultaneous submissions, three competing workers, delayed FIFO, no replay, access checks OK");
 }
 main().catch(e=>{console.error(e);process.exitCode=1;}).finally(dispose);

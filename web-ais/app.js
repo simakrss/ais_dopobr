@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.688",
+    version: "1.7.689",
     releasedAt: "2026-12-18"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.689",
+      releasedAt: "2026-12-18",
+      changes: ["При отказе запуска обработчика до начала конвертации задание остаётся в «Моих PDF» и автоматически ждёт свободных ресурсов."]
+    },
     {
       version: "1.7.688",
       releasedAt: "2026-12-18",

@@ -327,7 +327,9 @@ for pid in os.listdir('/proc'):
             tasks += len(os.listdir(path + '/task'))
     except OSError:
         continue
-if not tasks or limit - tasks < 11:
+# The background worker can wait for more headroom than an interactive call.
+minimum = 16 if sys.argv[-1] == '--pdf-inbox' else 11
+if not tasks or limit - tasks < minimum:
     sys.exit(75)
 os.execv(sys.argv[1], sys.argv[1:])
 PY;
@@ -340,6 +342,21 @@ function gateway_inbox_deferred(string $stage, int $delay = 60, int $status = 0)
         'X-AIS-PDF-Deferred' => '1', 'X-AIS-PDF-Stage' => $stage,
         'X-AIS-PDF-HTTP' => (string)$status, 'Retry-After' => (string)$delay,
     ], 'body' => ''];
+}
+
+// A prefixed request is deliberately not valid JSON for an old server-cli.js.
+// Only the new CLI can dispatch it, and it must remove it before entering route().
+// An unchanged ticket after the process has exited proves no document was started.
+function gateway_unstarted_pdf(string $path, string $ticket, array $process): ?array
+{
+    clearstatcache(true, $path);
+    if (!str_starts_with($ticket, "AIS-PDF-INBOX-1\n") || !is_file($path)
+        || !hash_equals($ticket, (string)@file_get_contents($path))) return null;
+    $exit = (int)($process['exitcode'] ?? -1);
+    $response = gateway_inbox_deferred($exit === 75 ? 'capacity' : 'node-start');
+    $response['headers']['X-AIS-PDF-Exit'] = (string)$exit;
+    $response['headers']['X-AIS-PDF-Signal'] = (string)($process['termsig'] ?? 0);
+    return $response;
 }
 
 function gateway_run_node(string $url, string $method, array $headers, string $body, $inboxSlot = null): array
@@ -400,14 +417,19 @@ function gateway_run_node(string $url, string $method, array $headers, string $b
     $headers['x-ais-gateway-token'] = $internalGatewaySecret;
 
     try {
-        file_put_contents($requestPath, json_encode([
+        $ticket = (is_resource($inboxSlot) ? "AIS-PDF-INBOX-1\n" : '') . json_encode([
             'method' => $method,
             'url' => $url,
             'headers' => $headers,
-        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), LOCK_EX);
-        file_put_contents($requestBodyPath, $body, LOCK_EX);
+        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+        if (file_put_contents($requestPath, $ticket, LOCK_EX) !== strlen($ticket)
+            || file_put_contents($requestBodyPath, $body, LOCK_EX) !== strlen($body)) {
+            if (is_resource($inboxSlot)) return gateway_inbox_deferred('spawn');
+            throw new RuntimeException('Не удалось подготовить запрос.');
+        }
 
         $command = [$node, $worker, $requestPath, $requestBodyPath, $responsePath, $responseBodyPath];
+        if (is_resource($inboxSlot)) $command[] = '--pdf-inbox';
         if ($generation) $command = gateway_document_command($command);
         $descriptors = [
             0 => ['pipe', 'r'],
@@ -453,10 +475,13 @@ function gateway_run_node(string $url, string $method, array $headers, string $b
 
         $metadataText = is_file($responsePath) ? file_get_contents($responsePath) : false;
         $metadata = $metadataText === false ? null : json_decode($metadataText, true);
-        if ($generation && (($processStatus['exitcode'] === 75 && !$metadataText)
+        if (is_resource($inboxSlot)) {
+            $unstarted = gateway_unstarted_pdf($requestPath, $ticket, $processStatus);
+            if ($unstarted !== null) return $unstarted;
+        }
+        if ($generation && ((!is_resource($inboxSlot) && $processStatus['exitcode'] === 75 && !$metadataText)
             || (($metadata['status'] ?? 0) === 202 && gateway_response_header($metadata, 'X-AIS-PDF-Deferred') === '1'))) {
             if (is_resource($inboxSlot)) {
-                if (!$metadataText) return gateway_inbox_deferred('capacity');
                 return gateway_inbox_deferred(gateway_response_header($metadata, 'X-AIS-PDF-Stage') ?: 'relay',
                     (int)gateway_response_header($metadata, 'Retry-After'), (int)gateway_response_header($metadata, 'X-AIS-PDF-HTTP'));
             }
@@ -465,10 +490,7 @@ function gateway_run_node(string $url, string $method, array $headers, string $b
         if (!is_array($metadata) || !isset($metadata['status'])) {
             $details = trim((string) @file_get_contents($stderrPath));
             if (is_resource($inboxSlot)) {
-                // Node's platform scheduler initializes before the JS entry point.
-                // Other signals / thread errors may be post-save. Do not replay.
-                if (!$metadataText && str_contains($details, 'DelayedTaskScheduler::Start')
-                    && str_contains($details, 'uv_thread_create')) return gateway_inbox_deferred('node-start');
+                // Ticket consumed: even a startup-looking error could follow a save.
                 return ['status' => 500, 'headers' => ['X-AIS-PDF-Stage' => 'no-response',
                     'X-AIS-PDF-Exit' => (string)($processStatus['exitcode'] ?? -1),
                     'X-AIS-PDF-Signal' => (string)($processStatus['termsig'] ?? 0)],

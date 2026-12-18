@@ -23,7 +23,13 @@ async function main() {
     throw new Error("Incomplete CGI request arguments.");
   }
 
-  const metadata = JSON.parse(fs.readFileSync(requestPath, "utf8"));
+  const inbox = process.argv[6] === "--pdf-inbox";
+  const prefix = "AIS-PDF-INBOX-1\n";
+  const ticket = fs.readFileSync(requestPath, "utf8");
+  if (inbox !== ticket.startsWith(prefix)) throw new Error("Invalid PDF dispatch ticket.");
+  const metadata = JSON.parse(inbox ? ticket.slice(prefix.length) : ticket);
+  if (inbox && (metadata.method !== "POST" || metadata.url !== "/api/contracts/student-document"
+      || metadata.headers?.["x-ais-pdf-defer"] !== "1")) throw new Error("Invalid PDF route.");
   const requestBody = fs.readFileSync(requestBodyPath);
   const req = Readable.from(requestBody.length ? [requestBody] : []);
   req.method = String(metadata.method || "GET").toUpperCase();
@@ -55,6 +61,9 @@ async function main() {
   // One detached, machine-local installer; CGI requests never wait for downloads.
   startOcrRuntimePreparation();
   await ensureStorage();
+  // Consume the ticket synchronously before any document operation or save.
+  // An error here must prevent dispatch. The PHP owner cleans up abandoned files.
+  if (inbox) fs.unlinkSync(requestPath);
   await route(req, res);
   if (!ended) res.end();
 }
