@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.700",
+    version: "1.7.701",
     releasedAt: "2026-12-18"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.701",
+      releasedAt: "2026-12-18",
+      changes: ["Импорт заявок берёт сумму договора из позиции заказа магазина, включая неоплаченные заказы. Сохранённое сопоставление другого товара больше не подменяет программу."]
+    },
     {
       version: "1.7.700",
       releasedAt: "2026-12-18",
@@ -22974,7 +22979,8 @@ MAX - https://bizvmax.ru/zifra_plus
     const exactProductMappings = source.sourceProductId
       ? mappings.filter((item) => item.sourceProductId === source.sourceProductId)
       : [];
-    const candidates = exactProductMappings.length ? exactProductMappings : mappings;
+    const candidates = source.sourceProductId ? exactProductMappings : mappings;
+    if (!candidates.length) return null;
     const programIds = unique(candidates.map((item) => item.programId || item.programName).filter(Boolean));
     return programIds.length === 1 ? candidates[0] : null;
   }
@@ -23137,7 +23143,7 @@ MAX - https://bizvmax.ru/zifra_plus
     const exactProductMappings = source.sourceProductId
       ? mapped.filter((item) => item.sourceProductId === source.sourceProductId)
       : [];
-    const mappedCandidates = exactProductMappings.length ? exactProductMappings : mapped;
+    const mappedCandidates = source.sourceProductId ? exactProductMappings : mapped;
     const mappedPrograms = unique(mappedCandidates.map((item) => item.programId || item.programName).filter(Boolean))
       .map((value) => context.byId.get(value)
         || (context.byRawName.get(normalizeProgramName(value)) || [])
@@ -24196,11 +24202,20 @@ MAX - https://bizvmax.ru/zifra_plus
       ? Math.round(rawRegistryPrice * 100) / 100
       : 0;
     const installmentPercent = Number(couponTerms.installmentPercent || 0);
+    // A WooCommerce line total is available even before payment. A RASS coupon
+    // reduces the instalment, not the full contract value.
+    const hasShopAmount = Number.isFinite(row.shopAmount) && row.shopAmount >= 0;
+    const subtotal = Number.isFinite(row.shopSubtotal) && row.shopSubtotal > 0 ? row.shopSubtotal : 0;
     let contractAmount = registryPrice || paymentAmount;
     let discountAmount = 0;
     let discountPercent = 0;
-    if (couponTerms.installment) {
-      if (!registryPrice && paymentAmount > 0 && installmentPercent > 0) {
+    if (hasShopAmount && !couponTerms.installment) {
+      contractAmount = Math.round(row.shopAmount * 100) / 100;
+      discountAmount = Math.round(Math.max(0, subtotal - contractAmount) * 100) / 100;
+      discountPercent = subtotal ? Math.round(discountAmount * 10000 / subtotal) / 100 : 0;
+    } else if (couponTerms.installment) {
+      if (subtotal) contractAmount = subtotal;
+      else if (!registryPrice && paymentAmount > 0 && installmentPercent > 0) {
         contractAmount = Math.round((paymentAmount * 100 / installmentPercent) * 100) / 100;
       }
     } else if (couponTerms.coupon && registryPrice > 0) {
@@ -24276,7 +24291,7 @@ MAX - https://bizvmax.ru/zifra_plus
     const details = [
       ["Оплата", hasPayment ? money(paymentAmount) : "—"],
       ["Стоимость по реестру", financialTerms.registryPrice ? money(financialTerms.registryPrice) : "—"],
-      ["Сумма договора", contractAmount || financialTerms.coupon ? money(contractAmount) : "—"],
+      ["Сумма договора", contractAmount || financialTerms.coupon || Number.isFinite(row.shopAmount) ? money(contractAmount) : "—"],
       ["Купон", financialTerms.coupon || "—"],
       ["Скидка / рассрочка", benefitDescription]
     ];

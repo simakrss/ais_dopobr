@@ -2590,6 +2590,7 @@ FROM (
     IFNULL(baddr1.meta_value, '') AS `Должность`,
     IFNULL(baddr2.meta_value, '') AS `Источник`,
     IFNULL(bcomm.post_excerpt, '') AS `Примечание`,
+    IFNULL(coup.order_item_name, '') AS source_coupon,
     t_opl.date_created,
     t_opl.order_id AS source_order_id,
     oi.order_item_id AS source_line_item_id,
@@ -2603,12 +2604,14 @@ FROM (
       os.status IN ('wc-completed', 'wc-processing') AND os.total_sales > 0,
       IFNULL(itotal.meta_value, 0),
       0
-    ) AS source_payment_amount
+    ) AS source_payment_amount,
+    ROUND(NULLIF(itotal.meta_value, '') + COALESCE(ais_tax.meta_value, 0), 2) AS source_order_amount,
+    ROUND(NULLIF(ais_base.meta_value, '') + COALESCE(ais_base_tax.meta_value, 0), 2) AS source_order_subtotal
   FROM wp_wc_order_product_lookup AS t_opl
   INNER JOIN wp_wc_order_stats os
     ON t_opl.order_id = os.order_id
   INNER JOIN wp_woocommerce_order_items oi
-    ON t_opl.order_id = oi.order_id
+    ON t_opl.order_item_id = oi.order_item_id
     AND oi.order_item_type = 'line_item'
   LEFT JOIN wp_woocommerce_order_itemmeta iprod
     ON oi.order_item_id = iprod.order_item_id
@@ -2616,6 +2619,9 @@ FROM (
   LEFT JOIN wp_woocommerce_order_itemmeta itotal
     ON oi.order_item_id = itotal.order_item_id
     AND itotal.meta_key = '_line_total'
+  LEFT JOIN wp_woocommerce_order_itemmeta ais_tax ON oi.order_item_id = ais_tax.order_item_id AND ais_tax.meta_key = '_line_tax'
+  LEFT JOIN wp_woocommerce_order_itemmeta ais_base ON oi.order_item_id = ais_base.order_item_id AND ais_base.meta_key = '_line_subtotal'
+  LEFT JOIN wp_woocommerce_order_itemmeta ais_base_tax ON oi.order_item_id = ais_base_tax.order_item_id AND ais_base_tax.meta_key = '_line_subtotal_tax'
   LEFT JOIN wp_postmeta bn
     ON t_opl.order_id = bn.post_id
     AND bn.meta_key = '_billing_first_name'
@@ -2714,6 +2720,9 @@ SQL;
             'source' => (string) ($row['Источник'] ?? ''),
             'note' => (string) ($row['Примечание'] ?? ''),
             'paid' => (int) ($row['source_is_paid'] ?? 0) === 1,
+            'coupon' => (string) ($row['source_coupon'] ?? ''),
+            'shopAmount' => isset($row['source_order_amount']) ? (float) $row['source_order_amount'] : null,
+            'shopSubtotal' => isset($row['source_order_subtotal']) ? (float) $row['source_order_subtotal'] : null,
             'paymentAmount' => (float) ($row['source_payment_amount'] ?? 0),
             'sourceType' => 'mysql',
         ];

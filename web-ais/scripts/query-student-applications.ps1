@@ -125,7 +125,9 @@ FROM (
       os.status IN ('wc-completed', 'wc-processing') AND os.total_sales > 0,
       IFNULL(itotal.meta_value, 0),
       0
-    ) AS source_payment_amount
+    ) AS source_payment_amount,
+    ROUND(NULLIF(itotal.meta_value, '') + COALESCE(ais_tax.meta_value, 0), 2) AS source_order_amount,
+    ROUND(NULLIF(ais_base.meta_value, '') + COALESCE(ais_base_tax.meta_value, 0), 2) AS source_order_subtotal
   FROM wp_wc_order_product_lookup AS t_opl
   INNER JOIN wp_wc_order_stats os
     ON t_opl.order_id = os.order_id
@@ -138,6 +140,9 @@ FROM (
   LEFT JOIN wp_woocommerce_order_itemmeta itotal
     ON oi.order_item_id = itotal.order_item_id
     AND itotal.meta_key = '_line_total'
+  LEFT JOIN wp_woocommerce_order_itemmeta ais_tax ON oi.order_item_id = ais_tax.order_item_id AND ais_tax.meta_key = '_line_tax'
+  LEFT JOIN wp_woocommerce_order_itemmeta ais_base ON oi.order_item_id = ais_base.order_item_id AND ais_base.meta_key = '_line_subtotal'
+  LEFT JOIN wp_woocommerce_order_itemmeta ais_base_tax ON oi.order_item_id = ais_base_tax.order_item_id AND ais_base_tax.meta_key = '_line_subtotal_tax'
   LEFT JOIN wp_postmeta bn
     ON t_opl.order_id = bn.post_id
     AND bn.meta_key = '_billing_first_name'
@@ -173,6 +178,14 @@ WHERE 1 = 1
 
 $configuredQuery = ([string]$env:AIS_APPLICATIONS_SQL_QUERY).Trim()
 if (-not [string]::IsNullOrWhiteSpace($configuredQuery)) {
+  # Reuse the default order columns for older saved WooCommerce queries.
+  $fromPattern = '\bFROM\s+wp_wc_order_product_lookup\s+(?:AS\s+)?t_opl\b'
+  $totalPattern = "\bitotal\.meta_key\s*=\s*'_line_total'"
+  if ($configuredQuery -notmatch '\bsource_order_amount\b' -and $configuredQuery -match $fromPattern -and $configuredQuery -match $totalPattern) {
+    $fields = [regex]::Match($query, '(?s)ROUND\(NULLIF\(itotal.*?AS source_order_subtotal').Value
+    $joins = [regex]::Match($query, "(?s)LEFT JOIN wp_woocommerce_order_itemmeta ais_tax .*?'_line_subtotal_tax'").Value
+    $configuredQuery = $configuredQuery -replace $fromPattern, (', ' + $fields + ' $&') -replace $totalPattern, ('$& ' + $joins)
+  }
   $query = $configuredQuery
 }
 
@@ -217,6 +230,7 @@ try {
   $rows = [Collections.Generic.List[object]]::new()
   $reader = $command.ExecuteReader()
   try {
+    $columns = foreach ($i in 0..($reader.FieldCount - 1)) { $reader.GetName($i) }
     while ($reader.Read()) {
       $dateCreated = [datetime]$reader["date_created"]
       $orderId = Read-DbString $reader "source_order_id"
@@ -246,6 +260,8 @@ try {
         coupon = Read-DbString $reader "source_coupon"
         note = Read-DbString $reader "Примечание"
         paid = ([int]$reader["source_is_paid"]) -eq 1
+        shopAmount = if ($columns -contains "source_order_amount" -and !$reader.IsDBNull($reader.GetOrdinal("source_order_amount"))) { [double]$reader["source_order_amount"] } else { $null }
+        shopSubtotal = if ($columns -contains "source_order_subtotal" -and !$reader.IsDBNull($reader.GetOrdinal("source_order_subtotal"))) { [double]$reader["source_order_subtotal"] } else { $null }
         paymentAmount = $paymentAmount
       })
     }

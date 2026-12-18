@@ -329,15 +329,20 @@ function createService(deps) {
           const id = prior?.id || `student-${crypto.randomUUID()}`;
           const uid = String(Math.max(0, ...students.map(item => Number(item.uid) || 0)) + 1);
           const registryPrice = Number(program.price) || Number(row.paymentAmount);
-          const installment = /(?:rass|расс)\s*(25|50)/iu.test(text(row.coupon));
-          const contractAmount = installment || !text(row.coupon) ? registryPrice : Math.min(registryPrice, Number(row.paymentAmount));
+          const installment = /^(?:rass|расс)/iu.test(text(row.coupon));
+          const hasShopAmount = Number.isFinite(row.shopAmount) && row.shopAmount >= 0;
+          const subtotal = Number.isFinite(row.shopSubtotal) && row.shopSubtotal > 0 ? row.shopSubtotal : 0;
+          const discountBase = hasShopAmount ? subtotal : registryPrice;
+          const contractAmount = installment ? subtotal || registryPrice
+            : hasShopAmount ? Math.round(row.shopAmount * 100) / 100
+            : !text(row.coupon) ? registryPrice : Math.min(registryPrice, Number(row.paymentAmount));
           record = { id, uid, name: text(row.name), email: text(row.email), phone: text(row.phone),
             status: "На зачисление", program: program.name, educationType: program.type, hours: program.hours || "",
             studyForm: program.studyForm || "", workPlace: text(row.organization), position: text(row.position),
             source: text(row.source) || "zifra-plus.ru", sourceOrderId: text(row.orderId), sourceProductId: text(row.productId),
             sourceApplicationKey: sourceKey, sourceApplicationCreatedAt: text(row.dateCreated), orderNo: text(row.orderId),
             applicationDate: text(row.dateCreated).slice(0, 10), contractAmount,
-            discount: registryPrice > 0 ? Math.round((registryPrice - contractAmount) / registryPrice * 10000) / 100 : 0,
+            discount: discountBase > 0 ? Math.round(Math.max(0, discountBase - contractAmount) / discountBase * 10000) / 100 : 0,
             discountUnit: "percent", fundingSource: "Собственные средства",
             payment1Date: row.registrationConfirmed ? "" : new Date().toISOString().slice(0, 10), payment1Amount: Number(row.paymentAmount),
             payment1Note: row.registrationConfirmed ? "" : `Оплата на zifra-plus.ru, заказ №${row.orderId}`, coupon: text(row.coupon), directExpenses: [],

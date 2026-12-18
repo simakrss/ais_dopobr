@@ -613,6 +613,20 @@ test("only paid PPP/KPK exact unambiguous product matches are imported", async (
   assert.equal(enrollment.matchProgram(f.rows[0], [f.snapshot.data.collections.programs[0], f.snapshot.data.collections.programs[0]]), null);
   const ppp = fixture(); ppp.snapshot.data.collections.programs[0].type = "ППП"; await ppp.service.provisionOrder("101"); assert.equal(ppp.mails.length, 1);
 });
+test("store totals override the registry on automatic import", async () => {
+  for (const [coupon, shopAmount, shopSubtotal, expected, discount] of [
+    ["", 9000, 9000, 9000, 0], ["SALE20", 7200, 9000, 7200, 20], ["RASS50", 4500, 9000, 9000, 0]
+  ]) {
+    const f = fixture();
+    f.snapshot.data.collections.programs[0].price = 5000;
+    Object.assign(f.rows[0], { coupon, shopAmount, shopSubtotal, paymentAmount: shopAmount });
+    await f.service.provisionOrder("101");
+    const record = f.snapshot.data.collections.students[0];
+    assert.equal(record.contractAmount, expected);
+    assert.equal(record.payment1Amount, shopAmount);
+    assert.equal(record.discount, discount);
+  }
+});
 test("discounted payment and installments produce distinct contract amounts", async () => {
   const f = fixture(); f.rows[0].coupon = "SALE50"; await f.service.provisionOrder("101");
   assert.equal(f.snapshot.data.collections.students[0].contractAmount, 5000); assert.equal(f.snapshot.data.collections.students[0].discount, 50);

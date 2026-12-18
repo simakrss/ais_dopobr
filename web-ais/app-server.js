@@ -7638,7 +7638,7 @@ function normalizeStudentApplicationsOrderAdminUrlTemplate(value) {
 
 function optimizeStudentApplicationsSqlQuery(value) {
   let query = String(value || "").trim();
-  if (!query || !/FROM\s+wp_wc_order_product_lookup\s+AS\s+t_opl/iu.test(query)) return query;
+  if (!query || !/FROM\s+wp_wc_order_product_lookup\s+(?:AS\s+)?t_opl/iu.test(query)) return query;
   query = query.replace(
     /INNER\s+JOIN\s+wp_woocommerce_order_items\s+oi\s+ON\s+t_opl\.order_id\s*=\s*oi\.order_id/iu,
     "INNER JOIN wp_woocommerce_order_items oi\n    ON t_opl.order_item_id = oi.order_item_id"
@@ -7659,7 +7659,7 @@ function upgradeLegacyStudentApplicationsSqlQuery(value) {
     .trim();
   if (!query || query.includes("source_order_id")) return query;
   if (
-    !/FROM\s+wp_wc_order_product_lookup\s+AS\s+t_opl/iu.test(query)
+    !/FROM\s+wp_wc_order_product_lookup\s+(?:AS\s+)?t_opl/iu.test(query)
     || !/SELECT\s+DISTINCTROW/iu.test(query)
   ) return query;
   query = query.replace(
@@ -25631,13 +25631,26 @@ async function handleStaffStudentPortal(req, res, actor, url) {
   await handleStudentPortal(req, res, session.user, target);
 }
 
+// Existing settings may contain a compact version of the WooCommerce query without AS.
+function withStudentOrderAmounts(query) {
+  if (/\bsource_order_amount\b/i.test(query) || !/\bitotal\.meta_value\b/i.test(query)) return query;
+  const from = /\bFROM\s+wp_wc_order_product_lookup\s+(?:AS\s+)?t_opl\b/i;
+  const total = /\bitotal\.meta_key\s*=\s*'_line_total'/i;
+  if (!from.test(query) || !total.test(query)) return query;
+  return query.replace(from, `,\n    ROUND(NULLIF(itotal.meta_value, '') + COALESCE(ais_tax.meta_value, 0), 2) AS source_order_amount,
+    ROUND(NULLIF(ais_base.meta_value, '') + COALESCE(ais_base_tax.meta_value, 0), 2) AS source_order_subtotal\n  $&`)
+    .replace(total, `$&\n  LEFT JOIN wp_woocommerce_order_itemmeta ais_tax ON oi.order_item_id = ais_tax.order_item_id AND ais_tax.meta_key = '_line_tax'
+  LEFT JOIN wp_woocommerce_order_itemmeta ais_base ON oi.order_item_id = ais_base.order_item_id AND ais_base.meta_key = '_line_subtotal'
+  LEFT JOIN wp_woocommerce_order_itemmeta ais_base_tax ON oi.order_item_id = ais_base_tax.order_item_id AND ais_base_tax.meta_key = '_line_subtotal_tax'\n`);
+}
+
 async function runStudentApplicationsQuery(filters) {
   const pool = await getStudentApplicationsMySqlPool();
   if (!pool) throw new Error("Не настроено подключение к базе заявок.");
   const dateToExclusive = new Date(`${filters.dateTo}T00:00:00Z`);
   dateToExclusive.setUTCDate(dateToExclusive.getUTCDate() + 1);
   const parameterValues = [filters.dateFrom, dateToExclusive.toISOString().slice(0, 10)];
-  let query = getStudentApplicationsSqlQuery();
+  let query = withStudentOrderAmounts(getStudentApplicationsSqlQuery());
   if (filters.orderId) {
     query += " AND source_order_id = ?";
     parameterValues.push(String(filters.orderId));
@@ -25685,6 +25698,8 @@ async function runStudentApplicationsQuery(filters) {
         coupon: String(row.source_coupon ?? ""),
         note: String(row["Примечание"] ?? ""),
         paid: Number(row.source_is_paid || 0) === 1,
+        shopAmount: row.source_order_amount == null ? null : Number(row.source_order_amount),
+        shopSubtotal: row.source_order_subtotal == null ? null : Number(row.source_order_subtotal),
         paymentAmount: Number(row.source_payment_amount || 0) || 0
       };
     });
