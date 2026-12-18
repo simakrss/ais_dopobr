@@ -152,6 +152,30 @@ function ais_pg_yookassa_gateways() {
         return $gateway->enabled === 'yes' && preg_match('/yoo.?kassa|yandex.*(?:kassa|money)/i', $gateway->id . ' ' . get_class($gateway));
     });
 }
+// A read-only lookup for an existing shop order. Never create a debt payment here.
+function ais_pg_application_payment_link($data) {
+    if (ais_pg_role() !== 'shop' || !function_exists('wc_get_order')) return ais_pg_error('Магазин недоступен.', 503);
+    $id = (string) ($data['orderId'] ?? '');
+    $product = (string) ($data['productId'] ?? '');
+    $email = trim((string) ($data['email'] ?? ''));
+    if (!preg_match('/^[1-9][0-9]*$/D', $id) || !preg_match('/^[1-9][0-9]*$/D', $product) || !is_email($email)) {
+        return ais_pg_error('Для проверки заказа нужны его номер, товар и email.', 400);
+    }
+    $order = wc_get_order((int) $id);
+    if (!$order || $order->get_type() !== 'shop_order' || (string) $order->get_id() !== $id
+        || strcasecmp(trim($order->get_billing_email()), $email) !== 0 || $order->get_meta('_ais_student_payment_intent')) {
+        return ais_pg_error('Заказ не соответствует заявке. Обновите список.', 409);
+    }
+    $found = false;
+    foreach ($order->get_items() as $item) {
+        if ((string) $item->get_product_id() === $product && (float) $item->get_total() > 0) { $found = true; break; }
+    }
+    if (!$found || $order->is_paid() || !$order->needs_payment()) {
+        return array('ok' => true, 'payable' => false);
+    }
+    return array('ok' => true, 'payable' => true, 'orderId' => $id, 'url' => $order->get_checkout_payment_url());
+}
+
 function ais_pg_student_payment($data, $status_only = false) {
     if (ais_pg_role() !== 'shop' || !function_exists('wc_get_order')) return ais_pg_error('Магазин недоступен.', 503);
     if ($status_only) {
@@ -1583,6 +1607,7 @@ function ais_pg_dispatch($request) {
         if ($request->get_method() === 'POST') {
             if (strlen($request->get_body()) > (in_array($action, array('certificate-assets', 'sync-certificate-assets'), true) ? 11500000 : 2000000)) return ais_pg_error('Слишком большой запрос.', 413);
             $data = $request->get_json_params() ?: array();
+            if ($action === 'application-payment-link') return ais_pg_application_payment_link($data);
             if ($action === 'student-payment' || $action === 'student-payment-status') return ais_pg_student_payment($data, $action === 'student-payment-status');
             if ($action === 'student-payment-cancel') return ais_pg_cancel_student_payment($data);
             if ($action === 'resolve-site') return ais_pg_resolve_site($data);
@@ -1620,7 +1645,7 @@ function ais_pg_dispatch($request) {
     }
 }
 add_action('rest_api_init', function () {
-    foreach (array('student-payment', 'student-payment-status', 'student-payment-cancel') as $route) register_rest_route('ais-program-sites/v1', '/' . $route, array('methods' => 'POST', 'permission_callback' => 'ais_pg_permission', 'callback' => 'ais_pg_dispatch'));
+    foreach (array('application-payment-link', 'student-payment', 'student-payment-status', 'student-payment-cancel') as $route) register_rest_route('ais-program-sites/v1', '/' . $route, array('methods' => 'POST', 'permission_callback' => 'ais_pg_permission', 'callback' => 'ais_pg_dispatch'));
     foreach (array('health', 'templates', 'catalog', 'template/(?P<id>\d+)', 'image-source/(?P<id>\d+)', 'sync-product/(?P<id>\d+)') as $route) register_rest_route('ais-program-sites/v1', '/' . $route, array('methods' => 'GET', 'permission_callback' => 'ais_pg_permission', 'callback' => 'ais_pg_dispatch'));
     foreach (array('prepare-product', 'configure-product', 'prepare-landing', 'certificate-assets', 'sync-certificate-assets', 'validate-publication', 'publish', 'enable-redirect', 'resolve-site', 'landing-code', 'check-sync', 'sync-existing', 'check-variant', 'variant-assets', 'attach-variant', 'set-variant-visibility') as $route) register_rest_route('ais-program-sites/v1', '/' . $route, array('methods' => 'POST', 'permission_callback' => 'ais_pg_permission', 'callback' => 'ais_pg_dispatch'));
 });

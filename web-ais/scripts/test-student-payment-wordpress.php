@@ -48,6 +48,19 @@ class YooKassaClientFactory { static function getYooKassaClient() { return new c
 }; } }; } }
 function check($value, $message) { if (!$value) throw new RuntimeException($message); }
 require dirname(__DIR__) . '/services/wordpress/ais-program-generator.php';
+class ApplicationOrderFixture extends OrderFixture {
+    function get_type() { return 'shop_order'; }
+    function get_billing_email() { return 'buyer@example.test'; }
+    function get_items() { return [new class { function get_product_id() { return 73; } function get_total() { return 500; } }]; }
+}
+$orders[51] = new ApplicationOrderFixture(51);
+$request = ['orderId' => '51', 'productId' => '73', 'email' => 'BUYER@example.test'];
+check(ais_pg_application_payment_link($request)['url'] === 'https://zifra-plus.ru/checkout/order-pay/51/?key=fixture', 'Original checkout URL');
+check(is_wp_error(ais_pg_application_payment_link(['email'=>'another@example.test'] + $request)), 'Wrong customer');
+check(!ais_pg_application_payment_link(['productId'=>'1'] + $request)['payable'], 'Wrong product');
+$orders[51]->status = 'processing';
+check(!ais_pg_application_payment_link($request)['payable'], 'Already paid');
+unset($orders[51]);
 check(ais_pg_student_payment(array('checkOnly' => true))['available'], 'Read-only health'); check(count($orders) === 0, 'Health creates no orders');
 $input = array('intentKey' => '00000000-0000-4000-8000-000000000001', 'studentId' => 'student-1', 'email' => 'fixture@example.test', 'name' => 'Тест', 'program' => 'Программа', 'amount' => '5000.00');
 $a = ais_pg_student_payment($input); $b = ais_pg_student_payment($input); check($a['orderId'] === $b['orderId'] && count($orders) === 1, 'Duplicate click reuses order');
