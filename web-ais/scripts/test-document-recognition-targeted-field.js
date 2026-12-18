@@ -183,8 +183,8 @@ async function main() {
   );
   assert.match(fieldPopupSource, /data-action="select-student-document-field-area"/u);
   assert.match(fieldPopupSource, /Источник, область и распознать/u);
-  const popupMarkupSource = extractSource(fieldPopupSource, "    popup.innerHTML = `", "    const menuItems =");
-  const renderPopupMarkup = new Function("selectRecognitionArea", "settingsDictionary", `
+  const popupMarkupSource = extractSource(fieldPopupSource, "    popup.innerHTML = `", "    popup.querySelector(");
+  const renderPopupMarkup = new Function("selectRecognitionArea", "settingsDictionary", "contextUrl", `
     const popup = {};
     const control = {};
     const historyEditable = true;
@@ -196,6 +196,7 @@ async function main() {
     ${popupMarkupSource}
     return popup.innerHTML;
   `);
+  assert.match(renderPopupMarkup(null, "", "https://example.test/"), /data-open-field-link/u);
   for (const settingsDictionary of ["", "educationDocumentTypes"]) {
     for (const recognitionEnabled of [true, false]) {
       const markup = renderPopupMarkup(recognitionEnabled ? () => {} : null, settingsDictionary);

@@ -22362,6 +22362,11 @@ body.orderable-tab-dragging [data-orderable-tabs] [data-orderable-tab] {
   gap: 3px;
 }
 
+/* Field actions are mounted on body, above the active dialog and mail dock. */
+.field-copy-popup[data-field-copy-popup] {
+  z-index: 13400 !important;
+}
+
 .field-copy-popup button {
   min-height: 30px;
   border: 0;
@@ -26143,10 +26148,6 @@ body.orderable-tab-dragging [data-orderable-tabs] [data-orderable-tab] {
 
 .webinar-formula-backdrop {
   z-index: 13000;
-}
-
-.field-copy-popup.webinar-field-popup {
-  z-index: 13100 !important;
 }
 
 .webinar-formula-backdrop ~ .unsaved-changes-dialog-backdrop {

@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.705",
+    version: "1.7.706",
     releasedAt: "2026-12-18"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.706",
+      releasedAt: "2026-12-18",
+      changes: ["При редактировании темы и текста письма контекстное меню открывается поверх окна предпросмотра."]
+    },
     {
       version: "1.7.705",
       releasedAt: "2026-12-18",
@@ -53271,7 +53276,6 @@ MAX - https://bizvmax.ru/zifra_plus
     const popupY = keyboardOpen && controlRect ? controlRect.bottom + 4 : requestedY;
     const popup = document.createElement("div");
     popup.className = "field-copy-popup";
-    if (control?.closest?.(".custom-record-email-backdrop, .webinar-formula-backdrop")) popup.classList.add("webinar-field-popup");
     popup.dataset.fieldCopyPopup = "";
     popup.setAttribute("role", "menu");
     popup.setAttribute("aria-label", String(options.menuLabel || "Действия с полем"));
