@@ -62,6 +62,20 @@ async function main() {
     const page = await browser.newPage(), errors = [];
     page.on("pageerror", error => errors.push(error.message));
     const action = name => page.locator(`[data-action="${name}"]`);
+    // The viewer may still report "ready" while a replacement canvas is being painted.
+    const readEditedCanvas = async () => {
+      const canvas = page.locator("[data-pdf-canvas]");
+      await page.waitForFunction(() => {
+        const c = document.querySelector("[data-pdf-canvas]");
+        if (!c || c.height <= c.width) return false;
+        const pixels = c.getContext("2d").getImageData(0, 0, c.width, Math.ceil(c.height / 4)).data;
+        for (let i = 0; i < pixels.length; i += 4) {
+          if (pixels[i + 3] && pixels[i] < 128) return true;
+        }
+        return false;
+      });
+      return canvas.evaluate(c => c.toDataURL());
+    };
     const assertLayout = async () => {
       const boxes = await page.locator(".generated-document-email-actions button:visible").evaluateAll(buttons => buttons.map(button => {
         const {x, y, right, bottom, width, height} = button.getBoundingClientRect();
@@ -91,7 +105,7 @@ async function main() {
       await page.waitForSelector('[data-generated-pdf-viewer][data-pdf-state="ready"]');
       await page.evaluate(() => { fixtureNow += 30000; window.dispatchEvent(new Event("focus")); });
       assert.match(await page.locator('[data-preview-countdown-label]').textContent(), /09:30/);
-      const editedCanvas = await page.locator("[data-pdf-canvas]").evaluate(c => c.toDataURL());
+      const editedCanvas = await readEditedCanvas();
       await action("confirm-generated-document-preview").click();
       await assertLayout();
       await action("edit-generated-document-email").click();
@@ -101,7 +115,7 @@ async function main() {
       await action("back-generated-document-email-preview").click();
       assert.equal(await page.locator("[data-generated-document-email-preview]").count(), 0);
       await page.waitForSelector('[data-generated-pdf-viewer][data-pdf-state="ready"]');
-      assert.equal(await page.locator("[data-pdf-canvas]").evaluate(c => c.toDataURL()), editedCanvas);
+      assert.equal(await readEditedCanvas(), editedCanvas);
       assert.match(await page.locator('[data-preview-countdown-label]').textContent(), /09:30/, "Back retains saved document deadline");
       await action("confirm-generated-document-preview").click();
       assert.equal(await page.locator("[data-generated-document-email-subject-input]").inputValue(), "");

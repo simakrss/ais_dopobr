@@ -14495,6 +14495,26 @@ body.card-window-moving {
   min-height: inherit;
 }
 
+.program-email-message-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+}
+
+[data-student-program-view] {
+  z-index: 12110;
+}
+
+[data-student-program-view] .program-tab-panel :disabled {
+  opacity: 1;
+}
+
+[data-student-program-view] .program-tab-panel button:disabled {
+  display: none;
+}
+
 .program-characteristics-section,
 .program-promo-section,
 .program-commission-section,
@@ -17572,7 +17592,7 @@ body.card-window-moving {
 .student-program-link-row {
   min-width: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 30px 96px;
+  grid-template-columns: minmax(0, 1fr) repeat(2, 30px) 96px;
   gap: 6px;
   align-items: end;
 }
@@ -18959,7 +18979,7 @@ body.orderable-tab-dragging [data-orderable-tabs] [data-orderable-tab] {
 }
 
 .student-main-tab .student-program-link-row {
-  grid-template-columns: minmax(0, 1fr) 26px max-content;
+  grid-template-columns: minmax(0, 1fr) repeat(2, 26px) max-content;
   gap: 4px;
 }
 
@@ -24478,7 +24498,7 @@ body.orderable-tab-dragging [data-orderable-tabs] [data-orderable-tab] {
   }
 
   .student-program-link-row {
-    grid-template-columns: minmax(0, 1fr) 30px;
+    grid-template-columns: minmax(0, 1fr) repeat(2, 30px);
   }
 
   .student-program-details-row {
@@ -24515,7 +24535,7 @@ body.orderable-tab-dragging [data-orderable-tabs] [data-orderable-tab] {
   }
 
   .student-main-tab .student-program-link-row {
-    grid-template-columns: minmax(0, 1fr) 26px;
+    grid-template-columns: minmax(0, 1fr) repeat(2, 26px);
   }
 
   .student-main-tab .student-program-link-row > .wide-field {
@@ -24831,7 +24851,7 @@ body.orderable-tab-dragging [data-orderable-tabs] [data-orderable-tab] {
   }
 
   .student-main-tab .student-program-link-row {
-    grid-template-columns: minmax(0, 1fr) 26px;
+    grid-template-columns: minmax(0, 1fr) repeat(2, 26px);
   }
 
   .student-main-tab .student-internship-field {

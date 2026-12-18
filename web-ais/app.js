@@ -196,10 +196,19 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.706",
+    version: "1.7.707",
     releasedAt: "2026-12-18"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.707",
+      releasedAt: "2026-12-18",
+      changes: [
+        "Правки темы и текста в предпросмотре применяются ко всей групповой отправке с персональной подстановкой полей.",
+        "Изменённый текст письма с документом об образовании можно сохранить в программе. В программе доступен предпросмотр письма на примере.",
+        "Из карточки слушателя можно просмотреть программу без закрытия карточки."
+      ]
+    },
     {
       version: "1.7.706",
       releasedAt: "2026-12-18",
@@ -12913,6 +12922,7 @@ MAX - https://bizvmax.ru/zifra_plus
       "open-student-messenger-url",
       "open-student-order-admin",
       "open-student-program-promo",
+      "view-student-program",
       "takeover-current-record-lock",
       "toggle-card-side-panel",
       "toggle-card-window-fullscreen",
@@ -15684,6 +15694,14 @@ MAX - https://bizvmax.ru/zifra_plus
       if (unsaved) unsaved.cancelUnsavedChangesDialog?.();
       else if (preview) preview.closeGeneratedDocumentPreview?.(false);
       else attestationTasks.closeAttestationTasks?.();
+      restoreCancelledAisHistoryNavigation(currentSnapshot);
+      return;
+    }
+    const programView = document.querySelector("[data-student-program-view]");
+    if (programView) {
+      const mail = document.querySelector("[data-generated-document-email-preview]");
+      if (mail) mail.closeGeneratedDocumentEmailPreview();
+      else programView.closeProgramView();
       restoreCancelledAisHistoryNavigation(currentSnapshot);
       return;
     }
@@ -38439,6 +38457,42 @@ MAX - https://bizvmax.ru/zifra_plus
     `;
   }
 
+  function previewProgramEmail(form) {
+    const saved = state.data.collections.programs.find(row => String(row.id) === form.dataset.id) || {};
+    const program = { ...saved };
+    for (const key of ["name", "type", "hours", "studyForm", "qualification", "gradeReportUrl"]) {
+      program[key] = form.elements[key]?.value ?? saved[key] ?? "";
+    }
+    const template = getProgramEducationDocumentTemplate(program);
+    const editor = form.querySelector("[data-program-email-editor]");
+    const entered = editor ? serializeCommunicationTemplateEditor(editor) : form.elements.emailMessageTemplate?.value;
+    const body = String(entered || "").trim() || template?.emailMessageTemplate;
+    if (!body) {
+      alert("Введите текст письма или задайте его в шаблоне документа об образовании.");
+      return;
+    }
+    const sample = {
+      name: "Иванова Анна Сергеевна", email: "student@example.test",
+      program: program.name, educationType: program.type, hours: program.hours,
+      studyForm: program.studyForm, qualification: program.qualification, gradeReportUrl: program.gradeReportUrl,
+      diplomaIssueDate: todayIso(), endDate: todayIso(), diplomaNumber: "000001"
+    };
+    try {
+      const values = {
+        ...normalizeDocumentEmailTemplateValues(template?.emailTemplateValues),
+        ...collectContractTemplateSourceValues(sample),
+        ...evaluateContractTemplateFields(sample, template?.fields || [])
+      };
+      return showGeneratedDocumentEmailPreview({
+        recipientDescription: `Пример · ${sample.name}`,
+        subject: normalizeServerEmailSubject(applyDocumentEmailTemplateMarkers(template?.emailSubjectTemplate, values)),
+        message: applyDocumentEmailTemplateMarkers(body, values)
+      }, { title: program.name || "Образовательная программа", noAttachment: true, previewOnly: true });
+    } catch (error) {
+      alert(`Не удалось подготовить пример письма. ${error.message}`);
+    }
+  }
+
   function renderProgramEmailSection(record) {
     const { documentTemplate, tokens } = getProgramEmailTemplateContext(record);
     const deliveryMode = documentTemplate
@@ -38478,8 +38532,11 @@ MAX - https://bizvmax.ru/zifra_plus
                 aria-label="Тема отправляемого письма из параметров документа"
               >${renderDocumentEmailEditorContent(documentTemplate?.emailSubjectTemplate || "", tokens)}</div>
             </label>
-            <label class="document-template-email-field is-message">
-              <span>Текст сообщения</span>
+            <div class="document-template-email-field is-message">
+              <div class="program-email-message-head">
+                <span>Текст сообщения</span>
+                <button class="ghost-button compact-button" type="button" data-preview-program-email>Предпросмотр письма</button>
+              </div>
               <div
                 class="document-email-template-editor is-message is-active-editor"
                 contenteditable="true"
@@ -38491,7 +38548,7 @@ MAX - https://bizvmax.ru/zifra_plus
                 aria-multiline="true"
               >${renderDocumentEmailEditorContent(message, tokens)}</div>
               <input name="emailMessageTemplate" type="hidden" value="${escapeAttr(message)}">
-            </label>
+            </div>
           </div>
           <aside class="document-template-email-markers">
             <div class="document-template-email-markers-head">
@@ -40731,6 +40788,9 @@ MAX - https://bizvmax.ru/zifra_plus
     return `
       <div class="student-program-link-row">
         ${renderStudentField(item, record)}
+        <button class="icon-button student-program-promo-button" data-action="view-student-program" type="button" title="Просмотреть образовательную программу" aria-label="Просмотреть образовательную программу">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>
+        </button>
         <button class="icon-button student-program-promo-button" data-action="open-student-program-promo" type="button" title="${escapeAttr(promoTitle)}" aria-label="${escapeAttr(promoTitle)}">
           ${renderExternalLinkIcon()}
         </button>
@@ -44570,7 +44630,7 @@ MAX - https://bizvmax.ru/zifra_plus
     });
   }
 
-  function generateStudentCommunicationMessages(record) {
+  function generateStudentCommunicationMessages(record, templateFields = null) {
     const greeting = getStudentCommunicationGreeting(record);
     const program = String(record.program || "").trim() || "образовательной программе";
     const email = String(record.email || "").trim() || "Email не указан";
@@ -44607,7 +44667,7 @@ MAX - https://bizvmax.ru/zifra_plus
     const noEducationDocumentOption = isDpo
       ? ""
       : "\n\nВы можете не предоставлять данные документы, в случае отсутствия необходимости получения документа об образовании\n\nКакой вариант Вам подходит, с выдачей документа или без выдачи?";
-    const messages = renderStudentCommunicationTemplates({
+    const fields = {
       ИмяОтчество: getStudentCommunicationAddressee(record),
       ЕстьИмяОтчество: Boolean(getStudentCommunicationAddressee(record)),
       ДПО: isDpo,
@@ -44633,7 +44693,9 @@ MAX - https://bizvmax.ru/zifra_plus
       ПарольКарточки: password,
       СрокОбученияПоКарточки: portalEndDate,
       ТелеграмГруппаПрограммыКарточки: telegramGroup
-    });
+    };
+    if (templateFields) Object.assign(templateFields, fields);
+    const messages = renderStudentCommunicationTemplates(fields);
     messages.portalAccessMessage = syncStudentPortalEndDateLine(
       messages.portalAccessMessage,
       record
@@ -45138,9 +45200,9 @@ MAX - https://bizvmax.ru/zifra_plus
       ? "promoMessage1" : "promoMessage2";
   }
 
-  async function saveStudentProgramPromoMessage(programId, field, value, baseline) {
+  async function saveStudentProgramMessage(programId, field, value, baseline) {
     if (!canAccessView("programs") || isDatabaseDemoMode()) throw new Error("Сохранение программы недоступно.");
-    if (!["promoMessage1", "promoMessage2"].includes(field)) throw new Error("Неизвестное поле промосообщения.");
+    if (!["promoMessage1", "promoMessage2", "emailMessageTemplate"].includes(field)) throw new Error("Неизвестное поле сообщения программы.");
     if (!sharedStateReady || isSettingsDraftSessionActive()) throw new Error("Дождитесь подключения к общей базе и закройте черновик настроек.");
     if (sharedStatePollRunning) throw new Error("Обновляется общая база. Повторите сохранение через несколько секунд.");
     if (state.modal?.config === "programs" && String(state.modal.id) === String(programId)) {
@@ -45167,7 +45229,7 @@ MAX - https://bizvmax.ru/zifra_plus
       const current = (payload.data.collections?.programs || []).find((item) => String(item.id) === entityId);
       if (!current) throw new Error("Программа больше не найдена.");
       if (String(current[field] || "") !== baseline && String(current[field] || "") !== value) {
-        throw new Error("Это промосообщение уже изменено другим пользователем. Скопируйте свой текст и заново откройте окно для сравнения. Чужие изменения не перезаписаны.");
+        throw new Error("Это сообщение уже изменено другим пользователем. Скопируйте свой текст и заново откройте окно для сравнения. Чужие изменения не перезаписаны.");
       }
       if (lockError) throw lockError;
       await lockRequest("renew");
@@ -45177,7 +45239,13 @@ MAX - https://bizvmax.ru/zifra_plus
       const program = state.data.collections.programs.find((item) => String(item.id) === entityId);
       program[field] = value;
       program[`${field}Touched`] = true;
-      addAudit("Изменено промосообщение", program.name, field === "promoMessage1" ? "Промосообщение 1" : "Промосообщение 2");
+      if (field === "emailMessageTemplate") {
+        addAudit("Изменён текст письма программы", program.name, "Отправка по почте", {
+          entityType: "programs", entityId, entityLabel: program.name, source: "email-preview"
+        });
+      } else {
+        addAudit("Изменено промосообщение", program.name, field === "promoMessage1" ? "Промосообщение 1" : "Промосообщение 2");
+      }
       persist({ scheduleSharedSave: false });
       if (!await flushSharedApplicationStateThroughGeneration(sharedStateChangeGeneration)) {
         throw new Error("Сохранение в общей базе не подтверждено. Текст остаётся в окне и в локальном черновике; восстановите связь и повторите сохранение.");
@@ -45232,7 +45300,7 @@ MAX - https://bizvmax.ru/zifra_plus
       form.setAttribute("aria-busy", "true");
       status.textContent = "Сохранение в программе…";
       try {
-        baseline = await saveStudentProgramPromoMessage(program.id, field, value(), baseline);
+        baseline = await saveStudentProgramMessage(program.id, field, value(), baseline);
         savedEditorValue = baseline;
         backdrop.querySelector("[data-promo-source]")?.remove();
         status.textContent = "Промосообщение сохранено в программе.";
@@ -48409,6 +48477,8 @@ MAX - https://bizvmax.ru/zifra_plus
       generatedDocumentEmailPreview.closeGeneratedDocumentEmailPreview?.(false);
       return true;
     }
+    const programView = document.querySelector("[data-student-program-view]");
+    if (programView) { programView.closeProgramView(); return true; }
     const studentDocumentDataCheckDialog = document.querySelector("[data-student-document-data-check-dialog]");
     if (studentDocumentDataCheckDialog) {
       studentDocumentDataCheckDialog.closeStudentDocumentDataCheck?.();
@@ -48933,6 +49003,11 @@ MAX - https://bizvmax.ru/zifra_plus
 
     document.querySelector("[data-action='open-student-messenger-url']")?.addEventListener("click", openStudentMessengerUrl);
     document.querySelector("[data-action='open-student-program-promo']")?.addEventListener("click", openStudentProgramPromo);
+    const viewProgram = document.querySelector("[data-action='view-student-program']");
+    if (viewProgram) {
+      viewProgram.disabled = !canAccessView("programs");
+      viewProgram.addEventListener("click", () => viewStudentProgram(viewProgram));
+    }
     document.querySelector("[data-action='open-student-order-admin']")?.addEventListener("click", openStudentOrderAdmin);
     const studentOrderNumberInput = document.querySelector("#recordForm[data-config='students'] [name='orderNo']");
     studentOrderNumberInput?.addEventListener("input", () => refreshStudentOrderAdminButton(studentOrderNumberInput));
@@ -49079,6 +49154,7 @@ MAX - https://bizvmax.ru/zifra_plus
       updateProgramTrainingPlanRowNumbers(programTrainingPlanBody);
       refreshProgramTrainingPlanHoursState(programForm);
     }
+    programForm?.querySelector("[data-preview-program-email]")?.addEventListener("click", () => previewProgramEmail(programForm));
     document.querySelectorAll("[data-action='switch-program-tab']").forEach((button) => {
       button.addEventListener("click", () => switchProgramTab(button.dataset.programTab));
     });
@@ -53069,14 +53145,14 @@ MAX - https://bizvmax.ru/zifra_plus
       <section class="modal unsaved-changes-dialog" role="alertdialog" aria-modal="true" aria-labelledby="unsavedChangesDialogTitle" aria-describedby="unsavedChangesDialogMessage">
         <header class="modal-head">
           <div>
-            <p class="eyebrow">Подтверждение закрытия</p>
+            <p class="eyebrow">${escapeHtml(options.eyebrow || "Подтверждение закрытия")}</p>
             <h2 id="unsavedChangesDialogTitle">${escapeHtml(title)}</h2>
           </div>
         </header>
         <p id="unsavedChangesDialogMessage" class="unsaved-changes-dialog-message">${escapeHtml(message)}</p>
         <footer class="modal-actions unsaved-changes-dialog-actions">
           <button class="primary-button" data-action="save-unsaved-changes" type="button">Сохранить</button>
-          <button class="ghost-button" data-action="discard-unsaved-changes" type="button">Не сохранять</button>
+          <button class="ghost-button" data-action="discard-unsaved-changes" type="button">${escapeHtml(options.discardLabel || "Не сохранять")}</button>
           <button class="icon-button form-cancel-button" data-action="cancel-unsaved-changes" type="button" title="Отмена" aria-label="Отмена">×</button>
         </footer>
       </section>
@@ -55641,11 +55717,11 @@ MAX - https://bizvmax.ru/zifra_plus
     });
   }
 
-  function switchProgramTab(tabId) {
+  function switchProgramTab(tabId, modal = document.querySelector(".program-modal")) {
     const target = String(tabId || "").trim();
-    const modal = document.querySelector(".program-modal");
     if (!modal || !target) return;
-    state.programCardTab = target;
+    const preview = modal.closest("[data-student-program-view]");
+    if (!preview) state.programCardTab = target;
     modal.querySelectorAll("[data-action='switch-program-tab']").forEach((button) => {
       const isActive = button.dataset.programTab === target;
       button.classList.toggle("active", isActive);
@@ -55657,7 +55733,7 @@ MAX - https://bizvmax.ru/zifra_plus
       panel.classList.toggle("is-active", isActive);
       panel.hidden = !isActive;
     });
-    if (target === "site") void refreshProgramSiteLinks();
+    if (!preview && target === "site") void refreshProgramSiteLinks();
   }
 
   function updateProgramCardTitleFromInput(input) {
@@ -64238,37 +64314,63 @@ MAX - https://bizvmax.ru/zifra_plus
     backdrop.querySelector("[data-action='close-student-bulk-result']")?.focus({ preventScroll: true });
   }
 
-  async function reviewStudentBulkEmail(record, subject, message, count, signal) {
-    return showGeneratedDocumentEmailPreview({
-      recipientDescription: `${record.name || ""} · ${record.email}`, subject, message
-    }, { title: "Групповая отправка", bulkCount: count, noAttachment: true, signal });
+  async function reviewStudentBulkEmail(batch, record, messageKey, subject, message, fields, count, signal) {
+    // A manually saved letter can contain literal personal data. Only expose it as a per-recipient field.
+    fields.ТекстСлушателя = message;
+    const render = (draft) => {
+      const body = applyStudentCommunicationTemplate(draft.message, fields).trim();
+      return {
+        subject: normalizeServerEmailSubject(applyStudentCommunicationTemplate(draft.subject, fields)),
+        message: messageKey === "portalAccessMessage" ? syncStudentPortalEndDateLine(body, record) : body
+      };
+    };
+    if (!batch.approved) {
+      const index = studentCommunicationMessages.findIndex(item => item.key === messageKey);
+      const template = !record[messageKey] && index >= 0
+        ? normalizeCommunicationTemplates(state.data.dictionaries.communicationTemplates)[index] : "";
+      const reviewTemplate = { subject, message: template || "{ТекстСлушателя}", render };
+      const letter = await showGeneratedDocumentEmailPreview({
+        recipientDescription: `${record.name || ""} · ${record.email}`, subject, message, reviewTemplate
+      }, { title: "Групповая отправка", bulkCount: count, noAttachment: true, signal });
+      if (!letter || letter.skipEmail) return null;
+      batch.approved = true;
+      batch.changes = letter.templateChanges || {};
+      return letter;
+    }
+    const changes = batch.changes;
+    if (!changes.subject && !changes.message) return { subject, message };
+    const edited = render({ subject: changes.subject || subject, message: changes.message || "{ТекстСлушателя}" });
+    return { subject: changes.subject ? edited.subject : subject, message: changes.message ? edited.message : message };
   }
 
   async function runStudentBulkMessage(records, messageKey, updateProgress, signal = null) {
-    let approved = false;
+    const batch = {};
     const mailBatchId = records.length > 1 ? createMailBatchId() : "";
     const definition = studentCommunicationMessages.find((item) => item.key === messageKey);
     const result = { success: 0, skipped: 0, failed: 0, details: [] };
     for (let index = 0; index < records.length; index += 1) {
       const record = records[index];
       updateProgress(index, `Отправка: ${record.name || record.id}`);
-      const generated = generateStudentCommunicationMessages(record);
+      const fields = {};
+      const generated = generateStudentCommunicationMessages(record, fields);
       const sourceMessage = record[messageKey] || generated[messageKey] || "";
       const message = String(
         messageKey === "portalAccessMessage"
           ? syncStudentPortalEndDateLine(sourceMessage, record)
           : sourceMessage
       ).trim();
-      let letter = { subject: `Учебный центр: ${definition?.label || "Сообщение"}`, message };
+      const subject = `Учебный центр: ${definition?.label || "Сообщение"}`;
       if (!message || !isWebinarEmail(String(record.email || "").trim())) {
         result.skipped += 1;
         result.details.push({ tone: "warning", name: record.name, message: "Проверьте Email и текст сообщения." });
         continue;
       }
-      if (!approved) {
-        letter = await reviewStudentBulkEmail(record, letter.subject, message, records.length, signal);
-        if (!letter || letter.skipEmail) return { ...result, cancelled: true };
-        approved = true;
+      const letter = await reviewStudentBulkEmail(batch, record, messageKey, subject, message, fields, records.length, signal);
+      if (!letter) return { ...result, cancelled: true };
+      if (!letter.subject || !letter.message) {
+        result.skipped += 1;
+        result.details.push({ tone: "warning", name: record.name, message: "После подстановки полей тема или текст письма пусты." });
+        continue;
       }
       if (signal?.aborted) { result.cancelled = true; break; }
       const sent = await sendServerEmail({
@@ -64478,7 +64580,7 @@ MAX - https://bizvmax.ru/zifra_plus
   }
 
   async function runStudentBulkPortalAccess(records, eventDate, updateProgress, signal = null) {
-    let approved = false;
+    const batch = {};
     const mailBatchId = records.length > 1 ? createMailBatchId() : "";
     const result = { success: 0, skipped: 0, failed: 0, details: [] };
     const subject = getSdoSettingValue("portalAccessEmailSubject").trim()
@@ -64506,17 +64608,19 @@ MAX - https://bizvmax.ru/zifra_plus
           password: String(source.password || "").trim() || createPortalPassword(),
           portalAccessMessage: ""
         };
-        const message = String(generateStudentCommunicationMessages(record).portalAccessMessage || "").trim();
+        const fields = {};
+        const message = String(generateStudentCommunicationMessages(record, fields).portalAccessMessage || "").trim();
         if (!message) {
           result.skipped += 1;
           result.details.push({ tone: "warning", name: source.name, message: "Не удалось сформировать сообщение о доступе к порталу." });
           continue;
         }
-        let letter = { subject, message };
-        if (!approved) {
-          letter = await reviewStudentBulkEmail(record, subject, message, records.length, signal);
-          if (!letter || letter.skipEmail) return { ...result, cancelled: true };
-          approved = true;
+        const letter = await reviewStudentBulkEmail(batch, record, "portalAccessMessage", subject, message, fields, records.length, signal);
+        if (!letter) return { ...result, cancelled: true };
+        if (!letter.subject || !letter.message) {
+          result.skipped += 1;
+          result.details.push({ tone: "warning", name: record.name, message: "После подстановки полей тема или текст письма пусты." });
+          continue;
         }
         if (signal?.aborted) { result.cancelled = true; break; }
         const sent = await sendServerEmail({
@@ -64593,6 +64697,8 @@ MAX - https://bizvmax.ru/zifra_plus
     }
     const mailBatchId = records.length > 1 ? createMailBatchId() : "";
     const previewOrderOnly = isGroupOrder && records.length > 1;
+    // Keep only the edited source templates for this operation, never rendered personal data.
+    const bulkEmailChanges = {};
     let sampleApproved = false;
     let progress = 0;
 
@@ -64681,6 +64787,7 @@ MAX - https://bizvmax.ru/zifra_plus
             quietEmail: true, mailBatchId,
             skipPreview: sampleApproved,
             bulkReview,
+            bulkEmailChanges,
             skipOpenAfterGeneration: true,
             signal
           }
@@ -75016,6 +75123,74 @@ MAX - https://bizvmax.ru/zifra_plus
     openExternalUrl(getTelegramAppUrl(url) || getWhatsAppAppUrl(url) || url.href);
   }
 
+  function viewStudentProgram(opener) {
+    if (!canAccessView("programs")) return;
+    const studentForm = opener.closest("form");
+    const name = studentForm?.elements.program?.value;
+    const program = name && getStudentContextProgram({ program: name });
+    if (!program) {
+      alert("Выберите образовательную программу из реестра.");
+      studentForm?.elements.program?.focus();
+      return;
+    }
+    // Render a separate, read-only view. Keep the student form, its draft and its lock intact.
+    const template = document.createElement("template");
+    template.innerHTML = renderProgramModal(program).trim();
+    const backdrop = template.content.firstElementChild;
+    backdrop.removeAttribute("data-action");
+    backdrop.dataset.studentProgramView = "";
+    const modal = backdrop.querySelector(".program-modal");
+    const form = modal.querySelector("form");
+    form.removeAttribute("id");
+    form.removeAttribute("data-config");
+    form.addEventListener("submit", event => event.preventDefault());
+    form.querySelector(".modal-head").innerHTML = `
+      <div class="program-modal-title"><p class="eyebrow">Просмотр программы</p><h2>${escapeHtml(program.name)}</h2></div>
+      <button class="icon-button form-cancel-button" type="button" data-close-program-view aria-label="Закрыть" title="Закрыть">×</button>`;
+    form.querySelectorAll("input, textarea").forEach(control => {
+      if (["checkbox", "radio", "file", "range", "color"].includes(control.type)) control.disabled = true;
+      else control.readOnly = true;
+    });
+    form.querySelectorAll("select, button:not([data-program-tab], [data-close-program-view], [data-preview-program-email])")
+      .forEach(control => { control.disabled = true; });
+    form.querySelectorAll("[contenteditable]").forEach(control => { control.contentEditable = "false"; });
+    form.querySelectorAll("[draggable]").forEach(control => { control.draggable = false; });
+    form.querySelectorAll("[data-program-tab]").forEach(tab => {
+      tab.addEventListener("click", () => switchProgramTab(tab.dataset.programTab, modal));
+    });
+    form.querySelector("[data-preview-program-email]")?.addEventListener("click", () => previewProgramEmail(form));
+    const close = form.querySelector("[data-close-program-view]");
+    backdrop.closeProgramView = () => {
+      backdrop.remove();
+      opener.focus({ preventScroll: true });
+    };
+    close.addEventListener("click", backdrop.closeProgramView);
+    backdrop.addEventListener("keydown", event => {
+      if (event.target.matches("[data-program-tab]") && ["ArrowRight", "ArrowLeft"].includes(event.key)) {
+        event.preventDefault();
+        const tabs = [...form.querySelectorAll("[data-program-tab]")];
+        const offset = event.key === "ArrowRight" ? 1 : -1;
+        const next = tabs[(tabs.indexOf(event.target) + offset + tabs.length) % tabs.length];
+        next.click();
+        next.focus();
+      }
+      if (event.key !== "Tab") return;
+      const controls = [...form.querySelectorAll("button, input, textarea, a[href], [tabindex]")]
+        .filter(control => !control.disabled && control.tabIndex >= 0 && control.getClientRects().length);
+      const last = controls.at(-1);
+      if (event.shiftKey && event.target === close || !event.shiftKey && event.target === last) {
+        event.preventDefault();
+        (event.shiftKey ? last : close)?.focus();
+      }
+    });
+    backdrop.addEventListener("click", event => {
+      if (event.target === backdrop) backdrop.closeProgramView();
+    });
+    document.body.appendChild(backdrop);
+    switchProgramTab("main", modal);
+    close.focus({ preventScroll: true });
+  }
+
   function openStudentProgramPromo() {
     const input = document.querySelector("[name='program']");
     const program = findProgramByName(input?.value || "");
@@ -77398,8 +77573,16 @@ MAX - https://bizvmax.ru/zifra_plus
     }
     const title = String(options.title || "Документ").trim() || "Документ";
     const fileName = String(options.fileName || "документ").trim() || "документ";
-    let subject = String(emailRequest?.subject || "");
-    let message = String(emailRequest?.message || "");
+    const reviewTemplate = emailRequest.reviewTemplate;
+    const draft = emailRequest.templateDraft || reviewTemplate || emailRequest;
+    let subject = String(draft.subject || "");
+    let message = String(draft.message || "");
+    const templateHint = options.bulkCount
+      ? options.noAttachment
+        ? "Правки применятся ко всей группе. Оставьте поля в фигурных скобках для подстановки данных каждого слушателя."
+        : "Правки применятся ко всей группе. Оставьте поля вида #ФИО# или [ФИО] для подстановки данных каждого слушателя."
+      : reviewTemplate ? "Сохраните поля подстановки. Перед отправкой можно записать изменённый текст в программу."
+        : "Изменения применяются только к текущему письму и не меняют шаблон документа.";
     const recipientDescription = String(emailRequest?.recipientDescription || "").trim();
     const previouslyFocused = document.activeElement instanceof HTMLElement
       ? document.activeElement
@@ -77443,7 +77626,7 @@ MAX - https://bizvmax.ru/zifra_plus
                 <span>Текст сообщения</span>
                 <textarea data-generated-document-email-message-input spellcheck="true">${escapeHtml(message)}</textarea>
               </label>
-              <small>Изменения применяются только к текущему письму и не меняют шаблон документа.</small>
+              <small>${escapeHtml(templateHint)}</small>
             </div>
             <div class="generated-document-email-frame-shell">
               <iframe
@@ -77456,9 +77639,9 @@ MAX - https://bizvmax.ru/zifra_plus
             </div>
           </div>
           <footer class="modal-actions generated-document-email-actions">
-            <small>${options.orderSample ? "Проверьте образец письма. После подтверждения АИС сформирует приказ с полным списком." : options.bulkCount ? `Выбрано: ${options.bulkCount}. Проверьте образец. Правки относятся только к этому письму. Для остальных текст формируется отдельно.` : "«Продолжить» — сохранить документ и отправить письмо. «Пропустить» — сохранить документ без отправки."}</small>
+            <small>${options.orderSample ? "Проверьте образец письма. После подтверждения АИС сформирует приказ с полным списком." : options.bulkCount ? `Выбрано: ${options.bulkCount}. Правки темы и текста применятся ко всей группе. Данные подставляются отдельно для каждого слушателя.` : "«Продолжить» — сохранить документ и отправить письмо. «Пропустить» — сохранить документ без отправки."}</small>
             ${options.canReturnToDocument ? '<button class="ghost-button" data-action="back-generated-document-email-preview" type="button" title="Вернуться к документу; правки письма сохранятся">← К предпросмотру документа</button>' : ""}
-            <button class="ghost-button" data-action="edit-generated-document-email" type="button" ${options.orderSample ? "hidden" : ""}>Редактировать</button>
+            <button class="ghost-button" data-action="edit-generated-document-email" type="button">Редактировать</button>
             <button class="primary-button" data-action="apply-generated-document-email" type="button" hidden>Применить изменения</button>
             ${options.bulkCount ? '<button class="ghost-button" data-action="cancel-generated-document-email-preview" type="button">Отменить рассылку</button>' : '<button class="ghost-button" data-action="skip-generated-document-email-preview" type="button" title="Продолжить сохранение документа без отправки письма">Пропустить</button>'}
             <button class="primary-button" data-action="confirm-generated-document-email-preview" type="button">${options.bulkCount ? "Отправить всем" : "Продолжить"}</button>
@@ -77471,6 +77654,12 @@ MAX - https://bizvmax.ru/zifra_plus
       let previewRefreshTimer = 0;
       let emailEditorDirty = false;
       let emailClosePending = false;
+      let emailConfirmPending = false;
+      if (options.previewOnly) {
+        backdrop.querySelector(".generated-document-email-actions").innerHTML = `
+          <small>Пример с условными данными. Письмо не отправляется.</small>
+          <button class="ghost-button" data-action="cancel-generated-document-email-preview" type="button">Закрыть</button>`;
+      }
       const frame = backdrop.querySelector("[data-generated-document-email-frame]");
       const workspace = backdrop.querySelector("[data-generated-document-email-workspace]");
       const editor = backdrop.querySelector("[data-generated-document-email-editor]");
@@ -77480,9 +77669,13 @@ MAX - https://bizvmax.ru/zifra_plus
       const formatDisplay = backdrop.querySelector("[data-generated-document-email-format]");
       const editButton = backdrop.querySelector("[data-action='edit-generated-document-email']");
       const applyButton = backdrop.querySelector("[data-action='apply-generated-document-email']");
+      const readDraft = () => ({
+        subject: String(subjectInput?.value ?? subject).trim(),
+        message: String(messageInput?.value ?? message).trim()
+      });
+      const renderDraft = (value) => reviewTemplate ? reviewTemplate.render(value) : value;
       const refreshPreview = () => {
-        const nextSubject = String(subjectInput?.value || "").trim();
-        const nextMessage = String(messageInput?.value || "").trim();
+        const { subject: nextSubject, message: nextMessage } = renderDraft(readDraft());
         if (subjectDisplay) subjectDisplay.textContent = nextSubject || "Без темы";
         if (formatDisplay) formatDisplay.textContent = documentEmailMessageContainsHtml(nextMessage)
           ? "HTML"
@@ -77494,8 +77687,10 @@ MAX - https://bizvmax.ru/zifra_plus
         previewRefreshTimer = window.setTimeout(refreshPreview, 180);
       };
       const readEditedEmailRequest = () => {
-        const nextSubject = normalizeServerEmailSubject(subjectInput ? subjectInput.value : subject);
-        const nextMessage = String(messageInput ? messageInput.value : message).trim();
+        const edited = readDraft();
+        const rendered = renderDraft(edited);
+        const nextSubject = normalizeServerEmailSubject(rendered.subject);
+        const nextMessage = String(rendered.message || "").trim();
         if (!nextSubject) {
           alert("Укажите тему письма.");
           subjectInput?.focus({ preventScroll: true });
@@ -77506,22 +77701,28 @@ MAX - https://bizvmax.ru/zifra_plus
           messageInput?.focus({ preventScroll: true });
           return null;
         }
-        subject = nextSubject;
-        message = nextMessage;
+        subject = reviewTemplate ? edited.subject : nextSubject;
+        message = reviewTemplate ? edited.message : nextMessage;
         emailEditorDirty = false;
         if (subjectInput) subjectInput.value = subject;
         if (messageInput) messageInput.value = message;
         refreshPreview();
+        if (reviewTemplate) {
+          const templateChanges = {};
+          for (const key of ["subject", "message"]) {
+            const original = String(reviewTemplate[key] || "").replace(/\r\n?/g, "\n").trim();
+            if (edited[key] !== original) templateChanges[key] = edited[key];
+          }
+          return { ...emailRequest, subject: nextSubject, message: nextMessage, templateChanges };
+        }
         return { ...emailRequest, subject, message };
       };
       const setEditing = (editing) => {
         workspace?.classList.toggle("is-editing", editing);
         if (editor) editor.hidden = !editing;
-        if (editButton) editButton.hidden = editing || Boolean(options.orderSample);
+        if (editButton) editButton.hidden = editing;
         if (applyButton) applyButton.hidden = !editing;
-        if (editing) {
-          window.setTimeout(() => messageInput?.focus({ preventScroll: true }), 0);
-        }
+        if (editing) messageInput?.focus({ preventScroll: true });
       };
       refreshPreview();
       const trapFocus = (event) => {
@@ -77561,7 +77762,7 @@ MAX - https://bizvmax.ru/zifra_plus
         return true;
       };
       const requestCloseEmailPreview = async () => {
-        if (settled || emailClosePending) return false;
+        if (settled || emailClosePending || emailConfirmPending) return false;
         if (emailEditorDirty) {
           emailClosePending = true;
           const decision = await chooseUnsavedChangesAction({
@@ -77600,8 +77801,12 @@ MAX - https://bizvmax.ru/zifra_plus
             backToDocument: true,
             emailRequest: {
               ...emailRequest,
-              subject: subjectInput ? subjectInput.value : subject,
-              message: messageInput ? messageInput.value : message
+              ...(reviewTemplate ? { templateDraft: {
+                subject: subjectInput.value, message: messageInput.value
+              } } : {
+                subject: subjectInput ? subjectInput.value : subject,
+                message: messageInput ? messageInput.value : message
+              })
             },
             editing: workspace?.classList.contains("is-editing") === true
           });
@@ -77609,16 +77814,41 @@ MAX - https://bizvmax.ru/zifra_plus
       backdrop.querySelector("[data-action='skip-generated-document-email-preview']")
         ?.addEventListener("click", () => finish({ skipEmail: true }));
       backdrop.querySelector("[data-action='confirm-generated-document-email-preview']")
-        ?.addEventListener("click", () => {
+        ?.addEventListener("click", async () => {
+          if (settled || emailConfirmPending || emailClosePending || !countdown.check()) return;
           const reviewedEmailRequest = readEditedEmailRequest();
-          if (reviewedEmailRequest) finish(reviewedEmailRequest);
+          if (!reviewedEmailRequest) return;
+          const program = reviewTemplate?.program;
+          const changedMessage = reviewedEmailRequest.templateChanges?.message;
+          if (program && changedMessage) {
+            emailConfirmPending = true;
+            try {
+              const decision = await chooseUnsavedChangesAction({
+                eyebrow: "Отправка по почте",
+                title: "Сохранить текст письма в программе?",
+                message: `Обновить шаблон в программе «${program.name}» для следующих отправок? Сохранятся текст и поля подстановки. Тема останется прежней.`,
+                discardLabel: "Только для этой отправки"
+              });
+              if (settled || decision === "cancel" || !countdown.check()) return;
+              if (decision === "save") {
+                backdrop.inert = true;
+                await saveStudentProgramMessage(program.id, "emailMessageTemplate", changedMessage, program.baseline);
+              }
+            } catch (error) {
+              alert(`Не удалось сохранить текст в программе. ${error.message}`);
+              return;
+            } finally {
+              backdrop.inert = false;
+              emailConfirmPending = false;
+            }
+          }
+          finish(reviewedEmailRequest);
         });
       document.body.appendChild(backdrop);
       if (options.editing) setEditing(true);
-      requestAnimationFrame(() => {
-        if (options.editing) messageInput?.focus({ preventScroll: true });
-        else backdrop.querySelector(options.bulkCount ? "[data-action='cancel-generated-document-email-preview']" : "[data-action='confirm-generated-document-email-preview']")?.focus({ preventScroll: true });
-      });
+      else backdrop.querySelector(options.bulkCount || options.previewOnly
+        ? "[data-action='cancel-generated-document-email-preview']"
+        : "[data-action='confirm-generated-document-email-preview']")?.focus({ preventScroll: true });
       if (options.signal?.aborted) abortEmailPreview();
     });
   }
@@ -77664,15 +77894,16 @@ MAX - https://bizvmax.ru/zifra_plus
       ...sourceValues,
       ...fieldValues
     };
-    const subject = normalizeServerEmailSubject(applyDocumentEmailTemplateMarkers(
-      documentTemplate.emailSubjectTemplate,
-      values
-    ));
     const programMessageTemplate = getProgramEducationEmailMessageTemplate(documentTemplate, record);
-    const message = applyDocumentEmailTemplateMarkers(
-      programMessageTemplate || documentTemplate.emailMessageTemplate,
-      values
-    ).trim();
+    const templates = {
+      subject: options.bulkEmailChanges?.subject ?? documentTemplate.emailSubjectTemplate ?? "",
+      message: options.bulkEmailChanges?.message ?? (programMessageTemplate || documentTemplate.emailMessageTemplate || "")
+    };
+    const render = (draft) => ({
+      subject: normalizeServerEmailSubject(applyDocumentEmailTemplateMarkers(draft.subject, values)),
+      message: applyDocumentEmailTemplateMarkers(draft.message, values).trim()
+    });
+    const { subject, message } = render(templates);
     const { sendToSystemMailbox, recipient } = resolveServerEmailRecipient(
       isProtocol ? (chairRecipient?.email || "") : String(record.email || "").trim(),
       null,
@@ -77701,13 +77932,21 @@ MAX - https://bizvmax.ru/zifra_plus
     if (!options.skipConfirmation && !confirm(`Сформировать документ «${documentTemplate.title}» и отправить его по почте?\n\nПолучатель: ${recipientDescription}.`)) {
       return false;
     }
-    return {
-      recipientMode,
-      recipient,
-      subject,
-      message,
-      recipientDescription
-    };
+    const request = { recipientMode, recipient, subject, message, recipientDescription };
+    if (options.editTemplate) {
+      const education = documentTemplate.documentKind === "education" && recipientMode === "student";
+      const program = education && canAccessView("programs") && !isDatabaseDemoMode()
+        ? getStudentContextProgram({ program: record.program }) : null;
+      if (options.bulkEmailChanges || program) {
+        request.reviewTemplate = {
+          ...templates, render,
+          program: program?.id ? {
+            id: program.id, name: program.name, baseline: String(program.emailMessageTemplate || "")
+          } : null
+        };
+      }
+    }
+    return request;
   }
 
   async function loadStudentProtocolEmailTemplate(documentTemplate) {
@@ -77834,7 +78073,11 @@ MAX - https://bizvmax.ru/zifra_plus
         record,
         fieldValues,
         sourceValues,
-        { skipConfirmation: options.skipEmailConfirmation === true || previewEnabled }
+        {
+          skipConfirmation: options.skipEmailConfirmation === true || previewEnabled,
+          editTemplate: previewEnabled,
+          bulkEmailChanges: options.bulkEmailChanges
+        }
       );
       if (emailRequest === false || (bulkReview?.expectsEmail && !emailRequest)) return;
       const reviewTitle = bulkReview ? `Образец · ${bulkReview.name} · Выбрано: ${bulkReview.count} · ${documentTemplate.title}` : documentTemplate.title;
@@ -77919,6 +78162,9 @@ MAX - https://bizvmax.ru/zifra_plus
             emailRequest = null;
           } else {
             emailRequest = reviewedEmailRequest;
+            if (bulkReview && options.bulkEmailChanges) {
+              Object.assign(options.bulkEmailChanges, reviewedEmailRequest.templateChanges);
+            }
           }
           break;
         }

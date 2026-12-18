@@ -74,6 +74,7 @@ function fixture() {
     awaitDocumentGenerationStage: async (_id, operation) => operation(),
     isChecked: Boolean, normalizeDocumentGenerationFormat: () => "pdf",
     normalizeDocumentEmailDeliveryMode: () => "student",
+    studentCabinetProgramAllowed: () => false,
     getStudentAttestationDocumentUnavailableReason: () => "",
     prepareStudentAttestationDocumentRecord: (record) => record,
     loadStudentProtocolEmailTemplate: async (template) => template,

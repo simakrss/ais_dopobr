@@ -23,7 +23,7 @@ function applySharedApplicationState(payload){state.data=JSON.parse(JSON.stringi
 function addAudit(){calls.push("audit");} function persist(){calls.push("persist");sharedStateDirty=true;sharedStateChangeGeneration++;}
 async function flushSharedApplicationStateThroughGeneration(){flushCount++;if(saveFailure&&sharedStateDirty)return false;if(sharedStateDirty)server=JSON.parse(JSON.stringify(state.data));sharedStateDirty=false;return true;}
 `;
-const saving = ["resolveStudentProgramPromo", "getStudentProgramPromoField", "saveStudentProgramPromoMessage"].map(extract).join("\n");
+const saving = ["resolveStudentProgramPromo", "getStudentProgramPromoField", "saveStudentProgramMessage"].map(extract).join("\n");
 function harness() {
   const c = vm.createContext({window:{setInterval:()=>1,clearInterval:()=>{}},console});
   vm.runInContext(setup + saving, c); return c;
@@ -47,7 +47,7 @@ async function tests() {
   const draft = JSON.stringify(c.state.modal);
   const first = c.server.collections.programs[0].promoMessage1;
   c.server.collections.programs[0].price=7000;
-  await c.saveStudentProgramPromoMessage("p","promoMessage1","Правка\nhttps://example.test/new",first);
+  await c.saveStudentProgramMessage("p","promoMessage1","Правка\nhttps://example.test/new",first);
   assert.equal(c.server.collections.programs[0].promoMessage1,"Правка\nhttps://example.test/new");
   assert.equal(c.server.collections.programs[0].price,7000,"Concurrent unrelated program changes survive");
   assert.equal(c.server.collections.programs[0].promoMessage2,"Второй текст");
@@ -56,28 +56,36 @@ async function tests() {
   assert.equal(JSON.stringify(c.state.modal),draft,"Listener draft is untouched");
   assert.deepEqual(Array.from(c.calls),["acquire","renew","audit","persist","release"]);
   c=harness();
-  await c.saveStudentProgramPromoMessage("p","promoMessage2","","Второй текст");
+  const sourceMail = "<p>#ФИО#, ваш документ от [Дата выдачи]</p>";
+  await c.saveStudentProgramMessage("p", "emailMessageTemplate", sourceMail, "");
+  assert.equal(c.server.collections.programs[0].emailMessageTemplate, sourceMail);
+  assert.equal(c.server.collections.programs[0].emailMessageTemplateTouched, true);
+  assert.equal(c.activeRecordLock.key, "students:s");
+  await assert.rejects(c.saveStudentProgramMessage("p", "emailMessageTemplate", "другой текст", ""), /уже изменено/);
+  assert.equal(c.server.collections.programs[0].emailMessageTemplate, sourceMail);
+  c=harness();
+  await c.saveStudentProgramMessage("p","promoMessage2","","Второй текст");
   assert.equal(c.server.collections.programs[0].promoMessage2,"");
   assert.equal(c.server.collections.programs[0].promoMessage2Touched,true,"Cleared text must export to XLSB");
   assert.equal(c.server.collections.programs[0].promoMessage1,first);
   for(const [flag,pattern] of [["denied",/недоступно/],["demo",/недоступно/],["locked",/занята/],["readFailure",/Нет связи/],["race",/другая запись/]]) {
     c=harness();c[flag]=true;
-    await assert.rejects(c.saveStudentProgramPromoMessage("p","promoMessage1","Правка",first),pattern);
+    await assert.rejects(c.saveStudentProgramMessage("p","promoMessage1","Правка",first),pattern);
     assert.equal(c.calls.includes("persist"),false,flag+" must not mutate program");
     assert.equal(c.server.collections.programs[0].promoMessage1,first);
   }
   c=harness();c.server.collections.programs[0].promoMessage1="Чужая правка";
-  await assert.rejects(c.saveStudentProgramPromoMessage("p","promoMessage1","Моя правка",first),/уже изменено/);
+  await assert.rejects(c.saveStudentProgramMessage("p","promoMessage1","Моя правка",first),/уже изменено/);
   assert.equal(c.server.collections.programs[0].promoMessage1,"Чужая правка");
   assert.equal(c.calls.includes("persist"),false);
   assert.equal(c.calls.at(-1),"release");
   c=harness();c.saveFailure=true;
-  await assert.rejects(c.saveStudentProgramPromoMessage("p","promoMessage1","Правка",first),/не подтверждено/);
+  await assert.rejects(c.saveStudentProgramMessage("p","promoMessage1","Правка",first),/не подтверждено/);
   assert.equal(c.server.collections.programs[0].promoMessage1,first);
   assert.equal(c.state.data.collections.programs[0].promoMessage1,"Правка","Failed save retains recovery draft");
   assert.equal(c.calls.at(-1),"release");
   c=harness();c.server.collections.programs[0].promoMessage1="Уже сохранено";
-  await c.saveStudentProgramPromoMessage("p","promoMessage1","Уже сохранено",first);
+  await c.saveStudentProgramMessage("p","promoMessage1","Уже сохранено",first);
   assert.equal(c.server.collections.programs[0].promoMessage1,"Уже сохранено","Retry after unknown result is idempotent");
   assert.match(extract("closeTopmostWindowByEscape"),/closeStudentProgramPromoDialog/);
   assert.match(source,/promoDialog.closeStudentProgramPromoDialog\?\.\(\);\n\s+restoreCancelledAisHistoryNavigation/);
