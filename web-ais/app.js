@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.701",
+    version: "1.7.702",
     releasedAt: "2026-12-18"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.702",
+      releasedAt: "2026-12-18",
+      changes: ["Если оба промосообщения пусты, в меню заявок и слушателей можно открыть текст ближайшего более короткого варианта программы.", "В сообщение для диалога по заявке добавлена подпись."]
+    },
     {
       version: "1.7.701",
       releasedAt: "2026-12-18",
@@ -23397,7 +23402,11 @@ MAX - https://bizvmax.ru/zifra_plus
 
 Пока мы не видим подтверждения оплаты. Подскажите, пожалуйста, когда вам будет удобно оплатить обучение?${paymentUrl ? `\n\nОплатить заказ можно без входа в аккаунт (ссылка действует 7 дней)\n${paymentUrl}` : ""}
 
-Если остались вопросы о программе или нужна помощь с оплатой, напишите нам — с удовольствием поможем!` };
+Если остались вопросы о программе или нужна помощь с оплатой, напишите нам — с удовольствием поможем!
+
+С уважением,
+Симак Роман Сергеевич
+Цифровизация Плюс` };
   }
 
   function openApplicationDialogue(row, program, opener) {
@@ -45054,9 +45063,40 @@ MAX - https://bizvmax.ru/zifra_plus
     return String(program?.type || "").trim().toUpperCase() === "ПРО" ? program : null;
   }
 
+  function resolveStudentProgramPromo(program, programs = state.data.collections.programs || []) {
+    const supported = item => ["ПРО", "ППП", "КПК", "ДОП"].includes(String(item?.type || "").trim().toUpperCase());
+    const message = item => [item.promoMessage1, item.promoMessage2]
+      .map(value => String(value || "")).find(value => value.trim()) || "";
+    if (!supported(program)) return null;
+    const own = message(program);
+    if (own) return { source: program, text: own };
+    const duration = item => {
+      const match = /(\d+(?:[.,]\d+)?)\s*(?:ч|час|часа|часов)\.?\s*\)?\s*$/iu.exec(item.name || "");
+      return Number(String(item.hours || match?.[1] || "").trim().replace(",", "."));
+    };
+    const normalize = value => String(value || "").trim().toLowerCase().replace(/ё/g, "е").replace(/\s+/g, " ");
+    const title = item => normalize(item.name)
+      .replace(/\s*(?:\(\s*(?:сертиф(?:икат)?\.?\s*)?|[–—-]\s*|\s+)\d+(?:[.,]\d+)?\s*(?:ч|час|часа|часов)\.?\s*\)?$/iu, "").trim();
+    const hours = duration(program);
+    if (!Number.isFinite(hours) || hours <= 0) return null;
+    const name = title(program);
+    const short = normalize(program.shortName);
+    const landing = String(program.landingCode || "").trim();
+    const candidates = [];
+    for (const item of programs) {
+      if (!supported(item)) continue;
+      const length = duration(item);
+      if (!(length > 0 && length < hours)) continue;
+      const sameLanding = Boolean(landing && landing === String(item.landingCode || "").trim());
+      if (!(name && name === title(item)) && !(sameLanding && short && short === normalize(item.shortName))) continue;
+      const text = message(item);
+      if (text) candidates.push({ source: item, text, length, sameLanding, sameType: item.type === program.type });
+    }
+    return candidates.sort((a, b) => b.length - a.length || b.sameLanding - a.sameLanding || b.sameType - a.sameType)[0] || null;
+  }
+
   function getStudentProgramPromoMessage(program) {
-    if (!["ПРО", "ППП", "КПК", "ДОП"].includes(String(program?.type || "").trim().toUpperCase())) return "";
-    return [program.promoMessage1, program.promoMessage2].map((value) => String(value || "")).find((value) => value.trim()) || "";
+    return resolveStudentProgramPromo(program)?.text || "";
   }
 
   function getStudentTableGroups(rows) {
@@ -45133,6 +45173,8 @@ MAX - https://bizvmax.ru/zifra_plus
 
   function openStudentProgramPromoDialog(program, opener = null) {
     if (document.querySelector("[data-student-program-promo-dialog]")) return;
+    const promo = resolveStudentProgramPromo(program);
+    const borrowed = promo && promo.source !== program;
     const field = getStudentProgramPromoField(program);
     let baseline = String(program[field] || "");
     let busy = false;
@@ -45144,7 +45186,8 @@ MAX - https://bizvmax.ru/zifra_plus
     backdrop.innerHTML = `<section class="modal custom-record-email-dialog student-program-promo-dialog" role="dialog" aria-modal="true" aria-labelledby="studentProgramPromoTitle">
       <header class="modal-head custom-record-email-head"><div><p class="eyebrow">Программа</p><h2 id="studentProgramPromoTitle">Промосообщение</h2><p>${escapeHtml(program.name || "")}</p></div><button class="icon-button" type="button" data-promo-close aria-label="Закрыть">×</button></header>
       <form class="custom-record-email-form"><div class="custom-record-email-body">
-        ${renderProgramPromoMessageEditor({ key: field, label: field === "promoMessage1" ? "Промосообщение 1" : "Промосообщение 2 (первое пустое)" }, program)}
+        ${borrowed ? `<p class="muted" data-promo-source>Текст из программы «${escapeHtml(promo.source.name)}» (${promo.length} ч). Перед копированием проверьте условия. Сохранение изменит только выбранную программу.</p>` : ""}
+        ${renderProgramPromoMessageEditor({ key: field, label: field === "promoMessage1" ? "Промосообщение 1" : "Промосообщение 2 (первое пустое)" }, borrowed ? { [field]: promo.text } : program)}
         <p class="muted">«Сохранить в программе» обновляет это промосообщение для всех слушателей программы. Копирование не сохраняет изменения.${canSave ? "" : " Сохранение программы недоступно; можно отредактировать и скопировать текст."}</p>
       </div><footer class="custom-record-email-footer"><span data-promo-status role="status" aria-live="polite"></span><button class="ghost-button" type="button" data-promo-copy>Копировать</button><button class="primary-button" type="submit" ${canSave ? "" : "disabled"}>Сохранить в программе</button><button class="icon-button" type="button" data-promo-close aria-label="Закрыть">×</button></footer></form>
     </section>`;
@@ -45170,6 +45213,7 @@ MAX - https://bizvmax.ru/zifra_plus
       try {
         baseline = await saveStudentProgramPromoMessage(program.id, field, value(), baseline);
         savedEditorValue = baseline;
+        backdrop.querySelector("[data-promo-source]")?.remove();
         status.textContent = "Промосообщение сохранено в программе.";
         return true;
       } catch (error) { status.textContent = error.message; return false; }
@@ -45212,12 +45256,15 @@ MAX - https://bizvmax.ru/zifra_plus
 
   function getStudentProgramMenuActions(program) {
     if (!program) return [];
+    const promo = resolveStudentProgramPromo(program);
     const type = String(program.type || "").trim().toUpperCase();
     return [
       ...(["ПРО", "ППП", "КПК", "ДОП"].includes(type) ? [{
         action: "copy-promo", label: "Копировать промосообщение",
-        disabled: !getStudentProgramPromoMessage(program),
-        title: getStudentProgramPromoMessage(program) ? "Открыть промосообщение для редактирования, сохранения и копирования" : "В программе не заполнены промосообщения"
+        disabled: !promo,
+        title: !promo ? "Нет промосообщения у этой программы и её более коротких вариантов"
+          : promo.source === program ? "Открыть промосообщение для редактирования, сохранения и копирования"
+          : `Открыть текст из программы «${promo.source.name}» (${promo.length} ч)`
       }] : []),
       { action: "open-program", label: "Перейти к программе", disabled: !canAccessView("programs"), title: canAccessView("programs") ? "Открыть карточку программы в АИС" : "Нет доступа к разделу «Программы»" },
       ...(type === "ПРО" ? [

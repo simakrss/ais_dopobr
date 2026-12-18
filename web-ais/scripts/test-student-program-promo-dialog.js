@@ -23,7 +23,7 @@ function applySharedApplicationState(payload){state.data=JSON.parse(JSON.stringi
 function addAudit(){calls.push("audit");} function persist(){calls.push("persist");sharedStateDirty=true;sharedStateChangeGeneration++;}
 async function flushSharedApplicationStateThroughGeneration(){flushCount++;if(saveFailure&&sharedStateDirty)return false;if(sharedStateDirty)server=JSON.parse(JSON.stringify(state.data));sharedStateDirty=false;return true;}
 `;
-const saving = ["getStudentProgramPromoField", "saveStudentProgramPromoMessage"].map(extract).join("\n");
+const saving = ["resolveStudentProgramPromo", "getStudentProgramPromoField", "saveStudentProgramPromoMessage"].map(extract).join("\n");
 function harness() {
   const c = vm.createContext({window:{setInterval:()=>1,clearInterval:()=>{}},console});
   vm.runInContext(setup + saving, c); return c;
@@ -33,6 +33,17 @@ async function tests() {
   assert.equal(c.getStudentProgramPromoField({promoMessage1:"Первое",promoMessage2:"Второе"}),"promoMessage1");
   assert.equal(c.getStudentProgramPromoField({promoMessage1:" \n",promoMessage2:"Второе"}),"promoMessage2");
   assert.equal(c.getStudentProgramPromoField({}),"promoMessage1");
+  const target = {type:"ППП",name:"Курс (600 ч)",hours:600,shortName:"Курс",landingCode:42,promoMessage1:" "};
+  const shorter = {...target,type:"ДОП",name:"Курс (сертиф. 300 ч)",hours:300,promoMessage2:"300"};
+  const nearest = {...target,name:"Курс (500 ч)",hours:500,promoMessage1:"500"};
+  const unrelated = {...nearest,name:"Другая программа (550 ч)",shortName:"Другая программа",hours:550};
+  const candidates = [unrelated, {...target,promoMessage1:"600"}, {...nearest,hours:700}, shorter];
+  assert.equal(c.resolveStudentProgramPromo(target, candidates).source, shorter);
+  assert.equal(c.resolveStudentProgramPromo(target, [...candidates, nearest]).text, "500");
+  assert.equal(c.resolveStudentProgramPromo({...target,promoMessage2:"Свой"}, candidates).text, "Свой");
+  assert.equal(c.resolveStudentProgramPromo(target, candidates.slice(0,3)), null);
+  assert.equal(c.resolveStudentProgramPromo({...target, hours:null, name:"Курс"}, candidates), null);
+  assert.equal(target.promoMessage1, " ");
   const draft = JSON.stringify(c.state.modal);
   const first = c.server.collections.programs[0].promoMessage1;
   c.server.collections.programs[0].price=7000;

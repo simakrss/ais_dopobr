@@ -210,10 +210,12 @@ for (const [name, greeting] of [
   const { text } = dialogue({ name, program: "Курс" }, null, paymentLink);
   assert.ok(text.startsWith("Здравствуйте, " + greeting + "!"));
   assert.ok(text.includes(paymentLink));
+  assert.ok(text.endsWith("\n\nС уважением,\nСимак Роман Сергеевич\nЦифровизация Плюс"));
 }
 const draft = dialogue({ program: "Курс 600 ч [2059]" });
 assert.match(draft.text, /«Курс 600 ч»/u);
 assert.doesNotMatch(draft.text, /2059/u);
+assert.ok(draft.text.endsWith("\n\nС уважением,\nСимак Роман Сергеевич\nЦифровизация Плюс"));
 assert.match(dialogue({}, { name: "Вебинар" }).text, /«Вебинар»/u);
 assert.ok(dialogue({ paid: true, program: "Курс" }).reason);
 assert.ok(dialogue({ paymentAmount: 100, program: "Курс" }).reason);
