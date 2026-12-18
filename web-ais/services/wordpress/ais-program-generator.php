@@ -239,6 +239,27 @@ function ais_pg_cancel_student_payment($data) {
     if ($order->needs_payment()) $order->update_status('cancelled', 'АИС: сумма задолженности изменилась, прежняя ссылка закрыта.');
     return array('cancelled' => $order->get_status() === 'cancelled');
 }
+// Show a switch-account action only for a valid link opened by another signed-in user.
+// WooCommerce still runs the original checkout and all payment checks for the buyer.
+function ais_pg_order_pay_account_notice($output, $tag) {
+    if ($output !== false || $tag !== 'woocommerce_checkout' || ais_pg_role() !== 'shop'
+        || !isset($_GET['pay_for_order'], $_GET['key']) || !is_string($_GET['key'])
+        || !function_exists('wc_get_order') || !is_user_logged_in()) return $output;
+    $id = (int) get_query_var('order-pay');
+    if ($id < 1 || current_user_can('pay_for_order', $id)) return $output;
+    $order = wc_get_order($id);
+    if (!$order || $order->get_type() !== 'shop_order' || !$order->get_user_id()
+        || (int) $order->get_user_id() === get_current_user_id() || !$order->needs_payment()
+        || !hash_equals((string) $order->get_order_key(), wp_unslash($_GET['key']))) return $output;
+    $logout = wp_logout_url($order->get_checkout_payment_url());
+    return '<div class="woocommerce"><div class="woocommerce-info" role="status">'
+        . '<strong>Вы вошли в другой аккаунт магазина.</strong> Для оплаты войдите в аккаунт, с которого оформлен заказ. '
+        . 'После входа откроется форма оплаты.</div>'
+        . '<p><a class="button" rel="nofollow" href="' . esc_url($logout) . '">Выйти и сменить аккаунт</a></p>'
+        . '<p>Чтобы сохранить текущий сеанс, откройте ссылку на оплату в приватном окне браузера.</p></div>';
+}
+add_filter('pre_do_shortcode_tag', 'ais_pg_order_pay_account_notice', 10, 2);
+
 add_filter('woocommerce_available_payment_gateways', function ($gateways) {
     $order_id = function_exists('get_query_var') ? (int) get_query_var('order-pay') : 0;
     $order = $order_id && function_exists('wc_get_order') ? wc_get_order($order_id) : null;

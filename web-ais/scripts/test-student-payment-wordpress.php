@@ -48,7 +48,16 @@ class YooKassaClientFactory { static function getYooKassaClient() { return new c
 }; } }; } }
 function check($value, $message) { if (!$value) throw new RuntimeException($message); }
 require dirname(__DIR__) . '/services/wordpress/ais-program-generator.php';
+function is_user_logged_in() { return $GLOBALS['viewer'] > 0; }
+function get_current_user_id() { return $GLOBALS['viewer']; }
+function get_query_var($name) { return $name === 'order-pay' ? 51 : 0; }
+function current_user_can($permission, $id) { return $GLOBALS['viewer'] === 123; }
+function wp_unslash($value) { return $value; }
+function wp_logout_url($url) { return 'https://zifra-plus.ru/wp-login.php?action=logout&redirect_to=' . rawurlencode($url); }
+function esc_url($url) { return htmlspecialchars($url); }
 class ApplicationOrderFixture extends OrderFixture {
+    function get_user_id() { return 123; }
+    function get_order_key() { return 'fixture'; }
     function get_type() { return 'shop_order'; }
     function get_billing_email() { return 'buyer@example.test'; }
     function get_items() { return [new class { function get_product_id() { return 73; } function get_total() { return 500; } }]; }
@@ -58,7 +67,22 @@ $request = ['orderId' => '51', 'productId' => '73', 'email' => 'BUYER@example.te
 check(ais_pg_application_payment_link($request)['url'] === 'https://zifra-plus.ru/checkout/order-pay/51/?key=fixture', 'Original checkout URL');
 check(is_wp_error(ais_pg_application_payment_link(['email'=>'another@example.test'] + $request)), 'Wrong customer');
 check(!ais_pg_application_payment_link(['productId'=>'1'] + $request)['payable'], 'Wrong product');
+$notice = $filters['pre_do_shortcode_tag'];
+$_GET = ['pay_for_order'=>'true', 'key'=>'fixture'];
+$viewer = 0;
+check($notice(false, 'woocommerce_checkout') === false, 'Guest receives original shop login');
+$viewer = 123;
+check($notice(false, 'woocommerce_checkout') === false, 'Owner receives original checkout');
+$viewer = 456;
+$prompt = $notice(false, 'woocommerce_checkout');
+check(str_contains($prompt, 'Выйти и сменить аккаунт') && str_contains($prompt, rawurlencode($orders[51]->get_checkout_payment_url())), 'Wrong account gets logout link back to order');
+check(!str_contains($prompt, 'buyer@example.test'), 'No identity disclosed');
+$_GET['key'] = 'incorrect';
+check($notice(false, 'woocommerce_checkout') === false, 'Invalid key keeps standard error');
+$_GET['key'] = 'fixture';
 $orders[51]->status = 'processing';
+check($notice(false, 'woocommerce_checkout') === false, 'Paid order keeps standard checkout');
+$_GET = [];
 check(!ais_pg_application_payment_link($request)['payable'], 'Already paid');
 unset($orders[51]);
 check(ais_pg_student_payment(array('checkOnly' => true))['available'], 'Read-only health'); check(count($orders) === 0, 'Health creates no orders');
