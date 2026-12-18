@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.702",
+    version: "1.7.703",
     releasedAt: "2026-12-18"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.703",
+      releasedAt: "2026-12-18",
+      changes: ["При импорте заявок на вебинары ПРО папки слушателей больше не создаются, в том числе при совместном импорте с другими программами."]
+    },
     {
       version: "1.7.702",
       releasedAt: "2026-12-18",
@@ -25547,7 +25552,8 @@ MAX - https://bizvmax.ru/zifra_plus
     state.studentApplicationsImport.importing = true;
     refreshStudentApplicationsImportDialog();
     try {
-      await ensureStudentDocumentFolders(imported);
+      const folderRecords = imported.filter(record => normalizeEducationProgramType(record.educationType) !== "ПРО");
+      if (folderRecords.length) await ensureStudentDocumentFolders(folderRecords);
     } catch (error) {
       state.studentApplicationsImport.importing = false;
       refreshStudentApplicationsImportDialog();

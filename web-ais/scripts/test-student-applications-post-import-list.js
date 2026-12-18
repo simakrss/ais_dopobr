@@ -44,11 +44,18 @@ function createHarness(options = {}) {
     buildStudentApplicationsImportLookup: () => ({}),
     getNextUid: () => 100, getCurrentUserLogin: () => "test-manager",
     createStudentFromApplication(row, uid, status) {
-      const record = {id: `new-${uid}`, name: row.name, status, program: "Новая программа", educationType: "КПК", applicationDate: "2026-09-09"};
+      const record = {id: `new-${uid}`, name: row.name, status, program: "Новая программа", educationType: row.educationType || "КПК", applicationDate: "2026-09-09"};
       calls.created.push(record);
       return record;
     },
-    async ensureStudentDocumentFolders() { if (options.folderError) throw new Error("Тестовая ошибка папок"); },
+    photoApiUrl: url => url,
+    async fetch(url, request) {
+      assert.equal(url, "/api/students/ensure-document-folders");
+      const { students } = JSON.parse(request.body);
+      calls.folderNames = students.map(row => row.name);
+      if (options.folderError) throw new Error("Тестовая ошибка папок");
+      return {ok:true, json:async () => ({folders: students.map(row => ({id:row.id,relativePath:row.name}))})};
+    },
     refreshStudentApplicationsImportDialog() {}, addAudit() {},
     persist() { calls.persist++; },
     render() { calls.render++; calls.visible = context.getVisibleRows(studentConfig).map(row => row.id); },
@@ -62,7 +69,7 @@ function createHarness(options = {}) {
     filterRowsByTableValueFilters: (items, configId, valueForRow) => items.filter(row => Object.entries(state.tableValueFilters[configId] || {}).every(([key, filter]) => valueForRow(row, key) === filter.value))
   };
   vm.createContext(context);
-  for (const name of ["addSelectedStudentApplications", "clearTableValueFilter", "getVisibleRows", "getStudentListSelectedPrograms", "parseTableSortDate", "getRegistryRowSearchText", "getDefaultTableSort", "getStudentStatusTableSort"]) vm.runInContext(extractFunction(name), context);
+  for (const name of ["addSelectedStudentApplications", "ensureStudentDocumentFolders", "normalizeEducationProgramType", "clearTableValueFilter", "getVisibleRows", "getStudentListSelectedPrograms", "parseTableSortDate", "getRegistryRowSearchText", "getDefaultTableSort", "getStudentStatusTableSort"]) vm.runInContext(extractFunction(name), context);
   return {context, state, calls};
 }
 
@@ -94,6 +101,18 @@ async function run() {
   await batch.context.addSelectedStudentApplications();
   assert.deepEqual(Array.from(batch.calls.visible).sort(), ["new-100", "new-101", "waiting-a", "waiting-b"]);
   assert.equal(batch.calls.created.length, 2, "Nameless applications must still be skipped");
+
+  const webinar = createHarness({folderError:true, rows:[{id:"w", name:"Вебинар", educationType:"ПРО"}]});
+  await webinar.context.addSelectedStudentApplications();
+  assert.equal(webinar.calls.persist, 1);
+  assert.equal(webinar.calls.folderNames, undefined);
+  assert.equal(webinar.state.data.collections.students[0].name, "Вебинар");
+  const mixed = createHarness({rows:["ПРО", "КПК", "ППП", " про ", "ДОП"].map((educationType,i) =>
+    ({id:String(i), name:"Слушатель " + i, educationType}))});
+  await mixed.context.addSelectedStudentApplications();
+  assert.deepEqual(mixed.calls.folderNames, ["Слушатель 1", "Слушатель 2", "Слушатель 4"]);
+  assert.deepEqual(mixed.calls.created.map(row => row.photoPath), [undefined, "Слушатель 1", "Слушатель 2", undefined, "Слушатель 4"]);
+  assert.equal(mixed.calls.persist, 1);
 
   const otherStatus = createHarness({status: "Учится"});
   await otherStatus.context.addSelectedStudentApplications();
