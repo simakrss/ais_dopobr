@@ -15,7 +15,7 @@ const names = [
   "getStudentContextProgram", "getStudentProgramPromoMessage", "getStudentProgramMenuActions", "performStudentProgramMenuAction",
   "getWebinarTeacherOptions", "getSelectedWebinarRecipients",
   "getWebinarAuthorTeachers", "parseProgramAuthorPayments", "normalizeProgramAuthorPayments", "normalizePaymentPercent",
-  "formatContactDetailsText", "formatWebinarListContacts", "formatWebinarListEmails", "isWebinarEmail",
+  "getWebinarDeliveryLists", "formatContactDetailsText", "formatWebinarListContacts", "formatWebinarListEmails", "isWebinarEmail",
   "bindWebinarMessageActions", "showWebinarMessageMenu", "openWebinarMessageComposer",
   "hideFieldCopyPopup", "handleFieldCopyPopupOutside", "getStudentCommunicationAddressee",
   "getCardFieldFormulaBinding", "getCardFieldFormula", "setCardFieldFormula", "validateCardFieldFormula", "openCardFieldFormulaSettings",
@@ -364,6 +364,15 @@ async function test() {
   assert.equal(students.recipients.filter(item => item.fromApplication).length, 2);
   assert.equal(importPreview(false).recipients.length, 2);
   const combined = teacherPreview();
+  {
+    const preview = importPreview();
+    const lists = imported.c.getWebinarDeliveryLists(preview.recipients, new Set(["new@example.test"]), {});
+    assert.equal(lists.sent.length, 1);
+    assert.equal(lists.unsent.length, 2);
+    Object.assign(preview.registrationLists, lists);
+    assert.equal(imported.c.formatWebinarListEmails(preview, "unsent").toLowerCase(), "first@example.test; second@example.test");
+    assert.ok(!imported.c.formatWebinarListContacts(preview, "unsent").includes("new@example.test"));
+  }
   for (const getPreview of [importPreview, teacherPreview]) {
     for (const include of [true, false]) {
       const current = getPreview(include);

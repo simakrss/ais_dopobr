@@ -26054,8 +26054,17 @@ body.orderable-tab-dragging [data-orderable-tabs] [data-orderable-tab] {
 }
 
 @media (min-width: 761px) {
-  .webinar-registration-stats:has(> div:nth-child(5)) {
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+  .webinar-registration-stats:has(> div:nth-child(6)) {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .webinar-registration-stats:has(> div:nth-child(2):last-child) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 960px) {
+  .webinar-registration-stats:has(> div:nth-child(6)) {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
   }
 }
 

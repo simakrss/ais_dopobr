@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.689",
+    version: "1.7.690",
     releasedAt: "2026-12-18"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.690",
+      releasedAt: "2026-12-18",
+      changes: ["В напоминании слушателям нажмите на число «Не отправлено», чтобы посмотреть список и скопировать контакты или email."]
+    },
     {
       version: "1.7.689",
       releasedAt: "2026-12-18",
@@ -45309,6 +45314,17 @@ MAX - https://bizvmax.ru/zifra_plus
     else { menu.tabIndex = -1; menu.focus({ preventScroll: true }); }
   }
 
+  function getWebinarDeliveryLists(recipients, sentEmails, times) {
+    const sent = [], unsent = [];
+    for (const row of recipients) {
+      const email = row.email.toLowerCase();
+      if (sentEmails.has(email)) sent.push({ ...row, sentAt: Number(times[email]) || 0 });
+      else unsent.push(row);
+    }
+    sent.sort((a, b) => b.sentAt - a.sentAt);
+    return { sent, unsent };
+  }
+
   function formatWebinarListEmails(context, key) {
     const rows = key === "duplicates" ? context.duplicateGroups : context.registrationLists[key];
     const addresses = new Map();
@@ -45370,7 +45386,7 @@ MAX - https://bizvmax.ru/zifra_plus
     const excludedEmails = new Set();
     const historyLabel = backdrop.querySelector("[data-webinar-history]");
     let sentEmails = new Set(), historyState = "", historyRequest = 0;
-    let updateHistoryStat;
+    let updateHistoryStats;
     const sentTime = new Intl.DateTimeFormat("ru-RU", {
       timeZone: "Europe/Moscow", day: "2-digit", month: "2-digit", year: "numeric",
       hour: "2-digit", minute: "2-digit", second: "2-digit"
@@ -45405,7 +45421,7 @@ MAX - https://bizvmax.ru/zifra_plus
       const request = ++historyRequest;
       sentEmails = new Set();
       historyState = "loading";
-      updateHistoryStat();
+      updateHistoryStats();
       updateRecipientSelection();
       try {
         const emails = context.recipients.map(item => item.email.toLowerCase());
@@ -45418,11 +45434,11 @@ MAX - https://bizvmax.ru/zifra_plus
         if (!history.ok || !Array.isArray(history.sent)) throw new Error();
         sentEmails = new Set(history.sent.map(email => email.toLowerCase()));
         historyState = "ready";
-        updateHistoryStat(history.sentAt);
+        updateHistoryStats(history.sentAt);
       } catch {
         if (request !== historyRequest) return;
         historyState = "error";
-        updateHistoryStat();
+        updateHistoryStats();
       }
       if (!sending && backdrop.isConnected) updateRecipientSelection();
     };
@@ -45469,7 +45485,7 @@ MAX - https://bizvmax.ru/zifra_plus
         duplicates: "Повторы email",
         unique: "Уникальных слушателей"
       } : {};
-      if (historyLabel) labels.sent = "Уже отправлено";
+      if (historyLabel) Object.assign(labels, { sent: "Уже отправлено", unsent: "Не отправлено" });
       backdrop.querySelector("[data-webinar-preview-summary]").innerHTML = `
         <p><strong>${escapeHtml(context.fields.ДатаВебинара || "Дата не задана")} · ${escapeHtml(context.fields.ВремяВебинара || "Время не задано")} мск</strong>${context.fields.СсылкаПодключения ? ` · <a href="${escapeAttr(context.fields.СсылкаПодключения)}" target="_blank" rel="noopener noreferrer">Подключение к вебинару ↗</a>` : ""}</p>
         ${stats ? `
@@ -45477,7 +45493,7 @@ MAX - https://bizvmax.ru/zifra_plus
           ${context.allInPeriod ? `<p class="muted">Заявки не выделены. Учтены все загруженные заявки этого вебинара за период импорта.</p>
             ${state.studentApplicationsImport.truncated ? '<p class="advertising-inline-message is-error">Загружена только часть заявок. Для точного подсчёта выберите этот вебинар в фильтре импорта и повторите запрос.</p>' : ""}` : ""}
           <dl class="webinar-registration-stats">
-            ${Object.entries(labels).map(([key, label]) => `<div><dt>${label}</dt><dd>${key === "sent" || stats[key]
+            ${Object.entries(labels).map(([key, label]) => `<div><dt>${label}</dt><dd>${key === "sent" || key === "unsent" || stats[key]
               ? `<button type="button" data-webinar-stat="${key}" aria-expanded="false" aria-controls="webinarRegistrationList" aria-label="${label}: ${stats[key]}">${stats[key]}</button>`
               : "0"}</dd></div>`).join("")}
           </dl>
@@ -45540,23 +45556,26 @@ MAX - https://bizvmax.ru/zifra_plus
         }));
         if (expanded && stats[expanded]) showList(expanded);
         if (historyLabel) {
-          const button = backdrop.querySelector('[data-webinar-stat="sent"]');
-          let reopen = expanded === "sent";
-          updateHistoryStat = (times = {}) => {
-            if (button.getAttribute("aria-expanded") === "true") {
-              reopen = true;
+          const historyButtons = [...buttons].filter(button => ["sent", "unsent"].includes(button.dataset.webinarStat));
+          let reopen = expanded;
+          updateHistoryStats = (times = {}) => {
+            const open = historyButtons.find(button => button.getAttribute("aria-expanded") === "true");
+            if (open) {
+              reopen = open.dataset.webinarStat;
               showList(null);
             }
-            const rows = context.recipients.filter(row => sentEmails.has(row.email.toLowerCase()))
-              .map(row => ({ ...row, sentAt: Number(times[row.email.toLowerCase()]) || 0 }))
-              .sort((a, b) => b.sentAt - a.sentAt);
-            context.registrationLists.sent = rows;
-            stats.sent = rows.length;
-            button.disabled = !rows.length || historyState !== "ready";
-            button.textContent = historyState === "ready" ? String(rows.length) : historyState === "loading" ? "…" : "—";
-            button.setAttribute("aria-label", labels.sent + ": " + button.textContent);
-            if (reopen && !button.disabled && panel.hidden) showList("sent");
-            if (historyState !== "loading") reopen = false;
+            const ready = historyState === "ready";
+            const lists = ready ? getWebinarDeliveryLists(context.recipients, sentEmails, times) : { sent: [], unsent: [] };
+            for (const button of historyButtons) {
+              const key = button.dataset.webinarStat;
+              context.registrationLists[key] = lists[key];
+              stats[key] = lists[key].length;
+              button.disabled = !ready || !stats[key];
+              button.textContent = ready ? String(stats[key]) : historyState === "loading" ? "…" : "—";
+              button.setAttribute("aria-label", labels[key] + ": " + button.textContent);
+              if (reopen === key && !button.disabled && panel.hidden) showList(key);
+            }
+            if (historyState !== "loading") reopen = null;
           };
         }
       }
