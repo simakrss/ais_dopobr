@@ -173,6 +173,8 @@ function serveFixture() {
     const getStudentEventTemplates=()=>[],generateStudentCommunicationMessages=()=>({}),getStudentBulkDocumentTemplate=()=>null,getDocumentGenerationSignal=()=>null;
     const render=()=>{document.getElementById('records').textContent=state.data.collections.students.map(r=>r.name+': '+r.status+' / '+r.additionalStatus).join('\\n');};
     ${production}
+    ${extract("startMailTask")}
+    ${extract("startMailTask")}
     ${extract("openStudentBulkOperationsDialog")}
     ${extract("showStudentBulkOperationResult")}
     document.getElementById('open').addEventListener('click',openStudentBulkOperationsDialog);render();

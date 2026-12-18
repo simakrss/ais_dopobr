@@ -32660,3 +32660,42 @@ dialog.pdf-inbox::backdrop {
   flex-wrap: wrap;
   gap: 12px;
 }
+
+/* Mail jobs remain attached while other parts of the application render. */
+[data-mail-minimized], .mail-task[hidden], [data-mail-dock]:empty {
+  display: none !important;
+}
+[data-mail-dock] {
+  position: fixed;
+  z-index: 13300;
+  right: 12px;
+  bottom: max(12px, env(safe-area-inset-bottom));
+  width: min(340px, calc(100vw - 24px));
+  display: grid;
+  gap: 6px;
+  max-height: 36vh;
+  overflow: auto;
+}
+.mail-task {
+  display: flex;
+  align-items: center;
+  padding: 4px;
+  border-radius: 9px;
+  border: 1px solid var(--teal);
+  background: var(--panel);
+}
+.mail-task.is-error { border-color: #b42318; }
+.mail-task [data-mail-restore] {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
+  height: auto;
+  text-align: left;
+  justify-content: stretch;
+  font-size: 13px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.mail-task progress { width: 100%; height: 7px; accent-color: var(--teal); }
+.modal-head .mail-minimize { flex: 0 0 auto; margin-left: auto; font-size: 12px; padding: 4px 7px; }

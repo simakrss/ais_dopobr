@@ -41,7 +41,7 @@ async function flushSharedApplicationStateThroughGeneration(){calls.push({action
 async function requestSharedApplicationState(){const data=JSON.parse(JSON.stringify(state.data));if(mutateSnapshot)mutateSnapshot(data);return {exists:true,writable:true,data};}
 function applySharedApplicationState(payload){state.data=payload.data;}
 function markStudentEventsCompleted(record,key,date,options){calls.push({action:'event',key,options});const target=state.data.collections.students.find(s=>s.id===record.id);target['event_'+key+'_state']='dated';target['event_'+key+'_date']='2026-09-17';sharedStateDirty=true;sharedStateChangeGeneration++;}
-async function downloadStudentDocumentFromTemplate(template,record,button,title,options){calls.push({action:'generate',id:record.id,kind:template.documentKind,options});if(changeRecipientDuringGeneration)state.data.collections.contracts.forEach(p=>p.email='changed@example.test');return cancelled?{cancelled:true}:{generated:true,fileName:'Документ.pdf',outputFormat:'pdf',blob:'fixture-pdf',storageResult:saveFails?{}:(local?{localSaveResult:{saved:true}}:{yandexSaveResult:{saved:true}})};}
+async function downloadStudentDocumentFromTemplate(template,record,button,title,options){if(typeof options.storageRequest==='function')options={...options,storageRequest:options.storageRequest()};calls.push({action:'generate',id:record.id,kind:template.documentKind,options});if(changeRecipientDuringGeneration)state.data.collections.contracts.forEach(p=>p.email='changed@example.test');return cancelled?{cancelled:true}:{generated:true,fileName:'Документ.pdf',outputFormat:'pdf',blob:'fixture-pdf',storageResult:saveFails?{}:(local?{localSaveResult:{saved:true}}:{yandexSaveResult:{saved:true}})};}
 async function createStudentDocumentEmailAttachment(blob,fileName){return {fileName,base64:'TEST'};}
 async function prepareAttestationProtocolEmailRequest(record){calls.push({action:'protocol-properties',id:record.id});return {subject:'Тема из свойств протокола',message:'Текст из свойств протокола: '+record.name,recipient:'chair@example.test'};}
 async function sendServerEmail(request){calls.push({action:'send',request});return !sendFails;}
@@ -91,6 +91,7 @@ async function main() {
   const tileStart=source.indexOf('      <div class="dashboard-document-tasks '),tileEnd=source.indexOf('      <section class="panel">',tileStart);
   assert.ok(tileStart>0&&tileEnd>tileStart);
   const renderTileRow=new Function('attestationDashboardTile','pendingIssuedDocuments','deferredStartDashboardTile = ""',`
+    const enrollmentReviewDashboardTile="",accountingDashboardTile="",getMoscowCalendarDateKey=()=>"2026-09-22";
     const frdoWidgetTone='',frdoDeadlineDays=30,overdueIssuedDocumentsCount=0,frdoDeadlineLabel='',frdoDaysIndicatorLabel='',escapeHtml=value=>value,todayIso=()=>"2026-09-22";
     return \`${source.slice(tileStart,tileEnd)}\`;
   `);
@@ -315,6 +316,7 @@ main().then(()=>{
   assert.ok(start>0&&end>start);
   const dashboardFixture=`function renderFixtureDocumentTasks(){
     const attestationDashboardTile=renderAttestationDashboardTile();
+    const enrollmentReviewDashboardTile="",accountingDashboardTile="",getMoscowCalendarDateKey=()=>"2026-09-22";
     const deferredStartDashboardTile='',todayIso=()=>"2026-09-22";
     const pendingIssuedDocuments=Array(6).fill({}),frdoWidgetTone='',frdoDeadlineDays=30,overdueIssuedDocumentsCount=0;
     const frdoDeadlineLabel='До ближайшего срока: 28 дн.',frdoDaysIndicatorLabel='Осталось дней: 28';
@@ -322,7 +324,7 @@ main().then(()=>{
   }`;
   const fixtureSetup=setup+(process.argv.includes("--kpk-no-commission")?"state.data.collections.programs.find(p=>p.id==='kpk').commissionSetId='';":"")
     +(process.argv.includes("--signatures-only")?"state.data.collections.students=state.data.collections.students.filter(s=>s.id==='done');":"");
-  const script=fixtureSetup+names.map(extract).join("\n")+extract("openAttestationTasksDialog")+dashboardFixture+`
+  const script=fixtureSetup+names.map(extract).join("\n")+extract("startMailTask")+extract("openAttestationTasksDialog")+dashboardFixture+`
     render=function(){document.querySelector('#tiles').innerHTML=renderFixtureDocumentTasks();document.querySelector('[data-action="open-attestation-tasks"]')?.addEventListener('click',openAttestationTasksDialog);};render();
     var realSend=sendServerEmail;sendServerEmail=async function(request){const result=await realSend(request);document.querySelector('#calls').textContent=calls.map(c=>c.action+(c.kind?' '+c.kind:'')).join(', ');sendFails=false;document.querySelector('#failure').checked=false;return result;};
     document.querySelector('#failure').onchange=e=>{sendFails=e.target.checked;};

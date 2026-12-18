@@ -16,7 +16,7 @@ const names = [
   "getWebinarTeacherOptions", "getSelectedWebinarRecipients",
   "getWebinarAuthorTeachers", "parseProgramAuthorPayments", "normalizeProgramAuthorPayments", "normalizePaymentPercent",
   "getWebinarDeliveryLists", "getWebinarCopyRows", "formatContactDetailsText", "formatWebinarListContacts", "formatWebinarListEmails", "isWebinarEmail",
-  "bindWebinarMessageActions", "showWebinarMessageMenu", "openWebinarMessageComposer",
+  "startMailTask", "bindWebinarMessageActions", "showWebinarMessageMenu", "openWebinarMessageComposer",
   "hideFieldCopyPopup", "handleFieldCopyPopupOutside", "getStudentCommunicationAddressee",
   "getCardFieldFormulaBinding", "getCardFieldFormula", "setCardFieldFormula", "validateCardFieldFormula", "openCardFieldFormulaSettings",
   "showFieldCopyPopup", "renderCommunicationActionIcon", "chooseUnsavedChangesAction"
@@ -314,7 +314,13 @@ async function test() {
   assert.equal(preview.skipped.length, 2);
   assert.equal(preview.recipients[0].id, "2");
   const mail = { subject: "Тема", message: "Текст" };
-  await imported.c.deliverWebinarMessages(preview, mail);
+  const approvedRows = selection.rows;
+  await imported.c.deliverWebinarMessages(preview, mail, {
+    onProgress(done) {
+      if (!done) { selection.selected = []; selection.rows = []; }
+    }
+  });
+  selection.rows = approvedRows;
   assert.deepEqual(imported.calls.map(item => item.email), ["first@example.test", "second@example.test"]);
   assert.ok(imported.calls.every(item => item.entityType === "email"));
   selection.selected = [];

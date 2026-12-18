@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.696",
+    version: "1.7.697",
     releasedAt: "2026-12-18"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.697",
+      releasedAt: "2026-12-18",
+      changes: ["Во время отправки писем можно свернуть окно и продолжить работу в этой вкладке. Нажмите на индикатор, чтобы открыть отправку или результат."]
+    },
     {
       version: "1.7.696",
       releasedAt: "2026-12-18",
@@ -8542,7 +8547,7 @@ MAX - https://bizvmax.ru/zifra_plus
   let sharedStateBaseData = null;
   let sharedStatePendingPatch = sharedStateRecovery.pendingPatch;
   window.addEventListener("ais-local-update-readiness", event => {
-    event.detail.busy ||= Boolean(state.modal || state.adminSettingsDirty || recordFormSavePending || pkReportUi.loading
+    event.detail.busy ||= Boolean(document.querySelector("[data-mail-running]") || state.modal || state.adminSettingsDirty || recordFormSavePending || pkReportUi.loading
       || rusenderUi.busy || rusenderUi.form || rusenderUi.preview || document.querySelector("[data-rs-connection] input")?.value
       || sharedStateDirty || sharedStateSaveRunning || sharedStatePendingCount || sharedStateConflict
       || isSettingsDraftSessionActive() || document.querySelector("[data-application-dialogue], [data-student-program-promo-dialog], [data-attestation-tasks]"));
@@ -15627,7 +15632,7 @@ MAX - https://bizvmax.ru/zifra_plus
     if (enrollmentReview && !enrollmentReview.hidden) {
       enrollmentReview.closeEnrollmentReview?.(); restoreCancelledAisHistoryNavigation(currentSnapshot); return;
     }
-    const attestationTasks = document.querySelector("[data-attestation-tasks]");
+    const attestationTasks = document.querySelector("[data-attestation-tasks]:not([data-mail-minimized])");
     if (attestationTasks && !attestationTasks.hidden) {
       const preview = document.querySelector("[data-generated-document-preview]");
       const unsaved = document.querySelector("[data-unsaved-changes-dialog]");
@@ -15652,7 +15657,7 @@ MAX - https://bizvmax.ru/zifra_plus
       restoreCancelledAisHistoryNavigation(currentSnapshot);
       return;
     }
-    const webinarComposer = document.querySelector("[data-webinar-message-composer]");
+    const webinarComposer = document.querySelector("[data-webinar-message-composer]:not([data-mail-minimized])");
     if (webinarComposer) {
       const unsavedDialog = document.querySelector("[data-unsaved-changes-dialog]");
       const formulaDialog = document.querySelector("[data-card-field-formula-dialog]");
@@ -20529,7 +20534,8 @@ MAX - https://bizvmax.ru/zifra_plus
   }
 
   function openAttestationTasksDialog() {
-    if (document.querySelector("[data-attestation-tasks]")) return;
+    const existing = document.querySelector("[data-attestation-tasks]");
+    if (existing) { existing.restoreMailTask?.(); return; }
     if (!canAccessView("students") || state.modal || isSettingsDraftSessionActive()) { alert("Сначала сохраните и закройте открытую карточку или настройки."); return; }
     const definitions = getAttestationTaskDefinitions();
     const session = { rows: getPendingAttestationRows(), results: new Map(), selected: new Set(), running: false, busy: false, stop: false };
@@ -20695,6 +20701,7 @@ MAX - https://bizvmax.ru/zifra_plus
           session.running = true; session.stop = false; paint();
           session.generationTaskId = beginDocumentGeneration("Ведомости и протоколы", { onCancel: () => { session.stop = true; } });
           options.signal = getDocumentGenerationSignal(session.generationTaskId);
+          const task = startMailTask(backdrop, "Ведомости и протоколы");
           const progress = $("[data-task-progress]"); progress.hidden = false; progress.max = items.length; progress.value = 0;
           try {
             for (const item of items) {
@@ -20705,12 +20712,14 @@ MAX - https://bizvmax.ru/zifra_plus
               catch (error) { result.error = error.message; if (options.signal?.aborted || sharedStateDirty || sharedStateConflict) session.stop = true; }
               if (result.cancelled) session.stop = true;
               if (!result.error && !result.cancelled) session.selected.delete(item.key);
-              progress.value += 1; paint();
+              progress.value += 1; task.update(`Обработано ${progress.value} из ${items.length}`, progress.value, items.length); paint();
             }
           } finally {
             endDocumentGeneration(session.generationTaskId);
             session.generationTaskId = "";
             session.running = false; refreshRows(); paint();
+            const errors = items.filter(item => session.results.get(item.key)?.error).length;
+            task.finish(`Обработано ${progress.value} из ${items.length}. Ошибок: ${errors}.`, Boolean(session.stop || errors));
             notice(`${session.stop ? "Остановлено" : "Обработка завершена"}. Обработано: ${progress.value} из ${items.length}. Результаты и ошибки показаны в столбцах документов.`);
           }
         });
@@ -38952,7 +38961,10 @@ MAX - https://bizvmax.ru/zifra_plus
   }
   function openStudentCabinetEmailPreview(studentId) {
     if (!["admin", "manager"].includes(getCurrentAuthUser().role) || isDatabaseDemoMode()) return;
+    const previous = [...document.querySelectorAll(".student-access-email-dialog")].find(item => item.dataset.mailStudent === String(studentId));
+    if (previous) { previous.restoreMailTask?.(); return; }
     const dialog = document.createElement("dialog"); dialog.className = "modal student-access-dialog student-access-email-dialog";
+    dialog.dataset.mailStudent = String(studentId);
     dialog.setAttribute("aria-labelledby", "student-access-email-title");
     dialog.innerHTML = `<header class="modal-head"><div><p class="eyebrow">Личный кабинет слушателя</p><h2 id="student-access-email-title">Письмо с данными доступа</h2></div><button type="button" class="icon-button" data-access-email-close aria-label="Закрыть">×</button></header>
       <div class="form-grid student-form-grid student-access-body"><label><span>Получатель</span><input readonly data-access-email-to></label><label><span>Тема письма</span><input data-access-email-subject maxlength="200" disabled></label>
@@ -39008,6 +39020,7 @@ MAX - https://bizvmax.ru/zifra_plus
       if (!subject.value.trim()) { status.textContent = "Укажите тему письма."; subject.focus(); return; }
       if (!new DOMParser().parseFromString(message, "text/html").body.textContent.trim()) { status.textContent = "Введите текст письма."; return; }
       sending = true; attempted = true; setBusy(true, "Отправка письма…");
+      const task = startMailTask(dialog, "Доступ в кабинет слушателя");
       try {
         const result = await request({ operation: "send", revision: preview.revision, requestId, subject: subject.value, message });
         sent = true; setBusy(false, result.message || "Письмо отправлено.");
@@ -39016,12 +39029,16 @@ MAX - https://bizvmax.ru/zifra_plus
         setBusy(false, unknown ? "Результат отправки неизвестен. Проверьте историю действий и папку «Отправленные» перед повторной отправкой." : error.message || "Не удалось отправить письмо.");
         if (unknown) { uncertain = true; send.disabled = true; refresh.disabled = true; subject.disabled = true; edit.disabled = true; configureEditor(); }
         else if (error.status === 409) { preview = null; send.disabled = true; subject.disabled = true; edit.disabled = true; refresh.textContent = "Загрузить актуальное письмо"; status.textContent += " При загрузке актуального письма правки будут сброшены."; configureEditor(); }
-      } finally { sending = false; close.disabled = false; }
+      } finally { sending = false; close.disabled = false; task.finish(status.textContent, !sent); }
     };
     refresh.onclick = () => { if (busy || sent || uncertain) return; if (preview) { renderPreview(); status.textContent = "Предпросмотр обновлён. Правки сохранены в текущем письме."; return; } if (attempted) { requestId = crypto.randomUUID(); attempted = false; } load(); };
     close.onclick = () => { if (!sending) dialog.close(); };
     dialog.addEventListener("cancel", event => { if (sending) event.preventDefault(); });
-    dialog.addEventListener("close", () => { dialog.remove(); document.querySelector("[data-student-portal-menu]")?.focus({ preventScroll: true }); }, { once: true });
+    dialog.addEventListener("close", () => {
+      if (dialog.hasAttribute("data-mail-minimized") || dialog.open) return;
+      dialog.remove();
+      document.querySelector("[data-student-portal-menu]")?.focus({ preventScroll: true });
+    });
     document.body.append(dialog); dialog.showModal(); load();
   }
 
@@ -45233,16 +45250,16 @@ MAX - https://bizvmax.ru/zifra_plus
     return /^[^\s@]+@[^\s@]+\.[^\s@]+$/u.test(email);
   }
 
-  function getWebinarMessageContext(programId, audience = "students", teacherId = "", collections = state.data.collections, fromImport = false, includeEnrolled = true) {
+  function getWebinarMessageContext(programId, audience = "students", teacherId = "", collections = state.data.collections, fromImport = false, includeEnrolled = true, frozenImport = null) {
     const programs = collections.programs || [];
     const program = programs.find((item) => String(item.id) === String(programId));
     if (!program || String(program.type || "").trim().toUpperCase() !== "ПРО") throw new Error("Напоминания доступны только для вебинаров ПРО.");
     if (!["students", "teacher"].includes(audience)) throw new Error("Неизвестный вид сообщения.");
     // Decide before filtering by webinar: selecting another program must not expand the mailing list.
-    const applications = fromImport ? getSelectedStudentContactRows(STUDENT_APPLICATIONS_IMPORT_TABLE_CONFIG_ID) : [];
-    const allInPeriod = fromImport && applications.length === 0;
-    const sourceRows = allInPeriod ? state.studentApplicationsImport.rows || [] : applications;
-    const selected = sourceRows.filter(row => String(getStudentApplicationProgram(row)?.id) === String(program.id));
+    const applications = frozenImport ? frozenImport.rows : fromImport ? getSelectedStudentContactRows(STUDENT_APPLICATIONS_IMPORT_TABLE_CONFIG_ID) : [];
+    const allInPeriod = frozenImport ? frozenImport.allInPeriod : fromImport && applications.length === 0;
+    const sourceRows = !frozenImport && allInPeriod ? state.studentApplicationsImport.rows || [] : applications;
+    const selected = frozenImport ? applications.slice() : sourceRows.filter(row => String(getStudentApplicationProgram(row)?.id) === String(program.id));
     const importStudents = fromImport && audience === "students";
     const applicationRecords = new Set(selected);
     const enrolled = (collections.students || []).filter((student) => (
@@ -45394,12 +45411,15 @@ MAX - https://bizvmax.ru/zifra_plus
     if (!recipients.length) throw new Error("Выберите хотя бы одного получателя.");
     const results = [];
     let stopped = "";
+    // Validate the live selection once. Afterwards navigation must not replace the approved import rows.
+    const frozenImport = context.fromImport ? { allInPeriod: context.allInPeriod,
+      rows: context.registrationLists.selected.map(row => ({ ...row })) } : null;
     for (const recipient of recipients) {
       // send-mail.php permits 20 requests/minute. Keep room for other mail actions.
       if (results.length && !options.shouldStop?.()) await new Promise((resolve) => setTimeout(resolve, 3500));
       if (options.shouldStop?.()) { stopped = "Отправка остановлена пользователем."; break; }
       let current;
-      try { current = getWebinarMessageContext(context.programId, context.audience, context.teacherId, state.data.collections, context.fromImport, context.includeEnrolled); }
+      try { current = getWebinarMessageContext(context.programId, context.audience, context.teacherId, state.data.collections, context.fromImport, context.includeEnrolled, results.length ? frozenImport : null); }
       catch (error) { stopped = `${error.message} Оставшаяся рассылка остановлена.`; break; }
       if (current.errors.length || current.fingerprint !== context.fingerprint) {
         stopped = "Данные программы или получателей изменились. Обновите предпросмотр перед новой отправкой.";
@@ -45528,7 +45548,8 @@ MAX - https://bizvmax.ru/zifra_plus
   }
 
   function openWebinarMessageComposer(programId, audience, opener = null, fromImport = false) {
-    if (document.querySelector("[data-webinar-message-composer]")) return;
+    const existing = document.querySelector("[data-webinar-message-composer]");
+    if (existing) { existing.restoreMailTask?.(); return; }
     let context;
     try { context = getWebinarMessageContext(programId, audience, "", state.data.collections, fromImport); }
     catch (error) { alert(error.message); return; }
@@ -45553,7 +45574,7 @@ MAX - https://bizvmax.ru/zifra_plus
           <span>Запрашивать уведомления о доставке и прочтении</span>
         </label>
         <p class="muted" id="webinarReceiptHint">Только для этой отправки. Уведомление о доставке зависит от поддержки почтового сервера, а о прочтении — от почтовой программы и согласия получателя.</p>
-        <p class="muted">Проверьте текст и получателей. Письма отправляются отдельно через системную почту с паузой 3,5 секунды и фиксируются в журнале действий. Не закрывайте вкладку до завершения.</p>
+        <p class="muted">Проверьте текст и получателей. Письма отправляются отдельно через системную почту с паузой 3,5 секунды и фиксируются в журнале действий. Можно свернуть окно. Не закрывайте вкладку до завершения.</p>
         <div data-webinar-send-results></div>
       </div><footer class="custom-record-email-footer webinar-message-footer"><span data-webinar-send-status role="status" aria-live="polite"></span><button class="ghost-button" type="button" data-webinar-refresh>Обновить предпросмотр</button><button class="ghost-button" type="button" data-webinar-stop hidden>Остановить</button><button class="primary-button" type="submit">Отправить</button><button class="icon-button" type="button" data-webinar-close aria-label="Закрыть">×</button></footer></form>
     </section>`;
@@ -45857,19 +45878,24 @@ MAX - https://bizvmax.ru/zifra_plus
       form.querySelectorAll("input, textarea, select").forEach((control) => { control.disabled = true; });
       sendButton.disabled = true; refreshButton.disabled = true; stopButton.hidden = false;
       form.setAttribute("aria-busy", "true");
+      const task = startMailTask(backdrop, audience === "students" ? "Напоминание слушателям" : "Напоминание преподавателю");
+      let complete = false;
       try {
         const result = await deliverWebinarMessages(context, content, {
           onlyEmails, excludedEmails: targeted ? [...sentEmails] : [...exclusions()], excludeSent: skipSent(),
           shouldStop: () => stopRequested,
           onProgress: (done, total, recipient) => {
             attempted = true;
+            task.update(`Отправка ${done + 1} из ${total}`, done, total);
             status.textContent = `Отправка ${done + 1} из ${total}: ${recipient.email}`;
           }
         });
+        complete = !result.stopped;
         status.textContent = `Отправлено: ${result.sent} из ${result.total}. Не начато: ${result.remaining}. ${result.stopped}`;
         backdrop.querySelector("[data-webinar-send-results]").innerHTML = `<ul class="webinar-message-results">${result.results.map((item) => `<li>${escapeHtml(item.name)} — ${escapeHtml(item.email)}: <strong>${item.status === "sent" ? "отправлено" : item.status === "skipped" ? "уже отправлено ранее" : item.status === "unknown" ? "результат неизвестен" : "не отправлено"}</strong></li>`).join("")}</ul>`;
       } catch (error) { status.textContent = error.message || "Не удалось выполнить отправку."; }
       finally {
+        task.finish(status.textContent, !complete);
         sending = false;
         stopButton.hidden = true;
         form.removeAttribute("aria-busy");
@@ -45891,6 +45917,94 @@ MAX - https://bizvmax.ru/zifra_plus
     document.body.appendChild(backdrop);
     updatePreview();
     (form.elements.teacherId || form.elements.subject).focus({ preventScroll: true });
+  }
+
+  function startMailTask(panel, title) {
+    let dock = document.querySelector("[data-mail-dock]");
+    if (!dock) {
+      dock = document.createElement("aside");
+      dock.dataset.mailDock = "";
+      dock.setAttribute("aria-label", "Отправки");
+      document.body.appendChild(dock);
+    }
+    const item = document.createElement("div");
+    item.className = "mail-task";
+    item.innerHTML = `<button class="ghost-button" type="button" data-mail-restore>
+      <strong></strong><span role="status"></span><progress max="1"></progress>
+    </button><button class="icon-button" type="button" aria-label="Скрыть уведомление" hidden>×</button>`;
+    item.querySelector("strong").textContent = title;
+    const restore = item.querySelector("[data-mail-restore]");
+    const dismiss = item.lastElementChild;
+    const label = item.querySelector("span");
+    const bar = item.querySelector("progress");
+    const native = panel?.tagName === "DIALOG";
+    const toggle = document.createElement("button");
+    toggle.type = "button";
+    toggle.className = "ghost-button mail-minimize";
+    toggle.textContent = "Свернуть";
+    toggle.title = "Продолжить в фоне. Не закрывайте вкладку АИС";
+    const head = panel?.querySelector(".modal-head");
+    head?.insertBefore(toggle, head.lastElementChild);
+    const guard = event => { event.preventDefault(); event.returnValue = ""; };
+    window.addEventListener("beforeunload", guard);
+    let running = true;
+    const remove = () => {
+      item.remove();
+      if (!dock.children.length) dock.remove();
+    };
+    const task = {
+      minimized: !panel,
+      update(text, done, total) {
+        label.textContent = text;
+        if (total) { bar.max = total; bar.value = done; }
+      },
+      restore() {
+        if (!panel?.isConnected) return;
+        task.minimized = false;
+        delete panel.dataset.mailMinimized;
+        if (native && !panel.open) panel.showModal();
+        if (running) { item.hidden = true; toggle.focus(); }
+        else { delete panel.restoreMailTask; remove(); panel.querySelector("button:not(:disabled)")?.focus(); }
+      },
+      finish(text, error = false, onOpen = null, autoClose = false) {
+        if (!running) return;
+        running = false;
+        window.removeEventListener("beforeunload", guard);
+        delete item.dataset.mailRunning;
+        toggle.remove();
+        if (panel) delete panel.restoreMailTask;
+        if (!task.minimized && !autoClose) { remove(); return; }
+        item.hidden = false;
+        label.textContent = text;
+        restore.title = onOpen || (panel && !autoClose) ? "Открыть результат" : "Скрыть уведомление";
+        bar.remove();
+        item.classList.toggle("is-error", error);
+        if (onOpen || (panel?.isConnected && !autoClose)) {
+          restore.onclick = onOpen ? () => { remove(); onOpen(); } : task.restore;
+          if (!onOpen) panel.restoreMailTask = task.restore;
+        } else {
+          restore.onclick = remove;
+          dismiss.hidden = false;
+          if (!error) window.setTimeout(remove, 7000);
+        }
+      }
+    };
+    item.hidden = !task.minimized;
+    item.dataset.mailRunning = "";
+    dock.appendChild(item);
+    label.textContent = "Отправка…";
+    restore.title = panel ? "Вернуться к отправке" : "Идёт отправка";
+    restore.onclick = task.restore;
+    dismiss.onclick = remove;
+    if (panel) panel.restoreMailTask = task.restore;
+    toggle.onclick = () => {
+      task.minimized = true;
+      panel.dataset.mailMinimized = "";
+      if (native) panel.close();
+      item.hidden = false;
+      restore.focus({ preventScroll: true });
+    };
+    return task;
   }
 
   async function sendServerEmail({
@@ -45954,6 +46068,8 @@ MAX - https://bizvmax.ru/zifra_plus
 
     const originalDisabled = Boolean(button?.disabled);
     if (button) button.disabled = true;
+    const composer = button?.closest?.("[data-custom-record-email-composer]");
+    const task = !quiet && globalThis.document?.body ? startMailTask(composer, "Письмо · " + (auditEntityName || recipient)) : null;
     try {
       const resolvedAttachment = typeof prepareAttachment === "function"
         ? await prepareAttachment()
@@ -46006,14 +46122,19 @@ MAX - https://bizvmax.ru/zifra_plus
         serverError.deliveryUnknown = Boolean(payload.deliveryUnknown);
         throw serverError;
       }
-      if (webinarReminder && payload.alreadySent) return "alreadySent";
-      if (!quiet) alert(`Письмо отправлено на адрес ${recipient}.`);
+      if (webinarReminder && payload.alreadySent) {
+        task?.finish("Уже отправлено", false, null, true);
+        return "alreadySent";
+      }
+      task?.finish("Письмо отправлено", false, null, true);
+      if (!quiet && !task) alert(`Письмо отправлено на адрес ${recipient}.`);
       return true;
     } catch (error) {
       if (/результат отправки неизвестен/iu.test(String(error?.message || ""))) {
         error.deliveryUnknown = true;
       }
-      if (!quiet) alert(`Не удалось отправить письмо через сервер: ${error.message}`);
+      task?.finish(error.deliveryUnknown ? "Отправка не подтверждена. Проверьте журнал." : "Ошибка отправки: " + error.message, true);
+      if (!quiet && (!task || (composer && !task.minimized))) alert(`Не удалось отправить письмо через сервер: ${error.message}`);
       return error.deliveryUnknown ? null : false;
     } finally {
       if (button) button.disabled = originalDisabled;
@@ -46101,6 +46222,7 @@ MAX - https://bizvmax.ru/zifra_plus
   function openCustomRecordEmailComposer() {
     const existing = document.querySelector("[data-custom-record-email-composer]");
     if (existing) {
+      existing.restoreMailTask?.();
       existing.querySelector("[name='subject']")?.focus({ preventScroll: true });
       return;
     }
@@ -46183,8 +46305,9 @@ MAX - https://bizvmax.ru/zifra_plus
 
     const close = () => {
       if (sending) return;
+      const minimized = backdrop.hasAttribute("data-mail-minimized");
       backdrop.remove();
-      document.querySelector("[data-action='open-custom-record-email']")?.focus({ preventScroll: true });
+      if (!minimized) document.querySelector("[data-action='open-custom-record-email']")?.focus({ preventScroll: true });
     };
     const renderFiles = () => {
       const totalBytes = files.reduce((sum, file) => sum + file.size, 0);
@@ -46354,6 +46477,7 @@ MAX - https://bizvmax.ru/zifra_plus
     const subject = getSdoSettingValue("portalAccessEmailSubject").trim()
       || "Доступ к порталу дистанционного обучения Цифровизация Плюс";
     const { sendToSystemMailbox } = resolveServerEmailRecipient(email, event, recipientMode);
+    const sendingCard = state.modal;
     const sent = await sendServerEmail({
       email,
       subject,
@@ -46364,7 +46488,7 @@ MAX - https://bizvmax.ru/zifra_plus
       recipientMode,
       messageType: "Доступ к порталу дистанционного обучения"
     });
-    if (sent === true && !sendToSystemMailbox) {
+    if (sent === true && !sendToSystemMailbox && state.modal === sendingCard) {
       markStudentEventsCompleted(collectStudentFormDraft(), "portalCredentialsSent");
     }
   }
@@ -48075,7 +48199,7 @@ MAX - https://bizvmax.ru/zifra_plus
   function closeTopmostWindowByEscape() {
     const enrollmentReview = document.querySelector("[data-enrollment-review]");
     if (enrollmentReview && !enrollmentReview.hidden) { enrollmentReview.closeEnrollmentReview?.(); return true; }
-    const attestationTasks = document.querySelector("[data-attestation-tasks]");
+    const attestationTasks = document.querySelector("[data-attestation-tasks]:not([data-mail-minimized])");
     if (attestationTasks && !attestationTasks.hidden) {
       const preview = document.querySelector("[data-generated-document-preview]");
       if (document.querySelector("[data-unsaved-changes-dialog]")) document.querySelector("[data-unsaved-changes-dialog]").cancelUnsavedChangesDialog?.();
@@ -48096,7 +48220,7 @@ MAX - https://bizvmax.ru/zifra_plus
       else promoDialog.closeStudentProgramPromoDialog?.();
       return true;
     }
-    const webinarComposer = document.querySelector("[data-webinar-message-composer]");
+    const webinarComposer = document.querySelector("[data-webinar-message-composer]:not([data-mail-minimized])");
     if (webinarComposer) {
       if (document.querySelector("[data-unsaved-changes-dialog]")) document.querySelector("[data-unsaved-changes-dialog]").cancelUnsavedChangesDialog?.();
       else if (document.querySelector("[data-field-copy-popup]")) hideFieldCopyPopup({ restoreFocus: true });
@@ -48160,7 +48284,7 @@ MAX - https://bizvmax.ru/zifra_plus
       closeProfile();
       return true;
     }
-    const customRecordEmailComposer = document.querySelector("[data-custom-record-email-composer]");
+    const customRecordEmailComposer = document.querySelector("[data-custom-record-email-composer]:not([data-mail-minimized])");
     if (customRecordEmailComposer) {
       customRecordEmailComposer.closeCustomRecordEmailComposer?.();
       return true;
@@ -64902,7 +65026,9 @@ MAX - https://bizvmax.ru/zifra_plus
     const previewRecord = records[0];
     let nextOperationId = 1;
     let running = false;
-    document.querySelector("[data-student-bulk-operations]")?.remove();
+    const activePlan = document.querySelector("[data-student-bulk-operations]");
+    if (activePlan?.restoreMailTask) { activePlan.restoreMailTask(); return; }
+    activePlan?.remove();
     const backdrop = document.createElement("div");
     backdrop.className = "modal-backdrop student-bulk-operations-backdrop";
     backdrop.dataset.studentBulkOperations = "";
@@ -65142,10 +65268,12 @@ MAX - https://bizvmax.ru/zifra_plus
       progress.hidden = false;
       const generationTaskId = operations.some((operation) => operation.type === "document")
         ? beginDocumentGeneration("Групповое формирование документов") : "";
+      const task = startMailTask(backdrop, "Групповые операции");
       try {
         const execution = await executeStudentBulkOperationPlan(operations, recordIds, {
           signal: getDocumentGenerationSignal(generationTaskId),
           onProgress: ({ operationIndex, operationCount, currentStep, totalSteps, label, operationComplete }) => {
+            task.update(`Выполнено ${currentStep} из ${totalSteps}`, currentStep, totalSteps);
             progressFill.style.width = `${Math.min(100, Math.round((currentStep / totalSteps) * 100))}%`;
             progressLabel.textContent = operationComplete
               ? `Операция ${operationIndex + 1} из ${operationCount} завершена`
@@ -65185,9 +65313,10 @@ MAX - https://bizvmax.ru/zifra_plus
         progressLabel.textContent = result.cancelled ? "Формирование прервано" : "Все операции выполнены";
         running = false;
         close();
-        render();
-        showStudentBulkOperationResult(result);
+        task.finish(`Успешно: ${result.success}. Пропущено: ${result.skipped}. Ошибок: ${result.failed}.`, Boolean(result.failed || result.cancelled), () => showStudentBulkOperationResult(result));
+        if (!task.minimized) { render(); showStudentBulkOperationResult(result); }
       } catch (error) {
+        task.finish("Ошибка групповой операции", true);
         running = false;
         form.querySelectorAll("button, input, select, textarea").forEach((control) => { control.disabled = false; });
         getCards().forEach(syncEventRows);
