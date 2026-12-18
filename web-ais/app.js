@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.691",
+    version: "1.7.692",
     releasedAt: "2026-12-18"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.692",
+      releasedAt: "2026-12-18",
+      changes: ["В списке «Не отправлено» можно выбрать всех слушателей. Копируются контакты или email отмеченных слушателей, а без выделения — всего списка."]
+    },
     {
       version: "1.7.691",
       releasedAt: "2026-12-18",
@@ -45350,8 +45355,15 @@ MAX - https://bizvmax.ru/zifra_plus
     return { sent, unsent };
   }
 
-  function formatWebinarListEmails(context, key) {
-    const rows = key === "duplicates" ? context.duplicateGroups : context.registrationLists[key];
+  function getWebinarCopyRows(context, key, selection) {
+    const rows = context.registrationLists[key];
+    return key === "unsent" && selection?.size
+      ? rows.filter(row => selection.has(row.email.toLowerCase()))
+      : rows;
+  }
+
+  function formatWebinarListEmails(context, key, selection) {
+    const rows = key === "duplicates" ? context.duplicateGroups : getWebinarCopyRows(context, key, selection);
     const addresses = new Map();
     for (const row of rows) {
       const email = String(row.email || "").trim();
@@ -45361,10 +45373,10 @@ MAX - https://bizvmax.ru/zifra_plus
     return [...addresses.values()].join("; ");
   }
 
-  function formatWebinarListContacts(context, key) {
+  function formatWebinarListContacts(context, key, selection) {
     const rows = key === "duplicates"
       ? context.duplicateGroups.flatMap(group => group.entries.map(entry => ({ name: entry.name, email: group.email })))
-      : context.registrationLists[key];
+      : getWebinarCopyRows(context, key, selection);
     return rows.map(({ name, email }) => formatContactDetailsText({ name, email }))
       .filter(Boolean).join("\r\n\r\n");
   }
@@ -45442,6 +45454,11 @@ MAX - https://bizvmax.ru/zifra_plus
       const unsentButton = form.querySelector("[data-send-unsent]");
       const count = unsentButton ? selectedUnsent().size : 0;
       if (unsentButton) {
+        const selectUnsent = form.querySelector("[data-unsent-all]");
+        const total = context.registrationLists.unsent.length;
+        selectUnsent.checked = count > 0 && count === total;
+        selectUnsent.indeterminate = count > 0 && count < total;
+        selectUnsent.disabled = sending || attempted || historyState !== "ready" || !total;
         unsentButton.disabled = sending || attempted || historyState !== "ready" || previewErrors.length > 0 || !count;
         unsentButton.textContent = `Отправить напоминание (${count})`;
       }
@@ -45551,7 +45568,8 @@ MAX - https://bizvmax.ru/zifra_plus
           }
           panel.setAttribute("aria-label", labels[key]);
           const listMarkup = key === "unsent"
-            ? `<ol>${context.registrationLists.unsent.map(row => `<li><label class="webinar-recipient-choice">
+            ? `<label class="webinar-recipient-choice webinar-recipient-select-all"><input type="checkbox" data-unsent-all ${sending || attempted ? "disabled" : ""}>Выбрать всех</label>
+              <ol>${context.registrationLists.unsent.map(row => `<li><label class="webinar-recipient-choice">
                 <input type="checkbox" data-unsent-email="${escapeAttr(row.email.toLowerCase())}" ${sending || attempted ? "disabled" : ""}>
                 <span>${escapeHtml(row.name || "ФИО не указано")} — ${escapeHtml(row.email)}</span>
               </label></li>`).join("")}</ol>`
@@ -45575,7 +45593,8 @@ MAX - https://bizvmax.ru/zifra_plus
           const copyStatus = panel.querySelector('[role="status"]');
           const copyList = async (event) => {
             const emailsOnly = event.currentTarget.hasAttribute("data-webinar-copy-emails");
-            const text = emailsOnly ? formatWebinarListEmails(context, key) : formatWebinarListContacts(context, key);
+            const selection = key === "unsent" ? selectedUnsent() : undefined;
+            const text = emailsOnly ? formatWebinarListEmails(context, key, selection) : formatWebinarListContacts(context, key, selection);
             if (!text) {
               copyStatus.textContent = emailsOnly ? "Нет корректных адресов email." : "Нет заполненных контактов.";
               return;
@@ -45657,7 +45676,10 @@ MAX - https://bizvmax.ru/zifra_plus
     form.addEventListener("change", (event) => {
       if (sending || attempted || audience !== "students") return;
       const input = event.target;
-      if (input.matches("[data-unsent-email]")) {
+      if (input.matches("[data-unsent-all], [data-unsent-email]")) {
+        if (input.matches("[data-unsent-all]")) {
+          form.querySelectorAll("[data-unsent-email]").forEach(box => { box.checked = input.checked; });
+        }
         updateRecipientSelection();
         return;
       }

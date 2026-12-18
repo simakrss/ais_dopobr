@@ -15,7 +15,7 @@ const names = [
   "getStudentContextProgram", "getStudentProgramPromoMessage", "getStudentProgramMenuActions", "performStudentProgramMenuAction",
   "getWebinarTeacherOptions", "getSelectedWebinarRecipients",
   "getWebinarAuthorTeachers", "parseProgramAuthorPayments", "normalizeProgramAuthorPayments", "normalizePaymentPercent",
-  "getWebinarDeliveryLists", "formatContactDetailsText", "formatWebinarListContacts", "formatWebinarListEmails", "isWebinarEmail",
+  "getWebinarDeliveryLists", "getWebinarCopyRows", "formatContactDetailsText", "formatWebinarListContacts", "formatWebinarListEmails", "isWebinarEmail",
   "bindWebinarMessageActions", "showWebinarMessageMenu", "openWebinarMessageComposer",
   "hideFieldCopyPopup", "handleFieldCopyPopupOutside", "getStudentCommunicationAddressee",
   "getCardFieldFormulaBinding", "getCardFieldFormula", "setCardFieldFormula", "validateCardFieldFormula", "openCardFieldFormulaSettings",
@@ -378,6 +378,14 @@ async function test() {
     Object.assign(preview.registrationLists, lists);
     assert.equal(imported.c.formatWebinarListEmails(preview, "unsent").toLowerCase(), "first@example.test; second@example.test");
     assert.ok(!imported.c.formatWebinarListContacts(preview, "unsent").includes("new@example.test"));
+    const selected = new Set(["second@example.test"]);
+    assert.equal(imported.c.formatWebinarListEmails(preview, "unsent", selected).toLowerCase(), "second@example.test");
+    const contact = imported.c.formatWebinarListContacts(preview, "unsent", selected).toLowerCase();
+    assert.ok(contact.includes("second@example.test") && !contact.includes("first@example.test"));
+    for (const format of [imported.c.formatWebinarListEmails, imported.c.formatWebinarListContacts]) {
+      assert.equal(format(preview, "unsent", new Set()), format(preview, "unsent"));
+      assert.equal(format(preview, "unsent", new Set(["first@example.test", "second@example.test"])), format(preview, "unsent"));
+    }
   }
   for (const getPreview of [importPreview, teacherPreview]) {
     for (const include of [true, false]) {
