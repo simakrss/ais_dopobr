@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.687",
-    releasedAt: "2026-12-17"
+    version: "1.7.688",
+    releasedAt: "2026-12-18"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.688",
+      releasedAt: "2026-12-18",
+      changes: ["При временной занятости конвертера до начала обработки PDF остаётся в очереди. В разделе «Мои PDF» указано, когда возможна следующая попытка."]
+    },
     {
       version: "1.7.687",
       releasedAt: "2026-12-17",
@@ -32820,7 +32825,8 @@ MAX - https://bizvmax.ru/zifra_plus
     const base = photoApiUrl("/api/contracts/pdf-jobs");
     const stamp = seconds => new Date(seconds * 1000).toLocaleString("ru-RU", {dateStyle:"short", timeStyle:"short"});
     const states = {
-      waiting: item => "В очереди, место " + item.position,
+      waiting: item => "В очереди, место " + item.position
+        + (item.retryAt * 1000 > Date.now() ? " · повтор не ранее " + stamp(item.retryAt) : ""),
       running: () => "Формируется",
       ready: item => "Готово · скачать до " + stamp(item.expiresAt),
       cancelled: () => "Отменено",

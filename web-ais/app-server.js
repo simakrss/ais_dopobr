@@ -37492,6 +37492,20 @@ async function handleGeneratedDocumentPreviewCancel(req, res, authUser) {
   }
 }
 
+// Only internal queue metadata goes back to the PHP worker. Do not copy
+// native exception messages, filenames, upstream response bodies or tokens.
+function documentRelayDiagnostics(error) {
+  const stage = ["submit", "put", "commit", "status", "read", "ack"].includes(error.pdfStage) ? error.pdfStage : "relay";
+  const code = Number.isInteger(error.relayHttpStatus) ? error.relayHttpStatus : 0;
+  return { "X-AIS-PDF-Stage": stage, "X-AIS-PDF-HTTP": String(code) };
+}
+
+function sendDeferredDocument(res, error) {
+  const wait = Math.max(60, Math.min(86400, Math.ceil(((error.retryAt || 0) - Date.now()) / 1000)));
+  return sendJson(res, 202, {}, { "X-AIS-PDF-Deferred": "1", "Retry-After": String(wait),
+    ...documentRelayDiagnostics(error) });
+}
+
 async function handleContractDocument(req, res, authUser) {
   try {
     const body = await readJsonBody(req);
@@ -37574,8 +37588,9 @@ async function handleContractDocument(req, res, authUser) {
       } catch (conversionError) {
         throwIfDocumentGenerationCancelled();
         if (deferUnclaimed && conversionError.pdfUnclaimed) {
-          return sendJson(res, 202, {}, { "X-AIS-PDF-Deferred": "1" });
+          return sendDeferredDocument(res, conversionError);
         }
+        if (deferUnclaimed) Object.assign(extraHeaders, documentRelayDiagnostics(conversionError));
         outputFormat = "docx";
         result = docxResult;
         extraHeaders["X-Document-Conversion-Fallback"] = "true";
@@ -37614,8 +37629,9 @@ async function handleContractDocument(req, res, authUser) {
           } catch (conversionError) {
             throwIfDocumentGenerationCancelled();
             if (deferUnclaimed && conversionError.pdfUnclaimed) {
-              return sendJson(res, 202, {}, { "X-AIS-PDF-Deferred": "1" });
+              return sendDeferredDocument(res, conversionError);
             }
+            if (deferUnclaimed) Object.assign(extraHeaders, documentRelayDiagnostics(conversionError));
             previewBytes = result;
             previewFormat = "docx";
           }

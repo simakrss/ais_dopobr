@@ -235,7 +235,7 @@ function createClient(secret, options = {}) {
     // supplies its last confirmed lease deadline; queuing never extends it.
     const requestDeadline = Math.min(Date.now() + 20000, deadlineAt);
     const ticket=await networkPolicy.begin(action);
-    let result;
+    let result, relayHttpStatus = 0;
     try {
     signal?.throwIfAborted();
     const body = JSON.stringify(payload), resource = `/wp-json/ais-document-relay/v1/${action}`;
@@ -249,6 +249,7 @@ function createClient(secret, options = {}) {
     timing.onSent?.(Date.now());
     const response = await fetcher(endpoint, {method: "POST", redirect: "error", signal: requestSignal,
       headers: {"Content-Type": "application/json", "X-AIS-Timestamp": timestamp, "X-AIS-Nonce": nonce, "X-AIS-Signature": proof}, body});
+    relayHttpStatus = response.status;
     // Read incrementally so a broken endpoint cannot exhaust the worker's memory.
     let length = 0; const chunks = [];
     for await (const chunk of response.body) {
@@ -265,6 +266,9 @@ function createClient(secret, options = {}) {
       });
     }
     } catch(error) {
+      // Keep response status even for a proxy's HTML error. The default
+      // failure() status (503) is not evidence that the remote service was busy.
+      if (error instanceof Error && Object.isExtensible(error)) error.relayHttpStatus = relayHttpStatus;
       // An explicit caller cancellation is not a provider/network failure. Its
       // separate owner-authenticated cancel still observes shared cooldowns.
       if(signal?.aborted)await networkPolicy.success(ticket,{});
@@ -306,12 +310,18 @@ function createClient(secret, options = {}) {
     const id = crypto.randomBytes(16).toString("hex"), owner = crypto.randomBytes(32).toString("hex");
     const input = encrypt(secret, {kind, payload}, id, "input");
     const identity = {id, owner}; let submitted = false;
+    let stage = "submit";
     try {
       // Remember before sending: even a lost response must be followed by cancellation.
       submitted = true;
       await call("submit", {...identity, kind, size: input.length, digest: hash(input)}, combined);
+      stage = "put";
       await put("put", identity, input, combined);
+      // The relay cannot claim an "uploading" job. Once commit is attempted
+      // even a lost reply is ambiguous, so never requeue based on HTTP alone.
+      stage = "commit";
       await call("commit", identity, combined);
+      stage = "status";
       const queuedAt = Date.now();
       for (;;) {
         combined.throwIfAborted();
@@ -328,8 +338,10 @@ function createClient(secret, options = {}) {
           throw Object.assign(failure("Ожидание исполнителя PDF."), {pdfUnclaimed: true});
         }
         if (status.state === "complete") {
+          stage = "read";
           const bytes = await read(identity, status.size, status.digest, combined);
           const result = decrypt(secret, bytes, id, "output");
+          stage = "ack";
           await call("ack", identity, combined);
           submitted = false;
           if (!result.ok) throw failure(result.error || "Не удалось обработать документ.");
@@ -338,6 +350,17 @@ function createClient(secret, options = {}) {
         if (["cancelled", "failed"].includes(status.state)) throw failure("Задание отменено или исполнитель недоступен. Повторите обработку.");
         await pause(POLL_MS, combined);
       }
+    } catch (error) {
+      if (deferUnclaimed && kind === "pdf" && !combined.aborted && error instanceof Error && Object.isExtensible(error)) {
+        const http = error.relayHttpStatus;
+        const network = http === 0 && (["TimeoutError", "AbortError"].includes(error.name)
+          || ["ECONNRESET", "ECONNREFUSED", "ETIMEDOUT", "EAI_AGAIN", "UND_ERR_CONNECT_TIMEOUT",
+              "UND_ERR_SOCKET", "UND_ERR_HEADERS_TIMEOUT"].includes(error.cause?.code || error.code));
+        error.pdfStage = stage;
+        if ((stage === "submit" || stage === "put")
+          && (network || [408, 429, 500, 502, 503, 504].includes(http))) error.pdfUnclaimed = true;
+      }
+      throw error;
     } finally {
       clearTimeout(timeout);
       if (submitted) await call("cancel", identity).catch(() => null);

@@ -334,6 +334,14 @@ PY;
     return array_merge(['/usr/bin/python3', '-IB', '-c', $launcher], $command);
 }
 
+function gateway_inbox_deferred(string $stage, int $delay = 60, int $status = 0): array
+{
+    return ['status' => 202, 'headers' => [
+        'X-AIS-PDF-Deferred' => '1', 'X-AIS-PDF-Stage' => $stage,
+        'X-AIS-PDF-HTTP' => (string)$status, 'Retry-After' => (string)$delay,
+    ], 'body' => ''];
+}
+
 function gateway_run_node(string $url, string $method, array $headers, string $body, $inboxSlot = null): array
 {
     $runtimeRoot = dirname(__DIR__, 2) . '/lms-runtime';
@@ -424,6 +432,7 @@ function gateway_run_node(string $url, string $method, array $headers, string $b
             putenv($oldNodeOptions === false ? 'NODE_OPTIONS' : 'NODE_OPTIONS=' . $oldNodeOptions);
         }
         if (!is_resource($process)) {
+            if (is_resource($inboxSlot)) return gateway_inbox_deferred('spawn');
             throw new RuntimeException('Не удалось запустить серверную обработку запроса.');
         }
         fclose($pipes[0]);
@@ -446,11 +455,25 @@ function gateway_run_node(string $url, string $method, array $headers, string $b
         $metadata = $metadataText === false ? null : json_decode($metadataText, true);
         if ($generation && (($processStatus['exitcode'] === 75 && !$metadataText)
             || (($metadata['status'] ?? 0) === 202 && gateway_response_header($metadata, 'X-AIS-PDF-Deferred') === '1'))) {
-            if (is_resource($inboxSlot)) return ['status' => 202, 'headers' => ['X-AIS-PDF-Deferred' => '1'], 'body' => ''];
+            if (is_resource($inboxSlot)) {
+                if (!$metadataText) return gateway_inbox_deferred('capacity');
+                return gateway_inbox_deferred(gateway_response_header($metadata, 'X-AIS-PDF-Stage') ?: 'relay',
+                    (int)gateway_response_header($metadata, 'Retry-After'), (int)gateway_response_header($metadata, 'X-AIS-PDF-HTTP'));
+            }
             return $key !== '' ? gateway_queue_restore($data, $key, $request) : gateway_document_busy();
         }
         if (!is_array($metadata) || !isset($metadata['status'])) {
             $details = trim((string) @file_get_contents($stderrPath));
+            if (is_resource($inboxSlot)) {
+                // Node's platform scheduler initializes before the JS entry point.
+                // Other signals / thread errors may be post-save. Do not replay.
+                if (!$metadataText && str_contains($details, 'DelayedTaskScheduler::Start')
+                    && str_contains($details, 'uv_thread_create')) return gateway_inbox_deferred('node-start');
+                return ['status' => 500, 'headers' => ['X-AIS-PDF-Stage' => 'no-response',
+                    'X-AIS-PDF-Exit' => (string)($processStatus['exitcode'] ?? -1),
+                    'X-AIS-PDF-Signal' => (string)($processStatus['termsig'] ?? 0)],
+                    'body' => json_encode(['error' => 'Нет подтверждения обработки. Проверьте раздел «Мои PDF».'])];
+            }
             throw new RuntimeException(
                 'Серверная обработка не вернула ответ.'
                 . ($details !== '' ? ' ' . mb_substr($details, 0, 800, 'UTF-8') : '')

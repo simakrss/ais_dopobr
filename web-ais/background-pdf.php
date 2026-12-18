@@ -120,7 +120,8 @@ final class AisPdfInbox
             }
         }
         return ['id' => $id, 'state' => $job['state'], 'position' => $position, 'name' => $job['name'],
-            'preview' => $job['preview'], 'createdAt' => $job['created'], 'expiresAt' => $job['until']];
+            'preview' => $job['preview'], 'createdAt' => $job['created'], 'expiresAt' => $job['until'],
+            'retryAt' => $job['state'] === 'waiting' ? ($job['retryAt'] ?? 0) : 0];
     }
 
     private static function name(string $name): string
@@ -252,11 +253,24 @@ final class AisPdfInbox
         $this->locked(function (&$jobs, $now) use ($id, $response) {
             $job = &$jobs[$id];
             if ($job['state'] !== 'running') throw new RuntimeException('Неверное состояние задания.');
-            if ($response['status'] === 202 && gateway_response_header($response, 'X-AIS-PDF-Deferred') === '1') {
-                // Only an explicit pre-launch refusal or a confirmed withdrawal
-                // of an unclaimed conversion is safe to retry.
+            $stage = gateway_response_header($response, 'X-AIS-PDF-Stage');
+            $known = ['capacity', 'node-start', 'spawn', 'submit', 'put', 'commit', 'relay', 'status', 'read', 'ack', 'no-response', 'exception'];
+            $stage = in_array($stage, $known, true) ? $stage : 'render';
+            $deferred = $response['status'] === 202 && gateway_response_header($response, 'X-AIS-PDF-Deferred') === '1';
+            // Keep only a small, encrypted, owner-independent technical trace.
+            $job['trace'][] = ['at' => $now, 'stage' => $stage, 'status' => (int)$response['status'],
+                'http' => (int)gateway_response_header($response, 'X-AIS-PDF-HTTP'),
+                'exit' => (int)gateway_response_header($response, 'X-AIS-PDF-Exit'),
+                'signal' => (int)gateway_response_header($response, 'X-AIS-PDF-Signal')];
+            $job['trace'] = array_slice($job['trace'], -4);
+            if ($deferred) {
+                // One retry per admission window, no process sleeps and no
+                // extension of the original TTL. Respect upstream Retry-After.
+                $job['deferrals'] = min(5, ($job['deferrals'] ?? 0) + 1);
+                $pause = min(900, 60 * (2 ** ($job['deferrals'] - 1)));
+                $pause = max($pause, min(86400, (int)gateway_response_header($response, 'Retry-After')));
                 $job['state'] = 'waiting';
-                $job['retryAt'] = $now + 10;
+                $job['retryAt'] = $now + $pause;
                 return;
             }
             $job['state'] = 'failed';
@@ -339,7 +353,7 @@ final class AisPdfInbox
                 $this->finish($id, $response);
                 return $response['status'] === 202 ? null : $response;
             } catch (Throwable $error) {
-                $this->finish($id, ['status' => 500]);
+                $this->finish($id, ['status' => 500, 'headers' => ['X-AIS-PDF-Stage' => 'exception']]);
                 throw $error;
             }
         } finally { fclose($slot); }
