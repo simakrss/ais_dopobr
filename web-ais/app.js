@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.698",
+    version: "1.7.699",
     releasedAt: "2026-12-18"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.699",
+      releasedAt: "2026-12-18",
+      changes: ["Новые массовые отправки в журнале объединены по запуску. Раскройте строку, чтобы увидеть адресатов и результат каждого письма."]
+    },
     {
       version: "1.7.698",
       releasedAt: "2026-12-18",
@@ -20468,7 +20473,7 @@ MAX - https://bizvmax.ru/zifra_plus
         onProgress(`Отправка: ${item.definition.title} — ${current.email}`);
         const attachment = await createStudentDocumentEmailAttachment(result.blob, result.fileName, result.outputFormat);
         options.signal?.throwIfAborted();
-        const sent = await sendServerEmail({ email: current.email, subject: protocolEmail?.subject || `${item.definition.title}: ${record.name}`,
+        const sent = await sendServerEmail({ mailBatchId: options.mailBatchId, email: current.email, subject: protocolEmail?.subject || `${item.definition.title}: ${record.name}`,
           message: protocolEmail?.message || `Добрый день!\n\nНаправляем документ «${item.definition.title}» по итогам обучения слушателя ${record.name} по программе «${getStudentContextProgram(record)?.name || record.program || ""}».\nДокумент приложен к письму.\n\nУчебный центр «Цифровизация Плюс»`,
           attachment, recipientMode: "student", recipientLabel: "председателя комиссии", skipConfirmation: true, quiet: true,
           entityType: "students", entityId: record.id, entityName: record.name, messageType: "Итоговые документы председателю комиссии" });
@@ -20706,6 +20711,7 @@ MAX - https://bizvmax.ru/zifra_plus
           session.running = true; session.stop = false; paint();
           session.generationTaskId = beginDocumentGeneration("Ведомости и протоколы", { onCancel: () => { session.stop = true; } });
           options.signal = getDocumentGenerationSignal(session.generationTaskId);
+          options.mailBatchId = items.length > 1 ? createMailBatchId() : "";
           const task = startMailTask(backdrop, "Ведомости и протоколы");
           const progress = $("[data-task-progress]"); progress.hidden = false; progress.max = items.length; progress.value = 0;
           try {
@@ -30758,7 +30764,31 @@ MAX - https://bizvmax.ru/zifra_plus
     `;
   }
 
+  function renderAuditMailRecipients(recipients) {
+    return `<section class="employee-audit-expanded-section">
+      <h4>Получатели и результаты отправки</h4>
+      ${recipients.map(item => `<details class="audit-mail-recipient">
+        <summary>
+          <span>${escapeHtml(formatDateTimeRu(item.createdAt))}</span>
+          <strong>${escapeHtml(item.entityLabel !== item.after ? item.entityLabel || "—" : "—")}</strong>
+          <span>${escapeHtml(item.after || "—")}</span>
+          <strong class="${item.action === "Отправлено письмо" ? "is-sent" : "is-warning"}">${escapeHtml(item.action)}</strong>
+        </summary>
+        <p>${escapeHtml(item.details || "—")}</p>
+      </details>`).join("")}
+    </section>`;
+  }
+
   function renderAuditRow(row, showObject) {
+    const recipients = row.mailRecipients;
+    if (recipients?.length) {
+      const sent = recipients.filter(item => item.action === "Отправлено письмо").length;
+      const errors = recipients.filter(item => item.action === "Ошибка отправки письма").length;
+      const unknown = recipients.length - sent - errors;
+      row = { ...row, action: `Отправлено писем: ${sent} из ${recipients.length}`,
+        entityLabel: "Массовая рассылка", entityId: "", entityType: "", field: "", after: "",
+        details: [errors && `Ошибок: ${errors}`, unknown && `Не подтверждено: ${unknown}`, row.mailSubject].filter(Boolean).join(" · ") };
+    }
     const count = row.changes?.length || (row.field || row.before || row.after ? 1 : 0);
     const date = formatDateTimeRu(row.createdAt || row.date);
     return `
@@ -30787,10 +30817,11 @@ MAX - https://bizvmax.ru/zifra_plus
                 <div><dt>Источник</dt><dd>${escapeHtml(row.source || "—")}</dd></div>
                 <div><dt>IP</dt><dd>${escapeHtml(row.ip || "—")}</dd></div>
               </dl>
-              <section class="employee-audit-expanded-section">
-                <h4>Что конкретно изменилось</h4>
-                ${renderEmployeeAuditExpandedChanges(row)}
-              </section>
+              ${recipients?.length ? renderAuditMailRecipients(recipients) : `
+                <section class="employee-audit-expanded-section">
+                  <h4>Что конкретно изменилось</h4>
+                  ${renderEmployeeAuditExpandedChanges(row)}
+                </section>`}
               <section class="employee-audit-expanded-section">
                 <h4>Описание действия</h4>
                 <p>${escapeHtml(row.details || "Дополнительное описание отсутствует.")}</p>
@@ -45346,6 +45377,7 @@ MAX - https://bizvmax.ru/zifra_plus
     if (!recipients.length) throw new Error("Выберите хотя бы одного получателя.");
     const results = [];
     let stopped = "";
+    const mailBatchId = context.audience === "students" ? createMailBatchId() : "";
     // Validate the live selection once. Afterwards navigation must not replace the approved import rows.
     const frozenImport = context.fromImport ? { allInPeriod: context.allInPeriod,
       rows: context.registrationLists.selected.map(row => ({ ...row })) } : null;
@@ -45364,7 +45396,7 @@ MAX - https://bizvmax.ru/zifra_plus
       let sent;
       try {
         sent = await sendServerEmail({
-          email: recipient.email, subject: content.subject, message: content.message,
+          mailBatchId, email: recipient.email, subject: content.subject, message: content.message,
           requestDeliveryAndReadReceipts: content.requestDeliveryAndReadReceipts,
           entityType: context.audience === "teacher" ? "contracts" : recipient.fromApplication ? "email" : "students",
           entityId: recipient.id, entityName: recipient.name,
@@ -45854,6 +45886,10 @@ MAX - https://bizvmax.ru/zifra_plus
     (form.elements.teacherId || form.elements.subject).focus({ preventScroll: true });
   }
 
+  function createMailBatchId() {
+    return globalThis.crypto?.randomUUID?.() || Date.now() + "-" + Math.random().toString(36).slice(2).padEnd(12, "0");
+  }
+
   function startMailTask(panel, title) {
     let dock = document.querySelector("[data-mail-dock]");
     if (!dock) {
@@ -45962,6 +45998,7 @@ MAX - https://bizvmax.ru/zifra_plus
     entityName = null,
     requestDeliveryAndReadReceipts,
     webinarReminder,
+    mailBatchId,
     quiet = false
   }) {
     const normalizedSubject = normalizeServerEmailSubject(subject);
@@ -46029,6 +46066,7 @@ MAX - https://bizvmax.ru/zifra_plus
             ? { attachments: resolvedAttachments }
             : {}),
           auditContext: {
+            mailBatchId,
             entityType,
             entityId: auditEntityId,
             entityName: auditEntityName,
@@ -64104,6 +64142,7 @@ MAX - https://bizvmax.ru/zifra_plus
   }
 
   async function runStudentBulkMessage(records, messageKey, updateProgress) {
+    const mailBatchId = records.length > 1 ? createMailBatchId() : "";
     const definition = studentCommunicationMessages.find((item) => item.key === messageKey);
     const result = { success: 0, skipped: 0, failed: 0, details: [] };
     for (let index = 0; index < records.length; index += 1) {
@@ -64125,7 +64164,7 @@ MAX - https://bizvmax.ru/zifra_plus
         recipientMode: "student",
         messageType: definition?.label || "Сообщение от учебного центра",
         skipConfirmation: true,
-        quiet: true,
+        quiet: true, mailBatchId,
         entityType: "students",
         entityId: record.id,
         entityName: record.name
@@ -64323,6 +64362,7 @@ MAX - https://bizvmax.ru/zifra_plus
   }
 
   async function runStudentBulkPortalAccess(records, eventDate, updateProgress) {
+    const mailBatchId = records.length > 1 ? createMailBatchId() : "";
     const result = { success: 0, skipped: 0, failed: 0, details: [] };
     const subject = getSdoSettingValue("portalAccessEmailSubject").trim()
       || "Доступ к порталу дистанционного обучения Цифровизация Плюс";
@@ -64364,7 +64404,7 @@ MAX - https://bizvmax.ru/zifra_plus
           recipientMode: "student",
           messageType: "Доступ к порталу дистанционного обучения",
           skipConfirmation: true,
-          quiet: true,
+          quiet: true, mailBatchId,
           entityType: "students",
           entityId: record.id,
           entityName: record.name
@@ -64460,6 +64500,7 @@ MAX - https://bizvmax.ru/zifra_plus
       }
     }
     if (autoFill) result.notice = await persistStudentBulkChanges();
+    const mailBatchId = records.length > 1 ? createMailBatchId() : "";
     const generationGroups = isGroupOrder && emailDeliveryMode !== "student"
       ? [...preparedRecords.reduce((groups, record) => {
           const orderField = operation === "enrollmentOrder" ? "enrollmentOrderNo" : "expulsionOrderNo";
@@ -64515,7 +64556,7 @@ MAX - https://bizvmax.ru/zifra_plus
           {
             storageRequest: () => getStudentBulkDocumentStorageRequest(record, effectiveTemplate),
             skipEmailConfirmation: true,
-            quietEmail: true,
+            quietEmail: true, mailBatchId,
             skipPreview: true,
             skipOpenAfterGeneration: true,
             signal
@@ -77804,6 +77845,7 @@ MAX - https://bizvmax.ru/zifra_plus
           recipientMode: emailRequest.recipientMode,
           messageType: options.messageType || documentTemplate.title || "Документ слушателя",
           skipConfirmation: true,
+          mailBatchId: options.mailBatchId,
           quiet: options.quietEmail === true
         });
         if (documentTemplate.documentKind === "contract" && (!options.entityType || options.entityType === "students")) {

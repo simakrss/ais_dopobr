@@ -13142,6 +13142,24 @@ body.card-window-moving {
   min-height: 25px;
   white-space: nowrap;
 }
+.audit-mail-recipient {
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.audit-mail-recipient summary {
+  display: grid;
+  grid-template-columns: 16px 160px 1fr 1fr 240px;
+  align-items: center;
+  gap: 8px;
+  padding: 6px;
+  cursor: pointer;
+}
+.audit-mail-recipient summary::before { content: "▸"; }
+.audit-mail-recipient[open] summary::before { content: "▾"; }
+.audit-mail-recipient .is-sent { color: #047857; }
+.audit-mail-recipient .is-warning { color: #a63a12; }
+.audit-mail-recipient p { padding: 8px; background: var(--panel-soft); }
+
 .audit-row-toggle::before {
   content: "▸";
   color: var(--accent);

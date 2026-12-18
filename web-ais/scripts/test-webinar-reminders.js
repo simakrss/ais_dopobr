@@ -16,7 +16,7 @@ const names = [
   "getWebinarTeacherOptions", "getSelectedWebinarRecipients",
   "getWebinarAuthorTeachers", "parseProgramAuthorPayments", "normalizeProgramAuthorPayments", "normalizePaymentPercent",
   "getWebinarDeliveryLists", "getWebinarCopyRows", "formatContactDetailsText", "formatWebinarListContacts", "formatWebinarListEmails", "isWebinarEmail",
-  "startMailTask", "bindWebinarMessageActions", "showWebinarMessageMenu", "openWebinarMessageComposer",
+  "createMailBatchId", "startMailTask", "bindWebinarMessageActions", "showWebinarMessageMenu", "openWebinarMessageComposer",
   "hideFieldCopyPopup", "handleFieldCopyPopupOutside", "getStudentCommunicationAddressee",
   "getCardFieldFormulaBinding", "getCardFieldFormula", "setCardFieldFormula", "validateCardFieldFormula", "openCardFieldFormulaSettings",
   "showFieldCopyPopup", "renderCommunicationActionIcon", "chooseUnsavedChangesAction"
@@ -265,6 +265,10 @@ async function test() {
     assert.ok(!message.includes(program.webinarJoinUrl), "Never put a stale meeting in the reminder");
     const sent = await primary.c.deliverWebinarMessages(preview, { subject: "Проверка", message });
     assert.equal(sent.sent, preview.recipients.length);
+    if (audience === "students") {
+      assert.ok(primary.calls[0].mailBatchId);
+      assert.equal(new Set(primary.calls.map(call => call.mailBatchId)).size, 1);
+    }
     assert.ok(primary.calls.every(call => call.message.includes(mainJoinUrl)));
     assert.equal(JSON.stringify(program), before, "Preview and sending must not mutate the program");
     program.gradeReportUrl = "https://salutejazz.ru/calls/new-meeting?psw=Changed";

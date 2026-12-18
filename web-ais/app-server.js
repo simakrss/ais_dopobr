@@ -1783,6 +1783,10 @@ async function appendAuditEntry(payload, user, req) {
     userAgent: auditText(req.headers["user-agent"], 500),
     source: auditText(payload?.source || "web", 80)
   };
+  if (entry.source === "smtp" && /^[a-zA-Z0-9-]{16,64}$/.test(payload.mailBatchId || "")) {
+    entry.mailBatchId = String(payload.mailBatchId);
+    entry.mailSubject = auditText(payload.mailSubject, 240);
+  }
   if (changes.length) {
     if (!entry.field) {
       entry.field = [...new Set(changes.map((change) => change.label || change.field))].join(", ");
@@ -1899,6 +1903,25 @@ function getAuditFilters(searchParams) {
   return filters;
 }
 
+function groupAuditMail(rows) {
+  const groups = new Map(), result = [];
+  for (const row of rows) {
+    if (row.source !== "smtp" || !row.mailBatchId) {
+      result.push(row);
+      continue;
+    }
+    const key = JSON.stringify([row.userId, row.user, row.mailBatchId]);
+    if (!groups.has(key)) {
+      const group = { ...row, mailRecipients: [] };
+      groups.set(key, group);
+      result.push(group);
+    }
+    const { entityLabel, after, action, createdAt, details } = row;
+    groups.get(key).mailRecipients.push({ entityLabel, after, action, createdAt, details });
+  }
+  return result;
+}
+
 function getAuditFilterOptions(rows) {
   const options = {};
   for (const key of ["user", "role", "action", "area", "entityType", "source"]) {
@@ -1989,11 +2012,12 @@ async function handleAuditRequest(req, res, user, requestUrl) {
     return true;
   }
   const pageSize = Math.max(10, Math.min(200, Number(requestUrl.searchParams.get("pageSize")) || 50));
-  const pages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const journal = studentPaths.has(requestUrl.pathname) ? filtered : groupAuditMail(filtered);
+  const pages = Math.max(1, Math.ceil(journal.length / pageSize));
   const page = Math.max(1, Math.min(pages, Number(requestUrl.searchParams.get("page")) || 1));
   sendJson(res, 200, {
-    items: filtered.slice((page - 1) * pageSize, page * pageSize),
-    total: filtered.length,
+    items: journal.slice((page - 1) * pageSize, page * pageSize),
+    total: journal.length,
     page,
     pageSize,
     pages,
@@ -41241,6 +41265,8 @@ async function handleServerEmail(req, res, authUser) {
       entityLabel: entityLabel || auditRecipient,
       field: "email",
       after: auditRecipient,
+      mailBatchId: auditContext.mailBatchId,
+      mailSubject: auditSubject,
       details,
       source
     }, authUser, req);

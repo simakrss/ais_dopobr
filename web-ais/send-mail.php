@@ -815,6 +815,8 @@ try {
                     : 'Уведомление о доставке не запрашивалось'),
         ]),
         'source' => 'smtp',
+        'mailBatchId' => $auditContext['mailBatchId'] ?? '',
+        'mailSubject' => $subject,
     ], $currentUser);
 } catch (Throwable $error) {
     if ($reminderPdo && $reminderPdo->inTransaction()) $reminderPdo->rollBack();
@@ -839,6 +841,8 @@ try {
             'Ошибка: ' . ais_audit_text($error->getMessage(), 1000),
         ]),
         'source' => 'smtp',
+        'mailBatchId' => $auditContext['mailBatchId'] ?? '',
+        'mailSubject' => $subject,
     ], $currentUser);
     send_json(502, [
         'ok' => false,

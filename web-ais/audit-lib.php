@@ -94,6 +94,11 @@ function ais_audit_append(array $payload, array $user): array
         'userAgent' => ais_audit_text($_SERVER['HTTP_USER_AGENT'] ?? '', 500),
         'source' => ais_audit_text($payload['source'] ?? 'web', 80),
     ];
+    if ($entry['source'] === 'smtp' && is_string($payload['mailBatchId'] ?? null)
+        && preg_match('/^[a-zA-Z0-9-]{16,64}$/D', $payload['mailBatchId'])) {
+        $entry['mailBatchId'] = $payload['mailBatchId'];
+        $entry['mailSubject'] = ais_audit_text($payload['mailSubject'] ?? '', 240);
+    }
     if ($changes !== []) {
         if ($entry['field'] === '') {
             $entry['field'] = implode(', ', array_values(array_unique(array_map(
@@ -289,6 +294,28 @@ function ais_audit_filter_options(array $rows): array
     return $options;
 }
 
+function ais_audit_group_mail(array $rows): array
+{
+    $groups = [];
+    $result = [];
+    foreach ($rows as $row) {
+        if (($row['source'] ?? '') !== 'smtp' || empty($row['mailBatchId'])) {
+            $result[] = $row;
+            continue;
+        }
+        $key = serialize([$row['userId'] ?? '', $row['user'] ?? '', $row['mailBatchId']]);
+        if (!isset($groups[$key])) {
+            $groups[$key] = count($result);
+            $row['mailRecipients'] = [];
+            $result[] = $row;
+        }
+        $result[$groups[$key]]['mailRecipients'][] = array_intersect_key($row, array_flip([
+            'entityLabel', 'after', 'action', 'createdAt', 'details',
+        ]));
+    }
+    return $result;
+}
+
 function ais_audit_query(
     array $filters,
     int $page = 1,
@@ -298,6 +325,7 @@ function ais_audit_query(
 {
     $rows = ais_audit_read_rows();
     $filtered = ais_audit_filter_rows($rows, $filters);
+    if ($optionScope === null) $filtered = ais_audit_group_mail($filtered);
     $optionRows = $optionScope === null ? $rows : ais_audit_filter_rows($rows, $optionScope);
     $pageSize = max(10, min(200, $pageSize));
     $total = count($filtered);
