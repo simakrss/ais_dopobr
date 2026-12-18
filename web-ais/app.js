@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.692",
+    version: "1.7.693",
     releasedAt: "2026-12-18"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.693",
+      releasedAt: "2026-12-18",
+      changes: ["В импорте доступно сообщение для диалога по неоплаченной заявке. В меню ссылок в текстовых полях добавлен пункт «Перейти…»."]
+    },
     {
       version: "1.7.692",
       releasedAt: "2026-12-18",
@@ -8525,7 +8530,7 @@ MAX - https://bizvmax.ru/zifra_plus
     event.detail.busy ||= Boolean(state.modal || state.adminSettingsDirty || recordFormSavePending || pkReportUi.loading
       || rusenderUi.busy || rusenderUi.form || rusenderUi.preview || document.querySelector("[data-rs-connection] input")?.value
       || sharedStateDirty || sharedStateSaveRunning || sharedStatePendingCount || sharedStateConflict
-      || isSettingsDraftSessionActive() || document.querySelector("[data-student-program-promo-dialog], [data-attestation-tasks]"));
+      || isSettingsDraftSessionActive() || document.querySelector("[data-application-dialogue], [data-student-program-promo-dialog], [data-attestation-tasks]"));
   });
   let recordLocks = new Map();
   let recordLocksPollRunning = false;
@@ -12618,12 +12623,12 @@ MAX - https://bizvmax.ru/zifra_plus
       || state.adminSettingsDirty
       || isSettingsDraftSessionActive()
       || document.visibilityState !== "visible"
-      || document.querySelector("[data-student-program-promo-dialog], [data-attestation-tasks]")
+      || document.querySelector("[data-application-dialogue], [data-student-program-promo-dialog], [data-attestation-tasks]")
     ) return;
     sharedStatePollRunning = true;
     try {
       const metadata = await requestSharedApplicationState("metadata=1");
-      if (document.querySelector("[data-student-program-promo-dialog], [data-attestation-tasks]")) return;
+      if (document.querySelector("[data-application-dialogue], [data-student-program-promo-dialog], [data-attestation-tasks]")) return;
       if (!metadata.exists) return;
       sharedStateOffline = Boolean(metadata.offline);
       sharedStatePendingCount = Math.max(0, Number(metadata.pendingCount) || 0);
@@ -15614,6 +15619,12 @@ MAX - https://bizvmax.ru/zifra_plus
       if (unsaved) unsaved.cancelUnsavedChangesDialog?.();
       else if (preview) preview.closeGeneratedDocumentPreview?.(false);
       else attestationTasks.closeAttestationTasks?.();
+      restoreCancelledAisHistoryNavigation(currentSnapshot);
+      return;
+    }
+    const dialogue = document.querySelector("[data-application-dialogue]");
+    if (dialogue) {
+      dialogue.closeApplicationDialogue();
       restoreCancelledAisHistoryNavigation(currentSnapshot);
       return;
     }
@@ -23322,6 +23333,73 @@ MAX - https://bizvmax.ru/zifra_plus
     return title ? "title:" + title : "";
   }
 
+  function getApplicationDialogue(row, program) {
+    if (row.paid || getStudentApplicationReceiptAmount(row) > 0) {
+      return { reason: "В заявке уже отмечена оплата." };
+    }
+    const title = (getStudentApplicationProgramTitle(row) || String(program?.name || "").trim())
+      .replace(/^«(.+)»$/u, "$1");
+    if (!title) return { reason: "Не указано название программы." };
+    return { text: `Здравствуйте! Спасибо за заявку на программу «${title}». Будем рады видеть вас среди наших слушателей!
+
+Пока мы не видим подтверждения оплаты. Подскажите, пожалуйста, когда вам будет удобно оплатить обучение?
+
+Если остались вопросы о программе или нужна помощь с оплатой, напишите нам — с удовольствием поможем!` };
+  }
+
+  function openApplicationDialogue(row, program, opener) {
+    const { text, reason } = getApplicationDialogue(row, program);
+    if (reason || document.querySelector("[data-application-dialogue]")) return;
+    const backdrop = document.createElement("div");
+    backdrop.className = "modal-backdrop custom-record-email-backdrop";
+    backdrop.dataset.applicationDialogue = "";
+    backdrop.innerHTML = `<section class="modal custom-record-email-dialog student-program-promo-dialog" role="dialog" aria-modal="true" aria-labelledby="applicationDialogueTitle">
+      <header class="modal-head custom-record-email-head"><div><h2 id="applicationDialogueTitle">Сообщение для диалога</h2><p>${escapeHtml(row.name || "")}</p></div>
+        <button type="button" class="icon-button" data-dialogue-close aria-label="Закрыть">×</button></header>
+      <div class="custom-record-email-body">
+        <label class="custom-record-email-message-field">Текст сообщения<textarea rows="10"></textarea></label>
+      </div>
+      <footer class="custom-record-email-footer"><span role="status" data-promo-status></span>
+        <button type="button" class="ghost-button" data-dialogue-close>Закрыть</button>
+        <button type="button" class="primary-button" data-dialogue-copy>Копировать сообщение</button>
+      </footer></section>`;
+    const editor = backdrop.querySelector("textarea");
+    const status = backdrop.querySelector('[role="status"]');
+    const copy = backdrop.querySelector("[data-dialogue-copy]");
+    editor.value = text;
+    editor.addEventListener("input", () => {
+      copy.disabled = !editor.value.trim();
+      status.textContent = "";
+    });
+    copy.addEventListener("click", async () => {
+      try {
+        if (await copyTextToClipboard(editor.value) === false) throw new Error();
+        status.textContent = "Сообщение скопировано";
+      } catch {
+        editor.select();
+        status.textContent = "Не удалось скопировать. Скопируйте выделенный текст вручную.";
+      }
+    });
+    const close = () => {
+      backdrop.remove();
+      opener?.focus({ preventScroll: true });
+    };
+    backdrop.closeApplicationDialogue = close;
+    backdrop.querySelectorAll("[data-dialogue-close]").forEach(button => button.addEventListener("click", close));
+    backdrop.addEventListener("pointerdown", event => { if (event.target === backdrop) close(); });
+    backdrop.addEventListener("keydown", event => {
+      if (event.key !== "Tab") return;
+      const controls = backdrop.querySelectorAll("button:not(:disabled), textarea");
+      const first = controls[0], last = controls[controls.length - 1];
+      if (event.shiftKey ? event.target === first : event.target === last) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+      }
+    });
+    document.body.appendChild(backdrop);
+    editor.focus({ preventScroll: true });
+  }
+
   function showStudentApplicationsImportContextMenu(rowElement, x, y) {
     closeStudentApplicationsImportContextMenu();
     if (!(rowElement instanceof Element) || !rowElement.isConnected) return;
@@ -23331,6 +23409,7 @@ MAX - https://bizvmax.ru/zifra_plus
     if (!application) return;
     const links = getStudentApplicationsImportContextLinks(application);
     const program = getStudentApplicationProgram(application);
+    const dialogueReason = getApplicationDialogue(application, program).reason;
     const programActions = getStudentProgramMenuActions(program)
       .filter(item => ["copy-promo", "students", "teacher"].includes(item.action));
     const programReason = !canAccessView("programs") ? "Нет доступа к разделу «Программы»"
@@ -23388,6 +23467,11 @@ MAX - https://bizvmax.ru/zifra_plus
         </svg>
         <span>Перейти к образовательной программе</span>
       </button>
+      <button data-student-application-import-link="dialogue" type="button" role="menuitem" tabindex="-1"
+        ${dialogueReason ? `disabled aria-disabled="true" title="${escapeAttr(dialogueReason)}"` : ""}>
+        ${renderCommunicationActionIcon("mail")}
+        <span>Сообщение для диалога</span>
+      </button>
       ${programActions.map(item => `
         <button data-student-application-import-link="${item.action}" type="button" role="menuitem" tabindex="-1"
           ${item.disabled ? 'disabled aria-disabled="true"' : ""} ${item.title ? `title="${escapeAttr(item.title)}"` : ""}>
@@ -23416,6 +23500,11 @@ MAX - https://bizvmax.ru/zifra_plus
           closeStudentApplicationsImportContextMenu({ restoreFocus: true });
           void openProgramCardById(program.id, state.studentApplicationsImport)
             .catch(error => alert(error.message || "Не удалось открыть карточку программы."));
+          return;
+        }
+        if (action === "dialogue") {
+          closeStudentApplicationsImportContextMenu({ restoreFocus: true });
+          openApplicationDialogue(application, program, rowElement);
           return;
         }
         if (programActions.some(item => item.action === action && !item.disabled)) {
@@ -47937,6 +48026,11 @@ MAX - https://bizvmax.ru/zifra_plus
       else attestationTasks.closeAttestationTasks?.();
       return true;
     }
+    const dialogue = document.querySelector("[data-application-dialogue]");
+    if (dialogue) {
+      dialogue.closeApplicationDialogue();
+      return true;
+    }
     const promoDialog = document.querySelector("[data-student-program-promo-dialog]");
     if (promoDialog) {
       if (document.querySelector("[data-unsaved-changes-dialog]")) document.querySelector("[data-unsaved-changes-dialog]").cancelUnsavedChangesDialog?.();
@@ -52923,6 +53017,7 @@ MAX - https://bizvmax.ru/zifra_plus
       || !Number.isFinite(requestedY)
       || (requestedX === 0 && requestedY === 0);
     const controlRect = control?.getBoundingClientRect?.();
+    const contextUrl = window.AISFieldHtmlLinks?.getContextUrl?.(control, requestedX, requestedY);
     const popupX = keyboardOpen && controlRect ? controlRect.left : requestedX;
     const popupY = keyboardOpen && controlRect ? controlRect.bottom + 4 : requestedY;
     const popup = document.createElement("div");
@@ -52947,6 +53042,9 @@ MAX - https://bizvmax.ru/zifra_plus
         </button>
         <span class="field-copy-divider" aria-hidden="true"></span>
       ` : ""}
+      ${contextUrl ? `<button type="button" data-open-field-link>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4 10 14M10 5H5v14h14v-5"></path></svg>
+        <span>Перейти…</span></button>` : ""}
       <button data-action="copy-field-value" type="button">
         <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
           <rect x="9" y="9" width="10" height="10" rx="2"></rect>
@@ -53007,6 +53105,10 @@ MAX - https://bizvmax.ru/zifra_plus
         </button>
       ` : ""}
     `;
+    popup.querySelector("[data-open-field-link]")?.addEventListener("click", () => {
+      hideFieldCopyPopup({ restoreFocus: true });
+      openExternalUrl(contextUrl);
+    });
     const communicationMenu = control?.dataset?.communicationMessage
       ? control.closest?.(".communication-message-card")?.querySelector(".communication-message-menu")
       : null;

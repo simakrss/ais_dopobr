@@ -23,6 +23,7 @@ function testDoubleClickLinks() {
       const links = field.closest('.field-case').querySelectorAll('[data-template-external-url]');
       const rect = links[1].getClientRects()[0];
       const point = {clientX: rect.left + 4, clientY: (rect.top + rect.bottom) / 2};
+      check(window.AISFieldHtmlLinks.getContextUrl(field, point.clientX, point.clientY) === 'https://b.test/', 'Context action must use the URL under the pointer');
       let count = opened.length;
       fire(field, 'click', point); fire(field, 'click', {...point, detail: 2}); fire(field, 'dblclick', point);
       check(opened.length === count + 1 && opened.at(-1) === 'https://b.test/', field.type + ': double click picked wrong URL');

@@ -424,6 +424,20 @@
     )) || null;
   }
 
+  function getContextUrl(field, x, y) {
+    if (isNativeField(field)) {
+      if (x === 0 && y === 0) {
+        return normalizeHttpUrl(getAtPosition(field.value, field.selectionStart)?.url);
+      }
+      syncFieldHighlight(field);
+      return normalizeHttpUrl(getNativeFieldLinkAtPoint(field, x, y)?.dataset.templateExternalUrl);
+    }
+    const editor = getEditableRoot(field);
+    if (!editor) return "";
+    syncEditableHighlight(editor);
+    return normalizeHttpUrl(getEditableLinkAtPoint(editor, x, y)?.url);
+  }
+
   function handleNativeFieldClick(event) {
     if (!isLinkOpenGesture(event) || !isNativeField(event.target)) return false;
     const field = event.target;
@@ -604,6 +618,7 @@
 
   window.AISFieldHtmlLinks = Object.freeze({
     bind,
+    getContextUrl,
     getAtPosition,
     getMatches,
     renderLinks

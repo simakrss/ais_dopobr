@@ -188,6 +188,18 @@ assert.doesNotMatch(showSource, /(?:window\.)?location\s*=|window\.open\s*\(/u);
 assert.match(showSource, /pointerdown/u, "Щелчок вне меню должен закрывать его");
 assert.match(showSource, /(?:Escape|Tab)/u, "Меню должно закрываться с клавиатуры");
 
+assert.match(showSource, /Сообщение для диалога/u);
+const dialogue = vm.runInNewContext(
+  extractNamedFunction("getStudentApplicationProgramTitle") + "\n" + extractNamedFunction("getApplicationDialogue") + "\ngetApplicationDialogue",
+  { getStudentApplicationReceiptAmount: row => row.paymentAmount || 0 }
+);
+const draft = dialogue({ program: "Курс 600 ч [2059]" });
+assert.match(draft.text, /«Курс 600 ч»/u);
+assert.doesNotMatch(draft.text, /2059/u);
+assert.match(dialogue({}, { name: "Вебинар" }).text, /«Вебинар»/u);
+assert.ok(dialogue({ paid: true, program: "Курс" }).reason);
+assert.ok(dialogue({ paymentAmount: 100, program: "Курс" }).reason);
+assert.ok(dialogue({}).reason);
 assert.match(showSource, /Выделить уникальных на программе/u);
 assert.match(showSource, /Выделить уникальных в списке/u);
 const rows = [
