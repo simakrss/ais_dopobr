@@ -34727,7 +34727,8 @@ async function convertDocxBytesToPdf(docxBytes, options = {}) {
       const client = await getDocumentRelayClient();
       const result = await client.run("pdf", {base64: docxBytes.toString("base64")}, {
         signal: documentGenerationContext.getStore()?.signal,
-        deferUnclaimed: conversionOptions.deferUnclaimed === true
+        deferUnclaimed: conversionOptions.deferUnclaimed === true,
+        pdfFollows: conversionOptions.pdfFollows === true
       });
       const bytes = Buffer.from(String(result?.base64 || ""), "base64");
       if (bytes.length > documentRelay.MAX_BYTES || bytes.subarray(0, 5).toString() !== "%PDF-") throw new Error("Исполнитель вернул некорректный PDF.");
@@ -37581,7 +37582,9 @@ async function handleContractDocument(req, res, authUser) {
     const extraHeaders = {};
     if (requestedOutputFormat === "pdf") {
       try {
-        result = await convertDocxBytesToPdf(docxResult, { deferUnclaimed });
+        result = await convertDocxBytesToPdf(docxResult, {
+          deferUnclaimed, pdfFollows: deferUnclaimed && req.headers?.["x-ais-pdf-next"] === "1"
+        });
         if (documentIdentity.includes("диплом о переподготовке")) {
           result = await removeBlankInteriorPdfPages(result);
         }

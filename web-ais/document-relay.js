@@ -302,13 +302,15 @@ function createClient(secret, options = {}) {
     if (hash(bytes) !== digest) throw failure("Контрольная сумма документа не совпадает.");
     return bytes;
   }
-  async function run(kind, payload, {signal, timeoutMs = 6 * 60 * 1000, onProgress, deferUnclaimed = false} = {}) {
+  async function run(kind, payload, {signal, timeoutMs = 6 * 60 * 1000, onProgress, deferUnclaimed = false, pdfFollows = false} = {}) {
     if (!KINDS.includes(kind)) throw failure("Недопустимый вид обработки.", 400);
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(failure("Серверы не завершили обработку вовремя. Проверьте доступные компьютеры.")), timeoutMs);
     const combined = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
     const id = crypto.randomBytes(16).toString("hex"), owner = crypto.randomBytes(32).toString("hex");
-    const input = encrypt(secret, {kind, payload}, id, "input");
+    const request = {kind, payload};
+    if (kind === "pdf" && deferUnclaimed && pdfFollows === true) request.pdfFollows = true;
+    const input = encrypt(secret, request, id, "input");
     const identity = {id, owner}; let submitted = false;
     let stage = "submit";
     try {
@@ -424,6 +426,10 @@ function startWorker({getClient, getCapabilities, execute, isPaused = () => fals
         await client.put("result-put", identity, output, controller.signal);
         await client.call("complete", identity, controller.signal);
         completed++;
+        // The sender polls for completion every POLL_MS. Allow it one extra
+        // interval to collect the result and commit the next PDF. A premature
+        // empty claim would put this worker back on the 30–60 s idle schedule.
+        if (kind === "pdf" && result.ok && request.pdfFollows === true) nextPollMs = 2 * POLL_MS;
       } finally { leaseActive = false; clearTimeout(leaseTimer); current = null; }
     } catch (error) {
       // Only a claim denied before sending may recheck the local gate

@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.693",
+    version: "1.7.694",
     releasedAt: "2026-12-18"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.694",
+      releasedAt: "2026-12-18",
+      changes: ["Фоновая очередь PDF обрабатывает до четырёх документов подряд за один запуск. Перед каждым документом проверяются доступность службы и запас ресурсов."]
+    },
     {
       version: "1.7.693",
       releasedAt: "2026-12-18",

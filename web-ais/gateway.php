@@ -379,6 +379,7 @@ function gateway_run_node(string $url, string $method, array $headers, string $b
     $key = '';
     $data = $runtimeRoot . '/data';
     unset($headers['x-ais-pdf-defer']);
+    if (!is_resource($inboxSlot)) unset($headers['x-ais-pdf-next']);
     if (is_resource($inboxSlot)) {
         // Only the in-process PDF worker can lend the already locked handle.
         if (!$generation || $routePath !== '/api/contracts/student-document') throw new LogicException('Неверный маршрут PDF.');
@@ -4456,7 +4457,9 @@ if (PHP_SAPI === 'cli' && ($argv[1] ?? '') === '--pdf-worker') {
     try {
         gateway_pdf_runtime();
         $inbox = gateway_pdf_inbox();
-        $inbox->tick();
+        // Keep the worker compatible with a rolling deployment of the private module.
+        if (method_exists($inbox, 'drain')) $inbox->drain();
+        else $inbox->tick();
         $heartbeat = dirname(__DIR__, 2) . '/lms-runtime/data/pdf-inbox/last-tick';
         if (file_put_contents($heartbeat, (string)time(), LOCK_EX) === false) exit(1);
         exit(0);

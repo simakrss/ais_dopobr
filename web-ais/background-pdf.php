@@ -248,9 +248,9 @@ final class AisPdfInbox
         return null;
     }
 
-    private function finish(string $id, array $response): void
+    private function finish(string $id, array $response): bool
     {
-        $this->locked(function (&$jobs, $now) use ($id, $response) {
+        return $this->locked(function (&$jobs, $now) use ($id, $response) {
             $job = &$jobs[$id];
             if ($job['state'] !== 'running') throw new RuntimeException('Неверное состояние задания.');
             $stage = gateway_response_header($response, 'X-AIS-PDF-Stage');
@@ -271,7 +271,7 @@ final class AisPdfInbox
                 $pause = max($pause, min(86400, (int)gateway_response_header($response, 'Retry-After')));
                 $job['state'] = 'waiting';
                 $job['retryAt'] = $now + $pause;
-                return;
+                return false;
             }
             $job['state'] = 'failed';
             $job['until'] = $now + self::WAIT_SECONDS;
@@ -280,7 +280,7 @@ final class AisPdfInbox
             if ($response['status'] !== 200 || !str_starts_with($pdf, '%PDF-')
                 || !str_contains(substr($pdf, -1024), '%%EOF')
                 || !str_starts_with(strtolower(gateway_response_header($response, 'Content-Type')), 'application/pdf')
-                || array_sum(array_column($jobs, 'bytes')) + strlen($pdf) > self::MAX_BYTES) return;
+                || array_sum(array_column($jobs, 'bytes')) + strlen($pdf) > self::MAX_BYTES) return false;
             $this->store($id . '.pdf', $pdf);
             $job['state'] = 'ready';
             $job['until'] = $now + self::KEEP_SECONDS;
@@ -290,13 +290,31 @@ final class AisPdfInbox
             $job['headers'] = array_filter($response['headers'], static fn($key) =>
                 preg_match('/^(content-(type|disposition)|x-(generated-document-|document-|local-document-|yandex-disk-|additional-documents-))/i', $key),
                 ARRAY_FILTER_USE_KEY);
+            return true;
         });
+    }
+
+    // One cron invocation can finish a short queue. Never wait here for a
+    // slot, a retry deadline or a new job. Reacquire the lock and check
+    // capacity, relay health and current account permissions for each file.
+    public function drain(?callable $resolve = null, ?callable $probe = null, ?callable $render = null): int
+    {
+        $start = hrtime(true);
+        $completed = 0;
+        while ($completed < 4 && hrtime(true) - $start < 150_000_000_000) {
+            $result = $this->tick(null, $resolve, $probe, $render, $completed < 3);
+            if (empty($result['pdfStored'])) break;
+            unset($result); // do not hold the previous PDF during the next conversion
+            $completed++;
+        }
+        return $completed;
     }
 
     // At most one execution per invocation. Both a waiting browser and the
     // independent CLI tick take the original cross-site conversion lock.
     // The short index lock is never held across a probe or a Node invocation.
-    public function tick(?string $only = null, ?callable $resolve = null, ?callable $probe = null, ?callable $render = null): ?array
+    public function tick(?string $only = null, ?callable $resolve = null, ?callable $probe = null, ?callable $render = null,
+        bool $batchContinues = false): ?array
     {
         $slot = fopen($this->data . '/lms-document-generation.lock', 'c');
         if (!$slot) throw new RuntimeException('Общая очередь недоступна.');
@@ -326,7 +344,8 @@ final class AisPdfInbox
             if (empty($health['ok']) || ($health['pdf'] ?? 0) < 1) return null;
             $user = $resolve ? $resolve($job) : self::activeUser($job);
             if (!gateway_document_capacity()) return null;
-            $claimed = $this->locked(static function (&$jobs) use ($id, $user) {
+            $hasNext = false;
+            $claimed = $this->locked(static function (&$jobs, $now) use ($id, $user, $batchContinues, &$hasNext) {
                 if (($jobs[$id]['state'] ?? '') !== 'waiting') return false;
                 if (!$user || ($user['status'] ?? '') !== 'active'
                     || !in_array($user['role'] ?? '', ['admin', 'manager'], true)
@@ -336,6 +355,13 @@ final class AisPdfInbox
                     return false;
                 }
                 $jobs[$id]['state'] = 'running';
+                if ($batchContinues) {
+                    foreach ($jobs as $candidate) {
+                        if ($candidate['state'] !== 'waiting') continue;
+                        $hasNext = ($candidate['retryAt'] ?? 0) <= $now;
+                        break;
+                    }
+                }
                 return true;
             });
             if (!$claimed) return null;
@@ -345,12 +371,13 @@ final class AisPdfInbox
                 'x-ais-employee-id' => $user['employeeId'] ?? '',
                 'x-ais-session-id' => $job['session'], 'x-ais-document-backend' => 'server',
                 'x-document-generation-id' => $job['generation']];
+            if ($hasNext) $headers['x-ais-pdf-next'] = '1';
             try {
                 $body = $this->read($id . '.req');
                 if (!hash_equals($job['digest'], hash('sha256', $body))) throw new RuntimeException('Повреждён запрос.');
                 $response = ($render ?? 'gateway_run_node')('/api/contracts/student-document', 'POST', $headers, $body, $slot);
                 unset($body);
-                $this->finish($id, $response);
+                $response['pdfStored'] = $this->finish($id, $response);
                 return $response['status'] === 202 ? null : $response;
             } catch (Throwable $error) {
                 $this->finish($id, ['status' => 500, 'headers' => ['X-AIS-PDF-Stage' => 'exception']]);
