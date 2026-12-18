@@ -341,6 +341,12 @@ async function test() {
     assert.equal(args.webinarReminder.excludeSent, true);
     return args.email === "first@example.test" ? "alreadySent" : true;
   };
+  const targeted = await race.c.deliverWebinarMessages(racePreview, mail, {
+    onlyEmails: new Set(["second@example.test"]), excludeSent: false
+  });
+  assert.equal(targeted.sent, 1);
+  assert.equal(targeted.results[0].email, "second@example.test");
+  await assert.rejects(race.c.deliverWebinarMessages(racePreview, mail, { onlyEmails: new Set() }));
   const raced = await race.c.deliverWebinarMessages(racePreview, mail);
   assert.equal(raced.results[0].status, "skipped");
   assert.equal(raced.sent, 1);
@@ -508,7 +514,8 @@ async function test() {
   assert.match(functions.get("renderSettings"), /renderWebinarMessageSettings\(selectedValues\)/u);
   assert.match(functions.get("handleAisHistoryNavigation"), /closeWebinarMessageComposer/u);
   assert.match(functions.get("closeTopmostWindowByEscape"), /closeWebinarMessageComposer/u);
-  assert.match(functions.get("openWebinarMessageComposer"), /if \(sending \|\| attempted \|\| sendButton.disabled/u);
+  assert.match(functions.get("openWebinarMessageComposer"), /if \(sending \|\| attempted \|\| previewErrors.length/u);
+  assert.match(functions.get("openWebinarMessageComposer"), /!onlyEmails.size : sendButton.disabled/u);
   console.log("Webinar reminders: defaults/settings, recipients, deduplication, dates/URLs, teacher, safe preview, throttling, send/stop/error/unknown and menu integration passed.");
 }
 

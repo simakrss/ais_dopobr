@@ -110,10 +110,10 @@ assert.match(metaValueRule, /text-overflow:\s*ellipsis/u);
 assert.match(metaValueRule, /white-space:\s*nowrap/u);
 
 const detailPanelRule = stylesSource.match(/\.student-applications-import-detail\s*\{([\s\S]*?)\n\}/u)?.[1] || "";
-assert.match(detailPanelRule, /max-height:\s*min\(300px,\s*28vh\)/u);
+assert.match(detailPanelRule, /max-height:\s*min\(300px,\s*32vh\)/u);
 assert.match(detailPanelRule, /overflow-y:\s*auto/u);
 assert.match(detailPanelRule, /overscroll-behavior:\s*contain/u);
-assert.match(detailPanelRule, /scrollbar-gutter:\s*stable/u);
+assert.match(detailPanelRule, /scrollbar-gutter:\s*auto/u);
 const detailHeadingRule = stylesSource.match(/\.student-applications-import-detail h3\s*\{([\s\S]*?)\n\}/u)?.[1] || "";
 assert.match(detailHeadingRule, /position:\s*sticky/u);
 assert.match(detailHeadingRule, /top:\s*0/u);
@@ -148,7 +148,9 @@ assert.match(
   /grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/u
 );
 assert.match(appSource, /data-student-applications-detail role="region" tabindex="0" aria-labelledby="student-applications-detail-title"/u);
-assert.equal((appSource.match(/id="student-applications-detail-title"/gu) || []).length, 2);
+assert.equal((appSource.match(/id="student-applications-detail-title"/gu) || []).length, 1);
+assert.equal((appSource.match(/\$\{renderStudentImportDetailHeading\(\)\}/gu) || []).length, 2);
+assert.match(appSource, /data-toggle-application-detail aria-expanded/u);
 assert.match(appSource, /detail\.innerHTML\s*=\s*`[\s\S]*?detail\.scrollTop\s*=\s*0;/u);
 assert.match(stylesSource, /\.student-applications-import-detail:focus-visible\s*\{[\s\S]*?outline:/u);
 

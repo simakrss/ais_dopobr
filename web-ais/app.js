@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.690",
+    version: "1.7.691",
     releasedAt: "2026-12-18"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.691",
+      releasedAt: "2026-12-18",
+      changes: ["В списке «Не отправлено» можно отправить напоминание только отмеченным слушателям. Информация о выбранной заявке занимает меньше места и сворачивается."]
+    },
     {
       version: "1.7.690",
       releasedAt: "2026-12-18",
@@ -24035,6 +24040,14 @@ MAX - https://bizvmax.ru/zifra_plus
     };
   }
 
+  function renderStudentImportDetailHeading() {
+    const collapsed = Boolean(state.studentApplicationsImport.detailCollapsed);
+    const label = collapsed ? "Развернуть информацию о заявке" : "Свернуть информацию о заявке";
+    return `<h3 id="student-applications-detail-title">Информация о выбранной заявке
+      <button type="button" class="icon-button" data-toggle-application-detail aria-expanded="${!collapsed}" aria-label="${label}" title="${label}">${collapsed ? "▾" : "▴"}</button>
+    </h3>`;
+  }
+
   function renderStudentApplicationDetail(row, importedLookup = buildStudentApplicationsImportLookup()) {
     if (!row) return `<div class="student-applications-import-empty">Выберите заявку в таблице.</div>`;
     const mappedProgram = getStudentApplicationProgram(
@@ -24477,7 +24490,7 @@ MAX - https://bizvmax.ru/zifra_plus
             ${renderStudentApplicationsImportPagination(visibleRows.length, pagination)}
 
             <div class="student-applications-import-detail" data-student-applications-detail role="region" tabindex="0" aria-labelledby="student-applications-detail-title">
-              <h3 id="student-applications-detail-title">Информация о выбранной заявке</h3>
+              ${renderStudentImportDetailHeading()}
               ${renderStudentApplicationDetail(activeRow, importedLookup)}
             </div>
             </div>
@@ -24701,6 +24714,17 @@ MAX - https://bizvmax.ru/zifra_plus
   }
 
   function bindStudentApplicationProgramMappingControl(root = document) {
+    const toggle = root.querySelector("[data-toggle-application-detail]");
+    if (toggle) toggle.onclick = () => {
+      const detail = toggle.closest("[data-student-applications-detail]");
+      state.studentApplicationsImport.detailCollapsed = toggle.getAttribute("aria-expanded") === "true";
+      detail.scrollTop = 0;
+      const collapsed = state.studentApplicationsImport.detailCollapsed;
+      toggle.setAttribute("aria-expanded", String(!collapsed));
+      toggle.title = collapsed ? "Развернуть информацию о заявке" : "Свернуть информацию о заявке";
+      toggle.setAttribute("aria-label", toggle.title);
+      toggle.textContent = collapsed ? "▾" : "▴";
+    };
     root.querySelector("[data-student-application-program-map]")
       ?.addEventListener("change", (event) => {
         saveStudentApplicationProgramMapping(
@@ -24740,7 +24764,7 @@ MAX - https://bizvmax.ru/zifra_plus
       const detail = document.querySelector("[data-student-applications-detail]");
       if (detail) {
         detail.innerHTML = `
-          <h3 id="student-applications-detail-title">Информация о выбранной заявке</h3>
+          ${renderStudentImportDetailHeading()}
           ${renderStudentApplicationDetail(
             activeRow,
             state.studentApplicationsImport.importedLookup || buildStudentApplicationsImportLookup()
@@ -45214,7 +45238,8 @@ MAX - https://bizvmax.ru/zifra_plus
     if (context.errors.length) throw new Error(context.errors.join("\n"));
     if (!String(content.subject || "").trim() || !String(content.message || "").trim()) throw new Error("Заполните тему и текст письма.");
     if (content.subject.length > 200 || new TextEncoder().encode(content.message).length > 100000) throw new Error("Сократите тему до 200 символов или текст до 100 КБ.");
-    const recipients = getSelectedWebinarRecipients(context, options.excludedEmails);
+    const recipients = getSelectedWebinarRecipients(context, options.excludedEmails)
+      .filter(item => !options.onlyEmails || options.onlyEmails.has(item.email.toLowerCase()));
     if (!recipients.length) throw new Error("Выберите хотя бы одного получателя.");
     const results = [];
     let stopped = "";
@@ -45240,7 +45265,7 @@ MAX - https://bizvmax.ru/zifra_plus
           recipientMode: context.audience === "teacher" ? "employee" : "student",
           recipientLabel: context.audience === "teacher" ? "преподавателя" : "слушателя",
           messageType: `Напоминание о вебинаре (${context.audience === "teacher" ? "преподавателю" : `слушателю, ${context.webinarDate}`}): ${context.program.name}`,
-          webinarReminder: context.audience === "students" ? { programId: String(context.programId), date: context.webinarDate, excludeSent: options.excludeSent !== false } : undefined,
+          webinarReminder: context.audience === "students" ? { programId: String(context.programId), date: context.webinarDate, excludeSent: Boolean(options.onlyEmails) || options.excludeSent !== false } : undefined,
           skipConfirmation: true, quiet: true
         });
       } catch { sent = null; }
@@ -45392,6 +45417,7 @@ MAX - https://bizvmax.ru/zifra_plus
       hour: "2-digit", minute: "2-digit", second: "2-digit"
     });
     const skipSent = () => Boolean(form.elements.excludeSent?.checked);
+    const selectedUnsent = () => new Set(Array.from(form.querySelectorAll("[data-unsent-email]:checked"), input => input.dataset.unsentEmail));
     const exclusions = () => skipSent() ? new Set([...excludedEmails, ...sentEmails]) : excludedEmails;
     const updateRecipientSelection = () => {
       const blocked = skipSent() && historyState !== "ready";
@@ -45413,7 +45439,13 @@ MAX - https://bizvmax.ru/zifra_plus
         selectAll.indeterminate = selected.length > 0 && selected.length < available;
         selectAll.disabled = blocked || sending || attempted || !available;
       }
-      sendButton.disabled = sending || attempted || previewErrors.length > 0 || !selected.length;
+      const unsentButton = form.querySelector("[data-send-unsent]");
+      const count = unsentButton ? selectedUnsent().size : 0;
+      if (unsentButton) {
+        unsentButton.disabled = sending || attempted || historyState !== "ready" || previewErrors.length > 0 || !count;
+        unsentButton.textContent = `Отправить напоминание (${count})`;
+      }
+      sendButton.disabled = sending || attempted || previewErrors.length > 0 || !selected.length || count > 0;
       sendButton.textContent = `Отправить (${selected.length})`;
     };
     const refreshHistory = async () => {
@@ -45512,9 +45544,18 @@ MAX - https://bizvmax.ru/zifra_plus
         const showList = (key) => {
           buttons.forEach(button => button.setAttribute("aria-expanded", String(button.dataset.webinarStat === key)));
           panel.hidden = !key;
-          if (!key) return;
+          if (!key) {
+            panel.replaceChildren();
+            if (!sending) updateRecipientSelection();
+            return;
+          }
           panel.setAttribute("aria-label", labels[key]);
-          const listMarkup = key === "duplicates"
+          const listMarkup = key === "unsent"
+            ? `<ol>${context.registrationLists.unsent.map(row => `<li><label class="webinar-recipient-choice">
+                <input type="checkbox" data-unsent-email="${escapeAttr(row.email.toLowerCase())}" ${sending || attempted ? "disabled" : ""}>
+                <span>${escapeHtml(row.name || "ФИО не указано")} — ${escapeHtml(row.email)}</span>
+              </label></li>`).join("")}</ol>`
+            : key === "duplicates"
             ? `<p>Адресов с повторами: ${context.duplicateGroups.length}. Показаны все записи для каждого адреса.</p>
               ${context.duplicateGroups.map(group => `<div><strong>${escapeHtml(group.email)}</strong>
                 <ul>${group.entries.map(entry => `<li>${escapeHtml(entry.name || "ФИО не указано")} <span class="muted">— ${escapeHtml(entry.source)}</span></li>`).join("")}</ul>
@@ -45522,12 +45563,14 @@ MAX - https://bizvmax.ru/zifra_plus
             : `<ol>${context.registrationLists[key].map(row => `<li>${escapeHtml(String(row.name || "").trim() || "ФИО не указано")} — ${escapeHtml(String(row.email || "").trim() || "Email не указан")}${key === "sent" ? `<br><span class="muted">${row.sentAt ? sentTime.format(row.sentAt * 1000) + " мск" : "Время отправки неизвестно"}</span>` : ""}</li>`).join("")}</ol>`;
           panel.innerHTML = `<div class="webinar-list-actions">
             <strong>${labels[key]}: ${stats[key]}</strong>
+            ${key === "unsent" ? '<button type="button" class="primary-button" data-send-unsent disabled>Отправить напоминание (0)</button>' : ""}
             <div class="webinar-copy-buttons">
               <button type="button" class="ghost-button" data-webinar-copy-contacts>Копировать контакты</button>
               <button type="button" class="ghost-button" data-webinar-copy-emails>Копировать email</button>
             </div>
             <span class="muted" role="status"></span>
           </div>${listMarkup}`;
+          if (!sending) updateRecipientSelection();
           const copyButtons = panel.querySelectorAll(".webinar-copy-buttons button");
           const copyStatus = panel.querySelector('[role="status"]');
           const copyList = async (event) => {
@@ -45614,6 +45657,10 @@ MAX - https://bizvmax.ru/zifra_plus
     form.addEventListener("change", (event) => {
       if (sending || attempted || audience !== "students") return;
       const input = event.target;
+      if (input.matches("[data-unsent-email]")) {
+        updateRecipientSelection();
+        return;
+      }
       if (input.matches("[data-webinar-select-all]")) {
         context.recipients.forEach((item) => {
           const email = item.email.toLowerCase();
@@ -45628,10 +45675,13 @@ MAX - https://bizvmax.ru/zifra_plus
     });
     refreshButton.addEventListener("click", updatePreview);
     stopButton.addEventListener("click", () => { stopRequested = true; stopButton.disabled = true; status.textContent = "Остановка после текущего письма…"; });
-    form.addEventListener("submit", async (event) => {
-      event.preventDefault();
-      if (sending || attempted || sendButton.disabled || !form.reportValidity()) return;
+    const sendReminder = async (targeted) => {
+      if (sending || attempted || previewErrors.length || !form.reportValidity()) return;
+      const onlyEmails = targeted ? selectedUnsent() : null;
+      if (targeted ? historyState !== "ready" || !onlyEmails.size : sendButton.disabled) return;
       sending = true;
+      const targetedButton = form.querySelector("[data-send-unsent]");
+      if (targetedButton) targetedButton.disabled = true;
       const content = {
         subject: form.elements.subject.value.trim(), message: form.elements.message.value.trim(),
         requestDeliveryAndReadReceipts: form.elements.requestDeliveryAndReadReceipts.checked
@@ -45641,7 +45691,7 @@ MAX - https://bizvmax.ru/zifra_plus
       form.setAttribute("aria-busy", "true");
       try {
         const result = await deliverWebinarMessages(context, content, {
-          excludedEmails: [...exclusions()], excludeSent: skipSent(),
+          onlyEmails, excludedEmails: targeted ? [...sentEmails] : [...exclusions()], excludeSent: skipSent(),
           shouldStop: () => stopRequested,
           onProgress: (done, total, recipient) => {
             attempted = true;
@@ -45662,6 +45712,13 @@ MAX - https://bizvmax.ru/zifra_plus
           updateRecipientSelection();
         }
       }
+    };
+    form.addEventListener("submit", event => {
+      event.preventDefault();
+      void sendReminder(false);
+    });
+    form.addEventListener("click", event => {
+      if (event.target.closest("[data-send-unsent]")) void sendReminder(true);
     });
     document.body.appendChild(backdrop);
     updatePreview();
