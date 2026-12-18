@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.703",
+    version: "1.7.704",
     releasedAt: "2026-12-18"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.704",
+      releasedAt: "2026-12-18",
+      changes: ["Групповые операции показывают один образец документа и письма до отправки. Подтвердите проверку, чтобы продолжить для всей группы."]
+    },
     {
       version: "1.7.703",
       releasedAt: "2026-12-18",
@@ -64224,7 +64229,14 @@ MAX - https://bizvmax.ru/zifra_plus
     backdrop.querySelector("[data-action='close-student-bulk-result']")?.focus({ preventScroll: true });
   }
 
-  async function runStudentBulkMessage(records, messageKey, updateProgress) {
+  async function reviewStudentBulkEmail(record, subject, message, count, signal) {
+    return showGeneratedDocumentEmailPreview({
+      recipientDescription: `${record.name || ""} · ${record.email}`, subject, message
+    }, { title: "Групповая отправка", bulkCount: count, noAttachment: true, signal });
+  }
+
+  async function runStudentBulkMessage(records, messageKey, updateProgress, signal = null) {
+    let approved = false;
     const mailBatchId = records.length > 1 ? createMailBatchId() : "";
     const definition = studentCommunicationMessages.find((item) => item.key === messageKey);
     const result = { success: 0, skipped: 0, failed: 0, details: [] };
@@ -64238,10 +64250,22 @@ MAX - https://bizvmax.ru/zifra_plus
           ? syncStudentPortalEndDateLine(sourceMessage, record)
           : sourceMessage
       ).trim();
+      let letter = { subject: `Учебный центр: ${definition?.label || "Сообщение"}`, message };
+      if (!message || !isWebinarEmail(String(record.email || "").trim())) {
+        result.skipped += 1;
+        result.details.push({ tone: "warning", name: record.name, message: "Проверьте Email и текст сообщения." });
+        continue;
+      }
+      if (!approved) {
+        letter = await reviewStudentBulkEmail(record, letter.subject, message, records.length, signal);
+        if (!letter || letter.skipEmail) return { ...result, cancelled: true };
+        approved = true;
+      }
+      if (signal?.aborted) { result.cancelled = true; break; }
       const sent = await sendServerEmail({
         email: record.email,
-        subject: `Учебный центр: ${definition?.label || "Сообщение"}`,
-        message,
+        subject: letter.subject,
+        message: letter.message,
         confirmText: "",
         button: null,
         recipientMode: "student",
@@ -64444,7 +64468,8 @@ MAX - https://bizvmax.ru/zifra_plus
     return parts.length > 1 ? parts[0].trim().toLowerCase() : "";
   }
 
-  async function runStudentBulkPortalAccess(records, eventDate, updateProgress) {
+  async function runStudentBulkPortalAccess(records, eventDate, updateProgress, signal = null) {
+    let approved = false;
     const mailBatchId = records.length > 1 ? createMailBatchId() : "";
     const result = { success: 0, skipped: 0, failed: 0, details: [] };
     const subject = getSdoSettingValue("portalAccessEmailSubject").trim()
@@ -64478,10 +64503,17 @@ MAX - https://bizvmax.ru/zifra_plus
           result.details.push({ tone: "warning", name: source.name, message: "Не удалось сформировать сообщение о доступе к порталу." });
           continue;
         }
+        let letter = { subject, message };
+        if (!approved) {
+          letter = await reviewStudentBulkEmail(record, subject, message, records.length, signal);
+          if (!letter || letter.skipEmail) return { ...result, cancelled: true };
+          approved = true;
+        }
+        if (signal?.aborted) { result.cancelled = true; break; }
         const sent = await sendServerEmail({
           email: record.email,
-          subject,
-          message,
+          subject: letter.subject,
+          message: letter.message,
           confirmText: "",
           button: null,
           recipientMode: "student",
@@ -64594,6 +64626,7 @@ MAX - https://bizvmax.ru/zifra_plus
           return groups;
         }, new Map()).values()]
       : preparedRecords.map((record) => ({ record, count: 1 }));
+    let sampleApproved = false;
     for (let index = 0; index < generationGroups.length; index += 1) {
       if (signal?.aborted) { result.cancelled = true; break; }
       const { record, count } = generationGroups[index];
@@ -64629,6 +64662,11 @@ MAX - https://bizvmax.ru/zifra_plus
         emailDeliveryMode: normalizeDocumentEmailDeliveryMode(emailDeliveryMode, documentTemplate)
       };
       const storageRequest = getStudentBulkDocumentStorageRequest(record, effectiveTemplate);
+      const bulkReview = sampleApproved ? null : {
+        count: records.length,
+        name: record.name || record.id,
+        expectsEmail: effectiveTemplate.emailDeliveryMode !== "off"
+      };
       let generated;
       try {
         generated = await downloadStudentDocumentFromTemplate(
@@ -64637,10 +64675,12 @@ MAX - https://bizvmax.ru/zifra_plus
           null,
           "Не удалось сформировать групповой документ",
           {
-            storageRequest: () => getStudentBulkDocumentStorageRequest(record, effectiveTemplate),
+            storageRequest,
+            quietErrors: true,
             skipEmailConfirmation: true,
             quietEmail: true, mailBatchId,
-            skipPreview: true,
+            skipPreview: sampleApproved,
+            bulkReview,
             skipOpenAfterGeneration: true,
             signal
           }
@@ -64648,8 +64688,15 @@ MAX - https://bizvmax.ru/zifra_plus
       } catch (error) {
         result.failed += count;
         result.details.push({ tone: "error", name: record.name, message: `Документ не сформирован: ${error.message}` });
+        if (!sampleApproved) { result.cancelled = true; break; }
         continue;
       }
+      if (!sampleApproved && !generated?.bulkApproved) {
+        result.cancelled = true;
+        if (!generated?.cancelled) result.details.push({ tone: "error", name: record.name, message: "Не удалось проверить образец. Групповая операция остановлена." });
+        break;
+      }
+      sampleApproved = true;
       if (generated?.cancelled) { result.cancelled = true; break; }
       if (generated?.generated) {
         result.success += count;
@@ -64988,7 +65035,7 @@ MAX - https://bizvmax.ru/zifra_plus
       return runStudentBulkStatus(records, operation.type, operation.statusValue, updateProgress, signal);
     }
     if (operation.type === "message") {
-      return runStudentBulkMessage(records, operation.messageKey, updateProgress);
+      return runStudentBulkMessage(records, operation.messageKey, updateProgress, signal);
     }
     if (operation.type === "event") {
       return runStudentBulkEvents(records, operation.events, updateProgress);
@@ -65000,7 +65047,7 @@ MAX - https://bizvmax.ru/zifra_plus
       return runStudentBulkFrdoDate(records, operation.frdoDate, updateProgress);
     }
     if (operation.type === "portalAccess") {
-      return runStudentBulkPortalAccess(records, operation.portalEventDate, updateProgress);
+      return runStudentBulkPortalAccess(records, operation.portalEventDate, updateProgress, signal);
     }
     return runStudentBulkDocuments(
       records,
@@ -65197,11 +65244,11 @@ MAX - https://bizvmax.ru/zifra_plus
     const operationTemplate = form.querySelector("[data-student-bulk-operation-template]");
     const submit = form.querySelector("button[type='submit']");
     const hints = {
-      message: "Сообщение будет сформировано отдельно для каждого слушателя по шаблону вкладки «Коммуникации». Предпросмотр основан на текущих данных первой карточки; предыдущие операции очереди могут изменить итоговый текст.",
-      document: "При включённом автозаполнении изменение даты операции пересчитывает связанные даты и номера. Формат и отправка по email применяются только к текущему запуску.",
+      message: "Перед отправкой проверьте письмо для одного слушателя. После подтверждения АИС подготовит отдельное письмо для каждого получателя.",
+      document: "Автозаполнение сохраняет даты и номера до проверки. Проверьте один документ и, если включена отправка, письмо к нему. После подтверждения АИС обработает всю группу.",
       orderDetails: "Один номер и дата приказа будут записаны всем выбранным слушателям. Если номер не введён, он сформируется по системной формуле.",
       frdoDate: "Дата выгрузки в ФРДО будет записана во все выбранные карточки программ КПК и ППП с учётом блокировок записей.",
-      portalAccess: "Доступ отправляется персонально каждому слушателю; отсутствующие учётные данные формируются автоматически.",
+      portalAccess: "Перед рассылкой проверьте одно письмо. Каждый слушатель получит свои данные для входа.",
       event: "Все отмеченные события будут записаны одним пакетом с указанными для них датами.",
       status: "Статус будет установлен выбранным слушателям. Дополнительный статус изменяется по тем же правилам, что и в карточке. Для своего значения добавьте установку дополнительного статуса после этой операции.",
       additionalStatus: "Дополнительный статус будет установлен выбранным слушателям, без изменения основного статуса. Заблокированные записи будут пропущены."
@@ -76591,7 +76638,7 @@ MAX - https://bizvmax.ru/zifra_plus
           </header>
           <div class="generated-document-preview-summary">
             <strong>${escapeHtml(fileName)}</strong>
-            <span data-generated-document-preview-description>${!previewAvailable
+            <span data-generated-document-preview-description>${options.bulkCount ? "Проверьте образец для группы. Правки документа относятся только к этому файлу.<br>" : ""}${!previewAvailable
               ? "PDF-конвертер недоступен. Документ сформирован в формате DOCX без изменения оформления. Скачайте файл для проверки; после подтверждения он будет сохранён в этом формате."
               : outputFormat === "docx"
               ? "Предпросмотр показан в PDF. После подтверждения будет использован исходный файл DOCX."
@@ -76606,7 +76653,7 @@ MAX - https://bizvmax.ru/zifra_plus
               <button class="ghost-button" data-action="edit-generated-document-preview" type="button"${editorAvailable ? "" : ' disabled title="Сервис редактирования недоступен"'}>Редактировать</button>
               <button class="ghost-button" data-action="refresh-generated-document-editor" type="button" hidden disabled>Обновить сессию</button>
               <button class="primary-button" data-action="save-generated-document-editor" type="button" hidden disabled>Сохранить изменения</button>
-              <button class="primary-button" data-action="confirm-generated-document-preview" type="button">Продолжить</button>
+              <button class="primary-button" data-action="confirm-generated-document-preview" type="button">${options.bulkCount ? (emailDescription ? "Проверить письмо" : "Сформировать для всех") : "Продолжить"}</button>
               <button class="icon-button form-cancel-button" data-action="cancel-generated-document-editor-or-preview" type="button" title="Отменить формирование документа" aria-label="Отменить формирование документа">×</button>
             </div>
           </footer>
@@ -77314,7 +77361,7 @@ MAX - https://bizvmax.ru/zifra_plus
             </div>
             <div>
               <span>Вложение</span>
-              <strong>${escapeHtml(fileName)}</strong>
+              <strong>${options.noAttachment ? "Без вложения" : escapeHtml(fileName)}</strong>
             </div>
             <span class="generated-document-email-format" data-generated-document-email-format>${documentEmailMessageContainsHtml(message) ? "HTML" : "Текст"}</span>
           </div>
@@ -77341,12 +77388,12 @@ MAX - https://bizvmax.ru/zifra_plus
             </div>
           </div>
           <footer class="modal-actions generated-document-email-actions">
-            <small>«Продолжить» — сохранить документ и отправить письмо. «Пропустить» — сохранить документ без отправки.</small>
+            <small>${options.bulkCount ? `Выбрано: ${options.bulkCount}. Проверьте образец. Правки относятся только к этому письму. Для остальных текст формируется отдельно.` : "«Продолжить» — сохранить документ и отправить письмо. «Пропустить» — сохранить документ без отправки."}</small>
             ${options.canReturnToDocument ? '<button class="ghost-button" data-action="back-generated-document-email-preview" type="button" title="Вернуться к документу; правки письма сохранятся">← К предпросмотру документа</button>' : ""}
             <button class="ghost-button" data-action="edit-generated-document-email" type="button">Редактировать</button>
             <button class="primary-button" data-action="apply-generated-document-email" type="button" hidden>Применить изменения</button>
-            <button class="ghost-button" data-action="skip-generated-document-email-preview" type="button" title="Продолжить сохранение документа без отправки письма">Пропустить</button>
-            <button class="primary-button" data-action="confirm-generated-document-email-preview" type="button">Продолжить</button>
+            ${options.bulkCount ? '<button class="ghost-button" data-action="cancel-generated-document-email-preview" type="button">Отменить рассылку</button>' : '<button class="ghost-button" data-action="skip-generated-document-email-preview" type="button" title="Продолжить сохранение документа без отправки письма">Пропустить</button>'}
+            <button class="primary-button" data-action="confirm-generated-document-email-preview" type="button">${options.bulkCount ? "Отправить всем" : "Продолжить"}</button>
             <button class="icon-button form-cancel-button" data-action="cancel-generated-document-email-preview" type="button" title="Отмена" aria-label="Отмена">×</button>
           </footer>
         </section>
@@ -77502,7 +77549,7 @@ MAX - https://bizvmax.ru/zifra_plus
       if (options.editing) setEditing(true);
       requestAnimationFrame(() => {
         if (options.editing) messageInput?.focus({ preventScroll: true });
-        else backdrop.querySelector("[data-action='confirm-generated-document-email-preview']")?.focus({ preventScroll: true });
+        else backdrop.querySelector(options.bulkCount ? "[data-action='cancel-generated-document-email-preview']" : "[data-action='confirm-generated-document-email-preview']")?.focus({ preventScroll: true });
       });
       if (options.signal?.aborted) abortEmailPreview();
     });
@@ -77711,8 +77758,9 @@ MAX - https://bizvmax.ru/zifra_plus
         applyContractTemplateMarkers(fileNameTemplate, fileNameValues),
         outputFormat
       );
-      const previewEnabled = Boolean(documentTemplate.previewBeforeGeneration)
-        && options.skipPreview !== true;
+      const bulkReview = options.bulkReview;
+      const previewEnabled = Boolean(bulkReview) || (Boolean(documentTemplate.previewBeforeGeneration)
+        && options.skipPreview !== true);
       let emailRequest = options.skipEmail ? null : prepareStudentDocumentEmailRequest(
         documentTemplate,
         record,
@@ -77720,7 +77768,8 @@ MAX - https://bizvmax.ru/zifra_plus
         sourceValues,
         { skipConfirmation: options.skipEmailConfirmation === true || previewEnabled }
       );
-      if (emailRequest === false) return;
+      if (emailRequest === false || (bulkReview?.expectsEmail && !emailRequest)) return;
+      const reviewTitle = bulkReview ? `Образец · ${bulkReview.name} · Выбрано: ${bulkReview.count} · ${documentTemplate.title}` : documentTemplate.title;
       let emailSkipped = false;
       documentProcessingOrigin = await awaitDocumentGenerationStage(generationTaskId, () => resolveDocumentProcessingOrigin("documentConversion"));
       const generationRequest = {
@@ -77748,7 +77797,8 @@ MAX - https://bizvmax.ru/zifra_plus
           throwIfDocumentGenerationCancelled(generationTaskId);
           setDocumentGenerationStatus(generationTaskId, `Ожидается подтверждение: ${documentTemplate.title}`);
           const confirmed = await showGeneratedDocumentPreview(preview.blob, {
-            title: documentTemplate.title,
+            title: reviewTitle,
+            bulkCount: bulkReview?.count,
             fileName: preview.fileName,
             outputFormat: preview.outputFormat,
             previewAvailable: preview.previewAvailable,
@@ -77770,7 +77820,8 @@ MAX - https://bizvmax.ru/zifra_plus
           if (!emailRequest) break;
           setDocumentGenerationStatus(generationTaskId, `Ожидается подтверждение письма: ${documentTemplate.title}`);
           const reviewedEmailRequest = await showGeneratedDocumentEmailPreview(emailRequest, {
-            title: documentTemplate.title,
+            title: reviewTitle,
+            bulkCount: bulkReview?.count,
             fileName: preview.fileName || fileName,
             canReturnToDocument: true,
             previewLifetime: preview.previewLifetime,
@@ -77778,7 +77829,7 @@ MAX - https://bizvmax.ru/zifra_plus
             signal: getDocumentGenerationSignal(generationTaskId)
           });
           throwIfDocumentGenerationCancelled(generationTaskId);
-          if (!reviewedEmailRequest) {
+          if (!reviewedEmailRequest || (bulkReview && reviewedEmailRequest.skipEmail)) {
             await cancelGeneratedDocumentPreview(pendingPreviewToken, documentProcessingOrigin);
             pendingPreviewToken = "";
             return {
@@ -77970,6 +78021,7 @@ MAX - https://bizvmax.ru/zifra_plus
       }
       return {
         generated: true,
+        bulkApproved: Boolean(bulkReview),
         emailed: emailSent,
         emailSkipped,
         emailRecipientMode: emailRequest?.recipientMode || "off",

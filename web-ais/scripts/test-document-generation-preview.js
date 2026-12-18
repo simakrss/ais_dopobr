@@ -899,7 +899,7 @@ assert.match(appSource, /const openAfterGenerationInput = form\?\.elements\.open
 assert.match(appSource, /openAfterGeneration,\s*emailDeliveryMode/u);
 assert.match(appSource, /openGeneratedDocumentAfterGeneration/u);
 assert.match(appSource, /selectedFileName:\s*savedFileName/u);
-assert.match(appSource, /skipPreview:\s*true/u, "Групповые операции не должны открывать окно для каждого слушателя");
+assert.match(appSource, /skipPreview:\s*sampleApproved/u, "После проверки образца не нужно открывать окно для каждого слушателя");
 assert.match(appSource, /skipOpenAfterGeneration:\s*true/u, "Групповые операции должны открывать только первый сформированный документ");
 assert.match(appSource, /student-document-preview\/finalize/u);
 assert.match(appSource, /student-document-preview\/cancel/u);
