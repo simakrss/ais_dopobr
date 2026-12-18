@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.697",
+    version: "1.7.698",
     releasedAt: "2026-12-18"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.698",
+      releasedAt: "2026-12-18",
+      changes: ["В журнале и истории слушателей и сотрудников каждое действие занимает одну строку. Щелчок по строке открывает или скрывает подробности."]
+    },
     {
       version: "1.7.697",
       releasedAt: "2026-12-18",
@@ -30709,38 +30714,13 @@ MAX - https://bizvmax.ru/zifra_plus
       && String(change.after || "") === "[скрыто]";
   }
 
-  function renderAuditChanges(row) {
-    const changes = Array.isArray(row.changes) ? row.changes : [];
-    if (!changes.length) {
-      if (!row.field && !row.before && !row.after) return '<span class="muted">—</span>';
-      return `
-        <div class="admin-audit-single-change">
-          <strong>${escapeHtml(row.field || "Изменение")}</strong>
-          <span title="Было">${escapeHtml(row.before || "∅")}</span>
-          <span aria-hidden="true">→</span>
-          <span title="Стало">${escapeHtml(row.after || "∅")}</span>
-        </div>
-      `;
-    }
-    return `
-      <details class="admin-audit-changes">
-        <summary>${changes.length} ${pluralizeRu(changes.length, "поле", "поля", "полей")}</summary>
-        <div class="admin-audit-change-list">
-          ${changes.map((change) => `
-            <div class="admin-audit-change-item">
-              <strong>${escapeHtml(change.label || change.field || "Поле")}</strong>
-              ${isLegacyMaskedEventAuditChange(change) ? `
-                <span class="admin-audit-legacy-event-note">Состояние события изменено; значения старой записи недоступны.</span>
-              ` : `
-                <span class="is-before" title="Было">${escapeHtml(change.before || "∅")}</span>
-                <span aria-hidden="true">→</span>
-                <span class="is-after" title="Стало">${escapeHtml(change.after || "∅")}</span>
-              `}
-            </div>
-          `).join("")}
-        </div>
-      </details>
-    `;
+  function toggleAuditRow(event) {
+    const row = event.target.closest?.(".audit-summary-row");
+    if (!row || (event.detail && !window.getSelection()?.isCollapsed)) return;
+    const details = row.nextElementSibling;
+    if (!details?.classList.contains("employee-audit-expanded-table-row")) return;
+    details.hidden = !details.hidden;
+    row.querySelector(".audit-row-toggle").setAttribute("aria-expanded", String(!details.hidden));
   }
 
   function renderEmployeeAuditExpandedChanges(row) {
@@ -30778,24 +30758,30 @@ MAX - https://bizvmax.ru/zifra_plus
     `;
   }
 
-  function renderEmployeeAuditExpandedRow(row) {
-    const changeCount = Array.isArray(row.changes) && row.changes.length
-      ? row.changes.length
-      : (row.field || row.before || row.after ? 1 : 0);
+  function renderAuditRow(row, showObject) {
+    const count = row.changes?.length || (row.field || row.before || row.after ? 1 : 0);
+    const date = formatDateTimeRu(row.createdAt || row.date);
     return `
-      <tr class="employee-audit-expanded-table-row">
+      <tr class="audit-summary-row">
+        <td><button type="button" class="ghost-button audit-row-toggle" aria-expanded="false" aria-label="Подробности действия ${escapeAttr(row.action || "")} за ${escapeAttr(date)}">${escapeHtml(date)}</button></td>
+        <td><strong>${escapeHtml(row.user || "system")}</strong></td>
+        <td><strong>${escapeHtml(row.action || "—")}</strong></td>
+        <td>${escapeHtml(row.area || "—")}</td>
+        ${showObject ? `<td>${escapeHtml(row.entityLabel || row.entityType || row.entityId || "—")}</td>` : ""}
+        <td>${count ? count + " " + pluralizeRu(count, "поле", "поля", "полей") : "—"}</td>
+        <td>${escapeHtml(row.details || "—")}</td>
+        ${showObject ? "" : `<td>${escapeHtml(row.source || "—")}</td>`}
+        <td>${escapeHtml(row.ip || "—")}</td>
+      </tr>
+      <tr class="employee-audit-expanded-table-row" hidden>
         <td colspan="8">
-          <details class="employee-audit-expanded-details">
-            <summary>
-              <span>Расширенная информация</span>
-              <small>${changeCount
-                ? `${changeCount} ${pluralizeRu(changeCount, "изменение", "изменения", "изменений")}`
-                : "подробности действия"}</small>
-            </summary>
+          <div class="employee-audit-expanded-details">
             <div class="employee-audit-expanded-content">
               <dl class="employee-audit-expanded-meta">
                 <div><dt>Дата и время</dt><dd>${escapeHtml(formatDateTimeRu(row.createdAt || row.date))}</dd></div>
                 <div><dt>Пользователь</dt><dd>${escapeHtml([row.userName, row.user].filter(Boolean).join(" · ") || "system")}</dd></div>
+                <div><dt>Роль</dt><dd>${escapeHtml(row.role ? getAuthRoleLabel(row.role) : "—")}</dd></div>
+                <div><dt>Объект</dt><dd>${escapeHtml([row.entityLabel, row.entityType, row.entityId].filter(Boolean).join(" · ") || "—")}</dd></div>
                 <div><dt>Действие</dt><dd>${escapeHtml(row.action || "—")}</dd></div>
                 <div><dt>Раздел</dt><dd>${escapeHtml(row.area || "—")}</dd></div>
                 <div><dt>Источник</dt><dd>${escapeHtml(row.source || "—")}</dd></div>
@@ -30816,7 +30802,7 @@ MAX - https://bizvmax.ru/zifra_plus
                 </section>
               ` : ""}
             </div>
-          </details>
+          </div>
         </td>
       </tr>
     `;
@@ -30829,18 +30815,6 @@ MAX - https://bizvmax.ru/zifra_plus
     if (remainder === 1) return one;
     if (remainder >= 2 && remainder <= 4) return few;
     return many;
-  }
-
-  function renderAuditObject(row) {
-    const title = [row.entityLabel, row.entityType, row.entityId].filter(Boolean).join(" · ");
-    if (!title) return '<span class="muted">—</span>';
-    return `
-      <div class="admin-audit-object" title="${escapeAttr(title)}">
-        <strong>${escapeHtml(row.entityLabel || row.entityType || "Объект")}</strong>
-        ${row.entityId ? `<small>ID: ${escapeHtml(row.entityId)}</small>` : ""}
-        ${row.entityType ? `<small>${escapeHtml(row.entityType)}</small>` : ""}
-      </div>
-    `;
   }
 
   function renderAdminAuditTable() {
@@ -30870,27 +30844,7 @@ MAX - https://bizvmax.ru/zifra_plus
             </tr>
           </thead>
           <tbody>
-            ${audit.items.map((row) => `
-              <tr>
-                <td class="admin-audit-date">${escapeHtml(formatDateTimeRu(row.createdAt || row.date))}</td>
-                <td>
-                  <div class="admin-audit-user">
-                    <strong>${escapeHtml(row.user || "system")}</strong>
-                    ${row.userName ? `<span>${escapeHtml(row.userName)}</span>` : ""}
-                    ${row.role ? `<small>${escapeHtml(getAuthRoleLabel(row.role))}</small>` : ""}
-                  </div>
-                </td>
-                <td><strong>${escapeHtml(row.action || "—")}</strong></td>
-                <td>${escapeHtml(row.area || "—")}</td>
-                <td>${renderAuditObject(row)}</td>
-                <td>${renderAuditChanges(row)}</td>
-                <td>
-                  <div class="admin-audit-details" title="${escapeAttr(row.details || "")}">${escapeHtml(row.details || "—")}</div>
-                  ${row.source ? `<small class="admin-audit-source">${escapeHtml(row.source)}</small>` : ""}
-                </td>
-                <td class="admin-audit-ip" title="${escapeAttr(row.userAgent || "")}">${escapeHtml(row.ip || "—")}</td>
-              </tr>
-            `).join("")}
+            ${audit.items.map((row) => renderAuditRow(row, true)).join("")}
           </tbody>
         </table>
       </div>
@@ -30941,7 +30895,6 @@ MAX - https://bizvmax.ru/zifra_plus
 
   function renderStudentAuditTable() {
     const audit = state.studentAuditLog;
-    const isContract = audit.entityType === "contracts";
     if (audit.loading && !audit.loaded) {
       return '<div class="empty-state compact"><span>Загрузка журнала действий...</span></div>';
     }
@@ -30967,25 +30920,7 @@ MAX - https://bizvmax.ru/zifra_plus
             </tr>
           </thead>
           <tbody>
-            ${audit.items.map((row) => `
-              <tr>
-                <td class="admin-audit-date">${escapeHtml(formatDateTimeRu(row.createdAt || row.date))}</td>
-                <td>
-                  <div class="admin-audit-user">
-                    <strong>${escapeHtml(row.user || "system")}</strong>
-                    ${row.userName ? `<span>${escapeHtml(row.userName)}</span>` : ""}
-                    ${row.role ? `<small>${escapeHtml(getAuthRoleLabel(row.role))}</small>` : ""}
-                  </div>
-                </td>
-                <td><strong>${escapeHtml(row.action || "—")}</strong></td>
-                <td>${escapeHtml(row.area || "—")}</td>
-                <td>${renderAuditChanges(row)}</td>
-                <td><div class="admin-audit-details" title="${escapeAttr(row.details || "")}">${escapeHtml(row.details || "—")}</div></td>
-                <td><span class="admin-audit-source">${escapeHtml(row.source || "—")}</span></td>
-                <td class="admin-audit-ip" title="${escapeAttr(row.userAgent || "")}">${escapeHtml(row.ip || "—")}</td>
-              </tr>
-              ${isContract ? renderEmployeeAuditExpandedRow(row) : ""}
-            `).join("")}
+            ${audit.items.map((row) => renderAuditRow(row, false)).join("")}
           </tbody>
         </table>
       </div>
@@ -48469,6 +48404,7 @@ MAX - https://bizvmax.ru/zifra_plus
   }
 
   function bindEvents() {
+    document.addEventListener("click", toggleAuditRow);
     bindPkReporting();
     document.querySelector("[data-action='open-enrollment-review']")?.addEventListener("click", openEnrollmentReviewDialog);
     document.querySelector("[data-action='open-general-expense-accounting']")?.addEventListener("click", openGeneralExpenseAccountingDialog);
