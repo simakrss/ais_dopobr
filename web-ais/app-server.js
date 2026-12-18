@@ -42081,6 +42081,29 @@ async function route(req, res) {
     await handleSharedRecordLocksMySqlConnectionTest(req, res);
     return;
   }
+  if (req.method === "POST" && requestUrl.pathname === "/api/students/import-applications/payment-link") {
+    if (!["admin", "manager"].includes(authUser?.role)) return sendError(res, 403, "Недостаточно прав для проверки заказа.");
+    try {
+      const body = await readJsonBody(req);
+      const orderId = String(body.orderId || "").trim();
+      const productId = String(body.productId || "").trim();
+      const email = String(body.email || "").trim();
+      if (![orderId, productId].every(value => /^[1-9]\d{0,18}$/.test(value)) || !email || email.length > 254) {
+        return sendError(res, 400, "Недостаточно данных для проверки заказа.");
+      }
+      const keys = await programSiteGenerator.readKeys(SERVER_CODE_ROOT === ROOT ? STORAGE_ROOT : path.resolve(SERVER_CODE_ROOT, "..", "data"));
+      const result = await programSiteGenerator.createClient(keys)("shop", "/application-payment-link", { orderId, productId, email });
+      if (result.payable === false) return sendJson(res, 200, { payable: false });
+      const url = new URL(result.url);
+      if (result.orderId !== orderId || !result.payable || url.origin !== "https://zifra-plus.ru" || url.username || url.password
+          || !url.pathname.endsWith("/order-pay/" + orderId + "/") || !url.searchParams.get("key")) {
+        return sendError(res, 502, "Не удалось подтвердить ссылку для этого заказа.");
+      }
+      return sendJson(res, 200, { payable: true, url: url.href });
+    } catch {
+      return sendError(res, 502, "Не удалось проверить заказ в магазине.");
+    }
+  }
   if (req.method === "POST" && requestUrl.pathname === "/api/students/import-applications/query") {
     await handleStudentApplicationsQuery(req, res);
     return;

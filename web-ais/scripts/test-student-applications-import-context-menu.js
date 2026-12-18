@@ -190,9 +190,19 @@ assert.match(showSource, /(?:Escape|Tab)/u, "Меню должно закрыв�
 
 assert.match(showSource, /Сообщение для диалога/u);
 const dialogue = vm.runInNewContext(
-  extractNamedFunction("getStudentApplicationProgramTitle") + "\n" + extractNamedFunction("getApplicationDialogue") + "\ngetApplicationDialogue",
-  { getStudentApplicationReceiptAmount: row => row.paymentAmount || 0 }
+  ["getStudentApplicationProgramTitle", "splitFullName", "getStudentCommunicationAddressee", "getApplicationDialogue"]
+    .map(extractNamedFunction).join("\n") + "\ngetApplicationDialogue",
+  { getStudentApplicationReceiptAmount: row => row.paymentAmount || 0, isChecked: Boolean }
 );
+const paymentLink = "https://zifra-plus.ru/checkout/order-pay/51/?pay_for_order=true&key=fixture";
+for (const [name, greeting] of [
+  ["Иванова Анна Петровна", "Анна Петровна"], ["Иванова Анна", "Анна"], ["Анна", "Анна"],
+  ["Анна Петровна", "Анна Петровна"], ["Анна Петровна Иванова", "Анна Петровна"]
+]) {
+  const { text } = dialogue({ name, program: "Курс" }, null, paymentLink);
+  assert.ok(text.startsWith("Здравствуйте, " + greeting + "!"));
+  assert.ok(text.includes(paymentLink));
+}
 const draft = dialogue({ program: "Курс 600 ч [2059]" });
 assert.match(draft.text, /«Курс 600 ч»/u);
 assert.doesNotMatch(draft.text, /2059/u);

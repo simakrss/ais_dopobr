@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.694",
+    version: "1.7.695",
     releasedAt: "2026-12-18"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.695",
+      releasedAt: "2026-12-18",
+      changes: ["В сообщении для диалога появилось обращение по имени и отчеству и ссылка для оплаты существующего заказа на zifra-plus.ru."]
+    },
     {
       version: "1.7.694",
       releasedAt: "2026-12-18",
@@ -23338,16 +23343,22 @@ MAX - https://bizvmax.ru/zifra_plus
     return title ? "title:" + title : "";
   }
 
-  function getApplicationDialogue(row, program) {
+  function getApplicationDialogue(row, program, paymentUrl = "") {
     if (row.paid || getStudentApplicationReceiptAmount(row) > 0) {
       return { reason: "В заявке уже отмечена оплата." };
     }
     const title = (getStudentApplicationProgramTitle(row) || String(program?.name || "").trim())
       .replace(/^«(.+)»$/u, "$1");
     if (!title) return { reason: "Не указано название программы." };
-    return { text: `Здравствуйте! Спасибо за заявку на программу «${title}». Будем рады видеть вас среди наших слушателей!
+    const name = String(row.name || "").trim();
+    const parts = name.split(/\s+/u);
+    const addressee = parts.length === 1 ? name
+      : parts.length === 2 && /(?:вна|ична|вич|ич)$/iu.test(parts[1]) ? name
+      : getStudentCommunicationAddressee({ name });
+    const greeting = addressee ? `Здравствуйте, ${addressee}!` : "Здравствуйте!";
+    return { text: `${greeting} Спасибо за заявку на программу «${title}». Будем рады видеть вас среди наших слушателей!
 
-Пока мы не видим подтверждения оплаты. Подскажите, пожалуйста, когда вам будет удобно оплатить обучение?
+Пока мы не видим подтверждения оплаты. Подскажите, пожалуйста, когда вам будет удобно оплатить обучение?${paymentUrl ? `\n\nОплатить заказ можно по ссылке ${paymentUrl}` : ""}
 
 Если остались вопросы о программе или нужна помощь с оплатой, напишите нам — с удовольствием поможем!` };
   }
@@ -23372,6 +23383,40 @@ MAX - https://bizvmax.ru/zifra_plus
     const status = backdrop.querySelector('[role="status"]');
     const copy = backdrop.querySelector("[data-dialogue-copy]");
     editor.value = text;
+    const controller = new AbortController();
+    const loadPaymentLink = async () => {
+      if (!row.orderId || !row.productId || !row.email || row.sourceType === "email" || /insales/iu.test(row.source || "")) {
+        status.textContent = "Нет данных для получения ссылки на оплату. Проверьте заказ перед копированием.";
+        return;
+      }
+      editor.readOnly = true;
+      copy.disabled = true;
+      status.textContent = "Проверяем оплату заказа…";
+      const timeout = setTimeout(() => controller.abort(), 40000);
+      try {
+        const response = await fetch(photoApiUrl("/api/students/import-applications/payment-link"), {
+          method: "POST", headers: { "Content-Type": "application/json" }, signal: controller.signal,
+          body: JSON.stringify({ orderId: row.orderId, productId: row.productId, email: row.email })
+        });
+        if (!response.ok) throw new Error();
+        const data = await response.json();
+        if (data.payable === false) {
+          editor.value = "";
+          status.textContent = "Магазин не ожидает оплату по этой заявке. Обновите список заявок.";
+          return;
+        }
+        if (!data.payable || !data.url) throw new Error();
+        editor.value = getApplicationDialogue(row, program, data.url).text;
+        status.textContent = "";
+      } catch {
+        status.textContent = "Ссылка не получена. Проверьте оплату заказа перед копированием или откройте сообщение повторно.";
+      } finally {
+        clearTimeout(timeout);
+        editor.readOnly = !editor.value;
+        copy.disabled = !editor.value;
+      }
+    };
+    void loadPaymentLink();
     editor.addEventListener("input", () => {
       copy.disabled = !editor.value.trim();
       status.textContent = "";
@@ -23386,6 +23431,7 @@ MAX - https://bizvmax.ru/zifra_plus
       }
     });
     const close = () => {
+      controller.abort();
       backdrop.remove();
       opener?.focus({ preventScroll: true });
     };
