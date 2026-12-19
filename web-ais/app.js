@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.712",
+    version: "1.7.713",
     releasedAt: "2026-12-19"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.713",
+      releasedAt: "2026-12-19",
+      changes: ["В разделе «Реклама → Сайты» можно сверять цены с edu-plus.ru, подключать shop-edu.ru и товары группы ВК к автоматическому обновлению и выгружать каталог для ВК."]
+    },
     {
       version: "1.7.712",
       releasedAt: "2026-12-19",
@@ -18775,6 +18780,151 @@ MAX - https://bizvmax.ru/zifra_plus
     `;
   }
 
+  const catalogUi = { data: null, busy: false, error: "", timer: 0, loaded: 0 };
+
+  function catalogReport(result) {
+    if (!result) return "";
+    if (result.error) return `<div class="advertising-inline-message is-error" role="alert">${escapeHtml(result.error)}</div>`;
+    const labels = {
+      error: "Ошибки", updated: "Обновлены цены", created: "Создано", update: "Изменить цену",
+      create: "Добавить", skip: "Пропущено", same: "Цены совпадают"
+    };
+    return `<p>${result.partial ? "Только первая страница витрины" : result.applied ? "Синхронизация" : "Сверка без записи"} · Проверено на площадке — ${result.total}</p>
+      <div class="catalog-report">${Object.entries(labels).map(([action, label]) => {
+        const count = result.counts[action];
+        if (!count) return "";
+        return `<details class="catalog-count is-${action}">
+          <summary>${label}<strong>${count}</strong></summary>
+          <ul>${result.rows.filter(row => row.action === action).map(row => `
+            <li><span>${escapeHtml(row.title)}</span>
+              <small>Артикул ${escapeHtml(row.sku || "не указан")} · ${escapeHtml(row.type || "—")} ${row.hours ? escapeHtml(row.hours) + " ч" : ""}</small>
+              <b>${row.previous !== null && row.previous !== row.price ? formatAdvertisingSitesPrice(row.previous) + (row.price != null ? " → " : "") : ""}${row.price != null ? formatAdvertisingSitesPrice(row.price) : ""}</b>
+              ${row.message ? `<small>${escapeHtml(row.message)}</small>` : ""}</li>`).join("")}</ul>
+        </details>`;
+      }).join("")}</div>`;
+  }
+
+  function catalogMirror(name, data, disabled) {
+    const shop = name === "shop", cfg = data[name], result = data.report?.[name];
+    const site = shop ? "shop-edu.ru" : "ВК · zifra_plus";
+    const field = (key, label) => `<label class="field"><span>${label}</span>
+      <input type="password" name="${key}" maxlength="4096" autocomplete="new-password" ${cfg.connected ? 'placeholder="Заполните для замены"' : "required"}></label>`;
+    return `<article class="catalog-mirror">
+      <header><h3><a href="${shop ? "https://shop-edu.ru/" : "https://vk.com/zifra_plus"}" target="_blank" rel="noopener noreferrer">${site} ↗</a></h3>
+        <span class="${cfg.auto && !result?.error ? "is-auto" : ""}">${!cfg.connected ? (shop ? "Только витрина" : "Нужен ключ") : result?.error ? "Проверьте доступ" : cfg.auto ? "Каждые 6 часов" : "Вручную"}</span>
+      </header>
+      ${catalogReport(result)}
+      ${!cfg.connected ? `<p>${shop ? "Сверка по открытым ценам. Для проверки скрытых товаров и записи нужен ключ InSales." : "Для полной сверки и записи через API нужен доступ к товарам группы. Без ключа доступна ручная выгрузка."}</p>` : ""}
+      <details class="catalog-credentials">
+        <summary>${cfg.connected ? "Настройки подключения" : "Как подключить " + (shop ? "InSales" : "ВК")}</summary>
+        ${shop ? `<p>В панели shop-edu.ru откройте «Расширения → Разработчикам → Создать новый ключ доступа». Назовите его «АИС». Скопируйте идентификатор и пароль созданного ключа. Пароль администратора здесь не нужен. <a href="https://www.insales.ru/collection/doc-rabota-s-api-i-prilozheniya/product/kak-sdelat-zapros-k-api" target="_blank" rel="noopener noreferrer">Инструкция InSales ↗</a></p>`
+          : `<p>В <a href="https://id.vk.com/about/business/go" target="_blank" rel="noopener noreferrer">кабинете VK ID ↗</a> выберите или зарегистрируйте приложение. Для работы с товарами запросите право <b>market</b> по адресу <a href="mailto:devsupport@corp.vk.com">devsupport@corp.vk.com</a>. ВК выдаёт его в исключительных случаях. Укажите ID приложения и группу zifra_plus (174955675). После согласования авторизуйте администратора группы через приложение и получите пользовательский токен с правом market. Ключ сообщества не подходит. <a href="https://dev.vk.ru/ru/method/market.edit" target="_blank" rel="noopener noreferrer">Требования ВК ↗</a></p>`}
+        <form data-catalog-form="${name}" class="form-grid" autocomplete="off">
+          ${shop ? field("key", "Идентификатор ключа") + field("password", "Пароль ключа") : field("token", "Ключ пользователя ВК") + `
+            <label class="field"><span>Код категории ВК для новых товаров</span><input type="text" name="categoryId" inputmode="numeric" pattern="[1-9][0-9]{0,8}" placeholder="Определять по витрине" value="${escapeAttr(cfg.categoryId || "")}"></label>`}
+          <label class="catalog-check"><input type="checkbox" name="auto" ${cfg.auto || !cfg.connected ? "checked" : ""}>Обновлять цены сейчас и каждые 6 часов</label>
+          <label class="catalog-check"><input type="checkbox" name="create" ${cfg.create ? "checked" : ""}>Создавать недостающие товары и варианты</label>
+          <small>Чтобы сначала проверить данные без записи, отключите автоматическое обновление. Ключи хранятся в зашифрованном виде.</small>
+          <div class="advertising-heading-actions">
+            <button type="submit" class="primary-button" ${disabled}>${cfg.connected ? "Сохранить настройки" : "Подключить площадку"}</button>
+            ${cfg.connected ? `<button type="button" class="ghost-button" data-catalog-action="disconnect" data-name="${name}" ${disabled}>Отключить</button>` : ""}
+          </div>
+        </form>
+      </details>
+      ${!shop ? `<div class="catalog-file"><button type="button" class="ghost-button" data-catalog-action="yml" ${!data.report?.offers || catalogUi.busy ? "disabled" : ""}>Скачать YML для ВК</button>
+        <small>В группе откройте «Товары → Импорт товаров». Перед загрузкой проверьте артикулы и возможные дубли. Это разовая выгрузка.</small></div>` : ""}
+    </article>`;
+  }
+
+  function renderCatalogPanel() {
+    const { data, busy, error } = catalogUi;
+    const running = Boolean(data?.progress || data?.queued);
+    const disabled = busy || running || !data?.online ? "disabled" : "";
+    const report = data?.report;
+    const time = stamp => new Date(stamp).toLocaleString("ru-RU", { timeZone: "Europe/Moscow", dateStyle: "short", timeStyle: "short" }) + " мск";
+    const progress = data?.progress;
+    const stage = { edu: "Чтение edu-plus.ru", shop: "Обработка shop-edu.ru", vk: "Обработка товаров ВК" }[progress?.name];
+    return `<div class="advertising-sites-heading">
+        <div><h2>Синхронизация товаров</h2>
+          <p>Источник — <strong>edu-plus.ru</strong>. АИС сверяет варианты по артикулу, обновляет цены и сохраняет товары, которых нет в источнике.</p>
+        </div>
+        <div class="advertising-heading-actions">
+          <button type="button" class="ghost-button" data-catalog-action="reload" ${busy ? "disabled" : ""}>Обновить статус</button>
+          <button type="button" class="ghost-button" data-catalog-action="compare" ${disabled}>Сверить цены</button>
+          <button type="button" class="primary-button" data-catalog-action="apply" ${disabled || (!data?.shop.connected && !data?.vk.connected ? "disabled" : "")}>Синхронизировать</button>
+        </div>
+      </div>
+      ${error || report?.error ? `<div class="advertising-inline-message is-error" role="alert">${escapeHtml(error || report.error)}</div>` : ""}
+      ${data && !data.online ? '<div class="advertising-inline-message is-error">Нет связи с SERVER. Для синхронизации запустите АИС на SERVER.</div>' :
+        running || busy ? `<div class="catalog-busy" role="status"><span class="auth-spinner" aria-hidden="true"></span>${stage || (running ? "В очереди на SERVER" : "Загрузка…")}${progress?.total ? " · " + progress.step + " из " + progress.total : ""}</div>` : ""}
+      ${report?.offers ? `<div class="catalog-meta"><strong>Предложений на edu-plus.ru — ${report.offers}</strong>
+        <span>Сверка ${time(report.time)}</span>${data.next ? `<span>Следующий запуск ${time(data.next)}</span>` : '<span>Автообновление выключено</span>'}</div>` : ""}
+      ${data ? `<div class="catalog-mirrors">${catalogMirror("shop", data, disabled)}${catalogMirror("vk", data, disabled)}</div>` : ""}
+      ${report?.warnings?.length ? `<details class="advertising-sites-details"><summary>Проверить на edu-plus.ru (${report.warnings.length})</summary>
+        <ul class="advertising-sites-warnings">${report.warnings.map(w => `<li>${escapeHtml(w)}</li>`).join("")}</ul></details>` : ""}`;
+  }
+
+  async function loadCatalog(body, file = false) {
+    if (catalogUi.busy || !isAdminUser()) return;
+    clearTimeout(catalogUi.timer);
+    catalogUi.busy = true;
+    catalogUi.error = "";
+    paintCatalog();
+    try {
+      const result = await authRequest("/api/advertising/catalog" + (file ? "?format=yml" : ""),
+        body ? { method: "POST", body: JSON.stringify(body) } : {});
+      if (file) {
+        if (!result.xml) throw new Error("Выгрузка не сформирована.");
+        downloadBlob("edu-plus-vk.xml", new Blob([result.xml], { type: "application/xml;charset=utf-8" }));
+      } else {
+        catalogUi.data = result;
+        catalogUi.loaded = Date.now();
+      }
+    } catch (error) {
+      catalogUi.error = error.message || "Не удалось получить состояние синхронизации.";
+    } finally {
+      catalogUi.busy = false;
+      paintCatalog();
+      const data = catalogUi.data;
+      if (data && !catalogUi.error && (data.progress || data.queued || !data.online)) {
+        catalogUi.timer = setTimeout(() => {
+          if (document.querySelector("[data-catalog-sync]")) loadCatalog();
+        }, data.online ? 3000 : 15000);
+      }
+    }
+  }
+
+  function paintCatalog() {
+    const root = document.querySelector("[data-catalog-sync]");
+    if (root) root.innerHTML = renderCatalogPanel();
+  }
+
+  function bindCatalogEvents() {
+    const root = document.querySelector("[data-catalog-sync]");
+    if (!root || !isAdminUser()) return;
+    root.addEventListener("submit", event => {
+      const form = event.target.closest("[data-catalog-form]");
+      if (!form) return;
+      event.preventDefault();
+      const fields = new FormData(form);
+      loadCatalog({ action: "save", name: form.dataset.catalogForm, key: fields.get("key"),
+        password: fields.get("password"), token: fields.get("token"), categoryId: fields.get("categoryId"),
+        auto: fields.has("auto"), create: fields.has("create") });
+    });
+    root.addEventListener("click", event => {
+      const button = event.target.closest("[data-catalog-action]");
+      if (!button || button.disabled) return;
+      const { catalogAction: action, name } = button.dataset;
+      if (action === "apply" && !window.confirm("Сверить подключённые площадки с edu-plus.ru, обновить цены и создать товары там, где это разрешено?")) return;
+      if (action === "disconnect" && !window.confirm("Остановить синхронизацию этой площадки и удалить её ключ из АИС?")) return;
+      if (action === "reload" || action === "yml") loadCatalog(null, action === "yml");
+      else loadCatalog({ action, name });
+    });
+    if (!catalogUi.busy && !catalogUi.error && (Date.now() - catalogUi.loaded > 60000 || catalogUi.data?.queued || catalogUi.data?.progress)) {
+      loadCatalog();
+    }
+  }
+
   function renderAdvertisingSites() {
     if (!isAdminUser()) {
       return '<section class="panel"><div class="empty-state compact"><strong>Обновление сайтов доступно администратору</strong><span>Операция изменяет цены на сайте учебного центра и в интернет-магазине.</span></div></section>';
@@ -18796,10 +18946,12 @@ MAX - https://bizvmax.ru/zifra_plus
       && !sites.applying
     );
     return `
+      <section class="panel advertising-sites-panel catalog-sync" data-catalog-sync>${renderCatalogPanel()}</section>
       <section class="panel advertising-sites-panel">
         <div class="advertising-sites-heading">
           <div>
             <h2>Обновление сайтов</h2>
+            <p>Из АИС на edu-plus.ru и в магазин zifra-plus.ru</p>
           </div>
           <div class="advertising-heading-actions">
             <button class="ghost-button" data-action="refresh-advertising-sites" type="button" ${sites.loading || sites.applying ? "disabled" : ""}>${sites.loading ? '<span class="auth-spinner" aria-hidden="true"></span> Загрузка…' : "Обновить данные"}</button>
@@ -20143,6 +20295,7 @@ MAX - https://bizvmax.ru/zifra_plus
   function bindAdvertisingEvents() {
     if (state.view !== "advertising") return;
     bindRusenderEvents();
+    bindCatalogEvents();
     document.querySelectorAll("[data-action='switch-advertising-tab']").forEach((button) => {
       button.addEventListener("click", () => {
         const tab = String(button.dataset.advertisingTab || "collector");

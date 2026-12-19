@@ -614,7 +614,7 @@ async function testAdvertisingSitesPreviewRetry() {
 const tunnelOriginBlock = sourceBlock(
   supervisorSource,
   "function Test-ManagedTunnelOrigin(",
-  "function Ensure-Containers("
+  "\n}"
 );
 assert.match(tunnelOriginBlock, /Test-ApplicationRuntime/u);
 assert.match(tunnelOriginBlock, /\$OnlyOfficeSecret 15/u);

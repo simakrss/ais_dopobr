@@ -112,6 +112,7 @@ function Test-DeployablePath([string]$PathValue) {
     "document-relay.js",
     "vitu-email-source.js",
     "rusender.js",
+    "catalog-edu.js", "catalog-insales.js", "catalog-vk.js", "catalog-sync.js",
     "pdf-preview.js",
     "pdfjs-core.js",
     "pdfjs-worker.js",
@@ -662,8 +663,8 @@ $results = if ($MoodleSso) {
   Publish-FileTarget "services/wordpress/ais-program-generator.php" "/zifra-plus.ru/public_html/wp-content/mu-plugins/ais-program-generator.php" "WordPress module zifra-plus.ru"
 } elseif ($ProgramSites) {
   Install-ProgramSiteModules
-} else { foreach ($relativeFile in ($pathsToDeploy | Sort-Object { if ($_ -in @('student-cabinet.js','student-feedback-history.js')) { -1 } elseif ($_ -eq 'student-enrollment.js') { 0 } else { 1 } }, { $_ })) {
-  if ($relativeFile -in @("student-enrollment.js", "student-feedback-history.js", "student-cabinet.js", "background-pdf.php")) {
+} else { foreach ($relativeFile in ($pathsToDeploy | Sort-Object { if ($_ -like 'catalog-*.js') { -2 } elseif ($_ -in @('student-cabinet.js','student-feedback-history.js')) { -1 } elseif ($_ -eq 'student-enrollment.js') { 0 } else { 1 } }, { $_ })) {
+  if ($relativeFile -in @("catalog-edu.js", "catalog-insales.js", "catalog-vk.js", "catalog-sync.js", "student-enrollment.js", "student-feedback-history.js", "student-cabinet.js", "background-pdf.php")) {
     Publish-FileTarget $relativeFile "$runtimeAppRoot/$relativeFile" "runtime only"
     continue
   }

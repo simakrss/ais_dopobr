@@ -4736,6 +4736,7 @@ try {
             '/api/statistics/sources/test',
             '/api/advertising/email-collector/settings',
             '/api/advertising/sites',
+            '/api/advertising/catalog',
         ], true)
         || in_array($requestPath, [
             '/api/yandex-disk/test',

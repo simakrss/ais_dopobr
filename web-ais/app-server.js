@@ -21699,6 +21699,47 @@ function parseStudentDatabaseMacroSettings(workbook) {
   };
 }
 
+async function readPublishedEduCatalog() {
+  const mainPool = await getSharedRecordLocksMySqlPool();
+  const [rows] = await mainPool.query(
+    "SELECT entry_type, data_json FROM ais_shared_state_entries " +
+    "WHERE state_key=? AND group_name='programs' AND entry_type IN ('collection','collection_replace')",
+    [SHARED_STATE_MYSQL_KEY]
+  );
+  const replacement = rows.find(row => row.entry_type === "collection_replace");
+  const programs = replacement ? parseSharedApplicationStateEntryValue(replacement) : rows.map(parseSharedApplicationStateEntryValue);
+  return require("./catalog-edu").readEduCatalog({ pool: await getAssistantStatisticsMySqlPool(), programs });
+}
+
+const catalogSync = require("./catalog-sync").createService({
+  getPool: getSharedRecordLocksMySqlPool,
+  source: readPublishedEduCatalog,
+  folder: path.join(SERVER_CODE_ROOT, ".runtime", "catalog-sync"),
+  blocked: () => isDatabaseDemoModeEnabled() || localUpdate.BLOCKING.has(localUpdate.readStatus(SERVER_CODE_ROOT).phase)
+});
+
+async function handleCatalogSync(req, res, authUser, requestUrl) {
+  if (authUser?.role !== "admin") return sendError(res, 403, "Управлять каталогами может только администратор.");
+  if (isDatabaseDemoModeEnabled()) return sendDatabaseDemoModeReadOnly(res);
+  try {
+    if (req.method === "GET") {
+      const result = requestUrl.searchParams.get("format") === "yml" ? await catalogSync.exportFile() : await catalogSync.snapshot();
+      return sendJson(res, 200, result);
+    }
+    if (req.method !== "POST") return sendError(res, 405, "Метод не поддерживается.");
+    if (req.headers["x-requested-with"] !== "AIS-Web") return sendError(res, 403, "Откройте настройки через АИС.");
+    const body = await readJsonBody(req, 16384);
+    const result = await catalogSync.request(body);
+    const action = { save: "Настроено подключение", disconnect: "Отключена площадка", compare: "Запрошена сверка", apply: "Запрошена синхронизация" }[body.action];
+    await safelyAppendAuditEntry({ area: "Реклама / Сайты", action,
+      details: body.name === "shop" ? "shop-edu.ru" : body.name === "vk" ? "ВК · zifra_plus" : "Зеркала edu-plus.ru"
+    }, authUser, req);
+    return sendJson(res, 200, result);
+  } catch (error) {
+    return sendError(res, error.publicMessage ? 409 : 503, error.publicMessage || "Синхронизация недоступна. Проверьте подключение к общей базе.");
+  }
+}
+
 function normalizeAdvertisingSitesText(value) {
   return String(value ?? "").replace(/\u00a0/gu, " ").trim();
 }
@@ -42041,6 +42082,10 @@ async function route(req, res) {
     sendJson(res, 200, await buildExternalServicesAdminPayload());
     return;
   }
+  if (requestUrl.pathname === "/api/advertising/catalog") {
+    await handleCatalogSync(req, res, authUser, requestUrl);
+    return;
+  }
   if (requestUrl.pathname === "/api/advertising/rusender" || requestUrl.pathname.startsWith("/api/advertising/rusender/")) {
     if (authUser?.role !== "admin") {
       sendError(res, 403, "Управление массовыми рассылками доступно только администратору.");
@@ -42577,6 +42622,10 @@ if (isMainThread && require.main === module) {
         startSharedApplicationStateMirror();
         startAutomaticContractExpirationScheduler();
         startTrainingEndNotificationScheduler();
+        if (os.hostname().toLowerCase() === "server" && process.env.AIS_CLOUD_CLIENT !== "1"
+          && process.env.AIS_SHARED_STATE_TEST_MODE !== "1" && process.env.AIS_SHARED_STATE_LOCAL_ONLY !== "1") {
+          catalogSync.start();
+        }
         startDocumentRelayWorker();
         const server = http.createServer((req, res) => {
           const pathname = new URL(req.url,"http://localhost").pathname;
@@ -42584,7 +42633,7 @@ if (isMainThread && require.main === module) {
             if (!requestHasConfiguredGatewaySecret(req)) {sendError(res,404,"Not found");return;}
             const jobs=[...studentImportJobs.values(),...studentExportJobs.values(),...studentDocumentRecognitionJobs.values()]
               .filter(job=>["running","queued","pending"].includes(job.status)).length;
-            sendJson(res,200,{activeRequests:localUpdateActiveRequests,jobs:jobs+Number(Boolean(localMySqlHostMigrationPromise))+Number(Boolean(documentRelayWorker?.status().busy))+Number(Boolean(trainingEndNotificationJobPromise))+Number(Boolean(automaticContractExpirationCheckPromise))+Number(Boolean(sharedStateMirrorRefreshPromise))+Number(Boolean(sharedStateOfflineSyncPromise)),relay:documentRelayWorker?.status() || null,version:localUpdate.version(SERVER_CODE_ROOT)});return;
+            sendJson(res,200,{activeRequests:localUpdateActiveRequests,jobs:jobs+Number(catalogSync.busy())+Number(Boolean(localMySqlHostMigrationPromise))+Number(Boolean(documentRelayWorker?.status().busy))+Number(Boolean(trainingEndNotificationJobPromise))+Number(Boolean(automaticContractExpirationCheckPromise))+Number(Boolean(sharedStateMirrorRefreshPromise))+Number(Boolean(sharedStateOfflineSyncPromise)),relay:documentRelayWorker?.status() || null,version:localUpdate.version(SERVER_CODE_ROOT)});return;
           }
           if (!["/api/health","/local-update-client.js"].includes(pathname) && localUpdate.BLOCKING.has(localUpdate.readStatus(SERVER_CODE_ROOT).phase)) {
             sendError(res,503,"Выполняется обновление системы. Дождитесь завершения.");return;
