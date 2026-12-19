@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.710",
+    version: "1.7.711",
     releasedAt: "2026-12-19"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.711",
+      releasedAt: "2026-12-19",
+      changes: ["В карточках сотрудников и слушателей можно перетаскивать сообщения за заголовок. Нумерация обновляется сразу, порядок сохраняется отдельно для каждого раздела."]
+    },
     {
       version: "1.7.710",
       releasedAt: "2026-12-19",
@@ -5210,6 +5215,7 @@
   const LONG_PRESS_DRAG_CANCEL_THRESHOLD = 24;
   const LONG_PRESS_DRAG_START_THRESHOLD = 3;
   const SHIFT_DRAG_EXEMPT_SELECTOR = [
+    "[data-message-handle]",
     "[data-finance-row-drag]",
     "[data-employee-payment-row-drag]",
     "[data-action='drag-program-training-plan-row']",
@@ -40844,17 +40850,17 @@ MAX - https://bizvmax.ru/zifra_plus
       state.data.dictionaries.communicationTemplateDescriptions
     );
     return `
-      <div class="communication-message-grid">
-        ${section.fields.map((item, index) => {
+      <div class="communication-message-grid" data-message-order="student-messages">
+        ${getOrderedTabs("student-messages", section.fields.map(item => ({id: item.key, item}))).map(({ item, defaultTabIndex }, index) => {
           const message = studentCommunicationMessages.find((entry) => entry.key === item.key);
-          const source = message?.source || `Примечание${index + 1}`;
-          const label = descriptions[index] || message?.label || item.label;
+          const source = message?.source || `Примечание${defaultTabIndex + 1}`;
+          const label = descriptions[defaultTabIndex] || message?.label || item.label;
           const generatedValue = generatedMessages[item.key] || "";
           const value = record[item.key] || generatedValue;
           const isCustomized = String(record[item.key] || "") !== "" && String(record[item.key]) !== String(generatedValue);
           return `
             <article class="communication-message-card ${isCustomized ? "is-customized" : ""}">
-              <div class="communication-message-head">
+              <div class="communication-message-head" draggable="true" data-message-handle title="Перетащите для изменения порядка сообщений">
                 <strong>Сообщение ${index + 1}</strong>
                 <span title="${escapeAttr(label)}">${escapeHtml(label)}</span>
               </div>
@@ -41138,8 +41144,10 @@ MAX - https://bizvmax.ru/zifra_plus
     return `
       <section class="form-section contract-card-section contract-messages-section">
         <div class="form-section-head"><h3>Сообщения</h3></div>
-        <div class="communication-message-grid">
-          ${employeeMessageDisplayOrder.map((sourceIndex, index) => {
+        <div class="communication-message-grid" data-message-order="employee-messages">
+          ${getOrderedTabs("employee-messages", employeeMessageDisplayOrder.map(sourceIndex => ({
+            id: employeeCommunicationMessages[sourceIndex].key, sourceIndex
+          }))).map(({sourceIndex}, index) => {
             const message = employeeCommunicationMessages[sourceIndex];
             const label = descriptions[sourceIndex] || message.label;
             const generatedValue = generatedMessages[message.key] || "";
@@ -41148,7 +41156,7 @@ MAX - https://bizvmax.ru/zifra_plus
             const isCustomized = savedValue !== "" && savedValue !== String(generatedValue);
             return `
               <article class="communication-message-card ${isCustomized ? "is-customized" : ""}">
-                <div class="communication-message-head">
+                <div class="communication-message-head" draggable="true" data-message-handle title="Перетащите для изменения порядка сообщений">
                   <strong>Сообщение ${index + 1}</strong>
                   <span title="${escapeAttr(label)}">${escapeHtml(label)}</span>
                 </div>
@@ -50484,6 +50492,7 @@ MAX - https://bizvmax.ru/zifra_plus
     bindPaymentSettingsTabs();
     bindAutomaticExpenseRulesEditor();
     bindOrderableTabs();
+    bindMessageOrdering();
     document.querySelector("form[data-action='save-document-path-settings']")?.addEventListener("submit", saveDocumentPathSettings);
     document.querySelector("[data-action='reset-document-path-settings']")?.addEventListener("click", resetDocumentPathSettings);
     bindDocumentPathSettingsEditor();
@@ -50820,6 +50829,58 @@ MAX - https://bizvmax.ru/zifra_plus
       ?.addEventListener("click", () => resetOrderableTabOrder(container));
     setTimeout(() => {
       document.addEventListener("pointerdown", closeOrderableTabMenuOnOutsideClick, { capture: true, once: true });
+    });
+  }
+
+  function bindMessageOrdering() {
+    document.querySelectorAll("[data-message-order]").forEach(grid => {
+      if (grid.dataset.orderBound) return;
+      grid.dataset.orderBound = "true";
+      let source, target;
+      const clear = () => {
+        source?.classList.remove("is-moving");
+        target?.classList.remove("is-drop-target");
+        source = target = null;
+      };
+      grid.addEventListener("dragstart", event => {
+        const handle = event.target.closest("[data-message-handle]");
+        if (!handle) return;
+        source = handle.closest(".communication-message-card");
+        source.classList.add("is-moving");
+        event.dataTransfer.effectAllowed = "move";
+        event.dataTransfer.setData("application/x-ais-message", grid.dataset.messageOrder);
+      });
+      grid.addEventListener("dragover", event => {
+        if (!source) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "move";
+        const card = event.target.closest(".communication-message-card");
+        target?.classList.remove("is-drop-target");
+        target = card !== source ? card : null;
+        target?.classList.add("is-drop-target");
+      });
+      grid.addEventListener("dragleave", event => {
+        if (grid.contains(event.relatedTarget)) return;
+        target?.classList.remove("is-drop-target");
+        target = null;
+      });
+      grid.addEventListener("dragend", clear);
+      grid.addEventListener("drop", event => {
+        if (!source) return;
+        event.preventDefault();
+        const card = event.target.closest(".communication-message-card");
+        if (!card || card === source) return clear();
+        const forward = source.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING;
+        grid.insertBefore(source, forward ? card.nextSibling : card);
+        clear();
+        const order = Array.from(grid.children, (node, i) => {
+          node.querySelector(".communication-message-head strong").textContent = "Сообщение " + (i + 1);
+          node.querySelector(".communication-message-menu").setAttribute("aria-label", "Действия для сообщения " + (i + 1));
+          return node.querySelector("[data-communication-message]").dataset.communicationMessage;
+        });
+        state.tabOrders = { ...state.tabOrders, [grid.dataset.messageOrder]: order };
+        persistTabOrders();
+      });
     });
   }
 
@@ -53441,6 +53502,12 @@ MAX - https://bizvmax.ru/zifra_plus
           value: control.value
         };
       });
+    // Moving a message changes the layout, not the record. Keep edits comparable by field key.
+    if (form.querySelector?.("[data-message-order]")) {
+      const keys = new Set(Array.from(form.querySelectorAll("[data-message-order] textarea"), field => field.name));
+      const messages = values.filter(item => keys.has(item.name)).sort((a,b) => a.name.localeCompare(b.name));
+      return JSON.stringify([...values.filter(item => !keys.has(item.name)), ...messages]);
+    }
     return JSON.stringify(values);
   }
 

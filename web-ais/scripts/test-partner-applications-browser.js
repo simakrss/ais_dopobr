@@ -68,7 +68,18 @@ const app = fs.readFileSync(path.join(root,"app.js"), "utf8").replaceAll("\r\n",
       state.data.collections.contracts = [{id:"existing",email:"dup@example.test",phone:"+79000000002",name:"Совпадение"}];
       state.data.dictionaries.contractTypes=["Сотрудники","Партнеры"];
       persist = render = addAudit = () => {};
+      bindShiftDragRequirement();
       window.fixture = {
+        messages(employee) {
+          state.tabOrders=loadTabOrders();
+          const fields=studentCommunicationMessages.filter(item=>item.showInCommunications!==false);
+          const content=employee ? renderContractCommunicationMessages({message5:"Свой текст"})
+            : renderStudentCommunicationMessages({fields},{note2:"Свой текст"});
+          document.querySelector("#app").innerHTML='<form id="recordForm">'+content+'</form>';
+          bindMessageOrdering();
+          annotateShiftRequiredDraggableElements();
+          window.snapshot=()=>captureFormSnapshot(document.querySelector("#recordForm"));
+        },
         state, settings() {
           document.querySelector("#app").innerHTML=renderPartnerProgramSettingsDictionary();
           const form = document.querySelector(".partner-program-settings");
@@ -141,6 +152,28 @@ const app = fs.readFileSync(path.join(root,"app.js"), "utf8").replaceAll("\r\n",
     assert.equal(await items.count(),4);
     await items.first().click();
     assert.equal(await page.evaluate(()=>fixture.state.modal.draft.note),"Заметка");
+    await page.setViewportSize({width:1150,height:900});
+    for(const employee of [true,false]){
+      await page.evaluate(flag=>fixture.messages(flag),employee);
+      const cards=page.locator(".communication-message-card");
+      const initial=await page.evaluate(()=>snapshot());
+      const key=employee?"message5":"note2";
+      const move=async (from,to)=>cards.nth(from).locator("[data-message-handle]").dragTo(cards.nth(to).locator("textarea"));
+      await move(1,4);
+      assert.equal(await cards.nth(4).locator("textarea").getAttribute("name"),key);
+      assert.equal(await cards.nth(4).locator("strong").innerText(),"Сообщение 5");
+      assert.equal(await page.evaluate(()=>snapshot()),initial);
+      await page.evaluate(flag=>fixture.messages(flag),employee);
+      assert.equal(await cards.nth(4).locator("textarea").inputValue(),"Свой текст");
+      await cards.nth(4).locator("textarea").evaluate(el=>{el.readOnly=false;el.value="Черновик";});
+      await move(4,0);
+      assert.equal(await cards.first().locator("textarea").inputValue(),"Черновик");
+      assert.notEqual(await page.evaluate(()=>snapshot()),initial);
+      assert.equal(await cards.first().locator('[data-action="copy-communication-message"]').getAttribute("data-message-key"),key);
+      assert.equal(await cards.first().locator(".communication-message-menu").getAttribute("aria-label"),"Действия для сообщения 1");
+    }
+    await page.evaluate(()=>fixture.messages(true));
+    assert.equal(await page.locator(".communication-message-card textarea").first().getAttribute("name"),"message5");
     assert.equal(decisions.length,2);
     assert.deepEqual(errors,[]);
     console.log("Partner import OK: XLSX, CSV, settings, search, duplicate checks, unsaved card, desktop and mobile.");
