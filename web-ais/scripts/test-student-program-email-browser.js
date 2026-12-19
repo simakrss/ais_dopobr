@@ -18,7 +18,7 @@ const source=fs.readFileSync(root+'/app.js','utf8').replaceAll('\r\n','\n');
  await page.addStyleTag({path:root+'/styles.css'});
  await page.addScriptTag({path:root+'/document-workflow.js'});
  await page.addScriptTag({content:source.split('  initializeApplication().catch(')[0]+`
-   canAccessView = () => true;
+   canAccessView = view => view !== "students" || !window.denyStudents;
    window.sent=[];window.saved=[];
    saveStudentProgramMessage = async (...args) => {saved.push(args);};
    sendServerEmail = async mail => {sent.push(mail);return true;};
@@ -40,7 +40,7 @@ const source=fs.readFileSync(root+'/app.js','utf8').replaceAll('\r\n','\n');
    window.testApp = {
      state, configs, runStudentBulkDocuments, runStudentBulkPortalAccess, runStudentBulkMessage,
      renderProgramModal, renderStudentProgramLine, bindDocumentEmailTemplateEditors,
-     viewStudentProgram, switchProgramTab, previewProgramEmail
+     viewStudentProgram, switchProgramTab, previewProgramEmail, getProgramEducationDocumentTemplate
    };
  })();`});
  assert.deepEqual(errors,[]);
@@ -117,7 +117,17 @@ for(const width of [1250,375]) {
  await page.setViewportSize({width,height:800});
  await page.evaluate(() => {
  const t=testApp;
- t.state.modal={config:"students",id:"s"};
+ t.program.shortName="Короткое";
+ const template=t.getProgramEducationDocumentTemplate(t.program);
+ t.state.data.dictionaries.documentTemplates=[{...template,emailSubjectTemplate:"Сертификат #ФИО#"}];
+ t.state.data.collections.students=[
+  {id:"s1",uid:"11",name:"Тестов Иван Иванович",program:t.program.name,email:"one@example.test",diplomaIssueDate:"2026-12-01"},
+  {id:"s2",uid:"22",name:"Другая Анна Олеговна",program:"Короткое",email:"two@example.test",diplomaIssueDate:"2026-12-02"},
+  {id:"s3",uid:"33",name:"Тестов Иван Иванович",programId:"p",program:"Старое",diplomaIssueDate:"2026-11-30"},
+  {id:"x",name:"Чужой",programId:"other",program:t.program.name},
+  ...Array.from({length:9},(_,i)=>({id:"extra"+i,name:"Слушатель "+i,programId:"p"}))
+ ];
+ t.state.modal={config:"students",id:"s1"};
  const item=k => t.configs.students.fields.find(i => i.key===k);
  document.querySelector("#app").innerHTML='<form class="student-main-tab" id="recordForm"><input name="draft" value="черновик">'+t.renderStudentProgramLine(item("program"),item("internship"),{program:t.program.name})+'</form>';
  const b=document.querySelector('[data-action="view-student-program"]'); b.onclick=() => t.viewStudentProgram(b);
@@ -134,7 +144,17 @@ for(const width of [1250,375]) {
  await b.click();
  const preview=page.locator('[data-generated-document-email-preview]'); await preview.waitFor();
  assert.equal(await preview.locator('[data-action="confirm-generated-document-email-preview"]').count(),0);
- const body=await page.frameLocator('[data-generated-document-email-frame]').locator('body').innerText();
+ const select=page.locator("[data-preview-student]");
+ const search=page.locator("[data-preview-student-search]");
+ const iframe=page.frameLocator('[data-generated-document-email-frame]').locator('body');
+ assert.equal(await select.inputValue(),"s1");
+ assert.equal(await select.locator("option").count(),13);
+ assert.doesNotMatch(await select.innerText(),/Чужой/);
+ assert.ok(await preview.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+ assert.match(await iframe.innerText(),/Тестов Иван Иванович/);
+ await select.selectOption("");
+ await iframe.filter({hasText:"Иванова Анна Сергеевна"}).waitFor();
+ const body=await iframe.innerText();
 
  assert.ok(body.includes("Иванова Анна Сергеевна"));
  assert.ok(body.includes("Тестовый вебинар"));
@@ -147,12 +167,37 @@ for(const width of [1250,375]) {
  t.bindDocumentEmailTemplateEditors();t.switchProgramTab("email");
  document.querySelector('[data-preview-program-email]').onclick=e => t.previewProgramEmail(e.target.closest("form"));
  });
- await page.locator('[data-program-email-editor]').fill('<p>Новый текст #ФИО#, #Прогр обуч факт#</p>');
+ await page.locator('[data-program-email-editor]').fill('<p>Новый текст #ФИО#, #Прогр обуч факт# от #Дата выдачи#</p>');
  await page.locator('[data-preview-program-email]').click();
- assert.match(await page.frameLocator('[data-generated-document-email-frame]').locator('body').innerText(),/Новый текст Иванова Анна Сергеевна/);
+ assert.match(await iframe.innerText(),/Новый текст Иванова Анна Сергеевна/);
+ await search.fill("two@");
+ assert.equal(await select.locator("option").count(),2);
+ await select.selectOption("s2");
+ await iframe.filter({hasText:"Другая Анна Олеговна"}).waitFor();
+ assert.match(await iframe.innerText(),/Новый текст Другая Анна Олеговна.*02\.12\.2026/);
+ assert.match(await preview.locator('[data-generated-document-email-subject]').innerText(),/Сертификат Другая Анна Олеговна/);
+ await search.fill("[33]");
+ assert.equal(await select.inputValue(),"");
+ assert.match(await select.innerText(),/Email не указан/);
+ await select.selectOption("s3");
+ await iframe.filter({hasText:"30.11.2026"}).waitFor();
+ assert.doesNotMatch(await iframe.innerText(),/Олеговна/);
+ await search.fill("ТЕСТОВ");
+ assert.equal(await select.locator("option").count(),3);
+ assert.equal(await select.inputValue(),"s3");
+ await search.fill("none");
+ assert.equal(await select.inputValue(),"");
+ assert.match(await select.innerText(),/не найдены/);
  await act('cancel-generated-document-email-preview').last().click();
  assert.ok((await page.locator('[data-program-email-editor]').innerText()).includes("Новый текст"));
  assert.ok(!await page.evaluate(() => testApp.program.emailMessageTemplate.includes("Новый текст")));
+ await page.evaluate(()=>{window.denyStudents=true;});
+ await b.click();
+ assert.ok(await select.isDisabled());
+ assert.equal(await select.locator("option").count(),1);
+ assert.match(await iframe.innerText(),/Иванова Анна Сергеевна/);
+ await act('cancel-generated-document-email-preview').last().click();
+ await page.evaluate(()=>{window.denyStudents=false;});
 }
  assert.deepEqual(errors,[]);
  console.log('Program preview and unsaved draft checks passed');

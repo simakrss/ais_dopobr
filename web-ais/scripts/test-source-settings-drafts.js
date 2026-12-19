@@ -58,6 +58,7 @@ const advertisingState = {
 };
 const clone = (value) => JSON.parse(JSON.stringify(value));
 const advertisingDraftTools = new Function("state", "clone", `
+  ${sourceBlock("  function getAdvertisingSourceStream", "  function getAdvertisingRowStream")}
   ${sourceBlock("  function parseAdvertisingWorkbookEditorValue", "  function syncAdvertisingSourceDraftsFromDom")}
   return {
     normalizeAdvertisingSourceDrafts,

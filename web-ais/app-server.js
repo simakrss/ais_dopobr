@@ -9125,6 +9125,86 @@ async function readAdvertisingCollectorWorkbook(options = {}) {
   throw new Error(errors.join("; ") || "База рекламы недоступна.");
 }
 
+// Read the partner questionnaire only. Never return the workbook URL or unrelated columns.
+function parsePartnerApplications(bytes) {
+  const workbook = XLSX.read(bytes, { type: "buffer", raw: true, codepage: 65001, sheetRows: 10002 });
+  const title = workbook.SheetNames.find(name => normalizeAdvertisingWorkbookHeader(name).startsWith("ответы на форму"))
+    || workbook.SheetNames[0];
+  const sheet = workbook.Sheets[title];
+  if (!sheet?.["!ref"]) throw new Error("Пустая таблица.");
+  const range = XLSX.utils.decode_range(sheet["!ref"]);
+  if (range.e.r > 10000 || range.e.c > 100) throw new Error("Слишком большая таблица.");
+  const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: "", raw: true, blankrows: false });
+  const headers = (rows.shift() || []).map(normalizeAdvertisingWorkbookHeader);
+  const index = pattern => headers.findIndex(label => pattern.test(label));
+  const fields = {
+    registered: index(/^внесено в реестр$/u),
+    received: index(/^(отметка времени|timestamp)$/u),
+    name: index(/^(ваше фио|фио|фамилия имя отчество)$/u),
+    city: index(/^место проживания/u),
+    phone: index(/^(мобильный )?телефон/u),
+    email: index(/^(адрес электронной почты|e-?mail|email address)$/u),
+    cooperation: index(/^(возможные )?направления сотрудничества/u),
+    about: index(/^дополнительные сведения о себе/u),
+    consent: index(/^согласие на обработку/u)
+  };
+  if (fields.name < 0 || fields.received < 0 || (fields.email < 0 && fields.phone < 0)) {
+    throw new Error("Не найдены столбцы анкеты.");
+  }
+  const applications = [];
+  let skipped = 0;
+  for (const row of rows) {
+    const read = key => String(row[fields[key]] ?? "").trim();
+    if (!read("name") || !(read("phone") || read("email")) ||
+        (fields.consent >= 0 && !/^(?:даю согласие|согласен|согласна|да|true|1|✓|\+)(?:$|[\s.,])/iu.test(read("consent")))) {
+      skipped++;
+      continue;
+    }
+    const received = normalizeAdvertisingSourceReceivedAt(row[fields.received]);
+    applications.push({
+      received: received.slice(0, 19),
+      registered: /^(?:true|1|да|истина|внесено|✓|\+)$/iu.test(read("registered")),
+      name: read("name").slice(0, 250), phone: read("phone").slice(0, 80),
+      email: read("email").slice(0, 254), city: read("city").slice(0, 500),
+      cooperation: read("cooperation").slice(0, 4000), about: read("about").slice(0, 4000)
+    });
+  }
+  applications.reverse().sort((left, right) => right.received.localeCompare(left.received));
+  return { applications, skipped };
+}
+
+async function handlePartnerApplications(req, res, authUser) {
+  if (!["admin", "manager"].includes(authUser?.role) || isDatabaseDemoModeEnabled()) {
+    return sendError(res, 403, "Заявки доступны только сотрудникам в рабочем режиме.");
+  }
+  let body;
+  try { body = await readJsonBody(req, 6 * 1024 * 1024); }
+  catch { return sendError(res, 400, "Проверьте размер и формат файла."); }
+  let bytes;
+  if (body?.source === "file") {
+    if (typeof body.base64 !== "string" || !body.base64) return sendError(res, 400, "Выберите файл ответов.");
+    bytes = Buffer.from(body.base64, "base64");
+    if (bytes.length > 4 * 1024 * 1024) return sendError(res, 413, "Файл ответов больше 4 МБ.");
+  } else if (body?.source === "google") {
+    const url = DEFAULT_ADVERTISING_EMAIL_SOURCES.find(item => item.id === "partner_program").workbooks[0].url;
+    try {
+      bytes = await requestBuffer(url, { maxResponseBytes: 4 * 1024 * 1024, timeoutMs: 18000 });
+    } catch {
+      return sendError(res, 502, "Не удалось получить ответы Google. Повторите попытку или выберите файл ответов.");
+    }
+  } else {
+    return sendError(res, 400, "Выберите источник заявок.");
+  }
+  try {
+    const result = parsePartnerApplications(bytes);
+    sendJson(res, 200, body.checkOnly === true
+      ? { count: result.applications.length, skipped: result.skipped }
+      : result);
+  } catch {
+    sendError(res, 422, "Проверьте таблицу ответов Google. Нужны столбцы «Отметка времени», «Ваше ФИО» и телефон или email. Допустимо до 10 000 заявок.");
+  }
+}
+
 function parseAdvertisingGoogleWorkbook(bytes, candidateColumns = []) {
   const workbook = XLSX.read(Buffer.from(bytes), { type: "buffer", cellDates: true });
   const sheetName = workbook.SheetNames.find((name) => (
@@ -41724,6 +41804,10 @@ async function route(req, res) {
     sendError(res, 403, "Этот раздел недоступен в кабинете партнёра.");
     return;
   }
+  if (req.method === "POST" && requestUrl.pathname === "/api/contracts/partner-applications") {
+    await handlePartnerApplications(req, res, authUser);
+    return;
+  }
   if (requestUrl.pathname === "/api/students/enrollment-review") {
     try { await handleStudentEnrollmentReview(req, res, authUser); }
     catch (error) { sendError(res, Number(error.statusCode) || 503, Number(error.statusCode) ? error.message : "Не удалось сохранить решение. Обновите список и повторите."); }
@@ -42409,6 +42493,7 @@ module.exports = {
   normalizeAdvertisingSourceReceivedAt,
   parseAdvertisingCollectorWorkbook,
   parseAdvertisingGoogleWorkbook,
+  parsePartnerApplications,
   parseAdvertisingSitesWorkbook,
   normalizeAdvertisingSitesNumber,
   buildAdvertisingSitesConnectionSettings,

@@ -8122,7 +8122,7 @@ body.long-press-dragging * {
 .partner-program-settings {
   min-width: 0;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto auto minmax(180px, 1fr) auto auto;
+  grid-template-rows: auto auto auto minmax(180px, 1fr) auto auto;
   align-content: stretch;
   gap: 10px;
   padding: 12px;
@@ -14038,6 +14038,43 @@ body.card-window-moving {
   white-space: nowrap;
 }
 
+.generated-document-email-summary.program-email-preview-summary {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.program-email-preview-summary .program-email-preview-picker {
+  grid-column: 1 / -1;
+}
+
+.program-email-preview-picker label {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.program-email-preview-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.program-email-preview-controls .select-control {
+  flex: 1 1 240px;
+  min-width: 0;
+  width: 100%;
+  font-size: 13px;
+  text-overflow: ellipsis;
+}
+
+.program-email-preview-controls select.select-control {
+  flex-grow: 3;
+}
+
+.program-email-preview-summary strong {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .generated-document-email-format {
   min-width: 54px;
   min-height: 26px;
@@ -15728,6 +15765,85 @@ body.card-window-moving {
   grid-template-columns: 112px minmax(0, 1fr);
   align-items: start;
   gap: 10px;
+}
+
+.contract-counterparty-section .form-section-head h3 {
+  margin-right: auto;
+}
+
+.partner-import-settings {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.partner-import-source {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  align-items: end;
+}
+
+.partner-import-dialog [hidden],
+.partner-import-settings [hidden] {
+  display: none;
+}
+
+.partner-import-settings a.ghost-button {
+  text-decoration: none;
+}
+
+.partner-import-source > label:first-child {
+  flex: 1 1 240px;
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.partner-import-source .select-control {
+  width: 100%;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+
+.partner-import-source > label:last-child {
+  align-self: center;
+}
+
+.partner-import-settings .sdo-settings-hint {
+  margin: 0;
+}
+
+.partner-import-dialog .contract-student-picker-body,
+.partner-import-dialog .contract-student-picker-results {
+  min-width: 0;
+  min-height: 0;
+}
+
+.partner-import-dialog .contract-student-picker-results {
+  height: min(390px, 45vh);
+}
+
+.partner-import-dialog .contract-student-picker-details,
+.partner-import-dialog .contract-student-picker-name {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.partner-import-dialog .modal-actions {
+  flex-wrap: wrap;
+}
+
+@media (max-width: 540px) {
+  .partner-import-dialog .contract-student-picker-duplicate {
+    grid-column: 1;
+    grid-row: auto;
+    justify-self: start;
+  }
+
+  .partner-import-dialog .contract-student-picker-body {
+    overflow: auto;
+  }
 }
 
 .contract-import-student-button {
@@ -26250,11 +26366,11 @@ body.orderable-tab-dragging [data-orderable-tabs] [data-orderable-tab] {
     gap: 6px 10px;
   }
 
-  .generated-document-email-summary > div {
+  .generated-document-email-summary:not(.program-email-preview-summary) > div {
     grid-column: 1;
   }
 
-  .generated-document-email-summary .generated-document-email-format {
+  .generated-document-email-summary:not(.program-email-preview-summary) .generated-document-email-format {
     grid-column: 2;
     grid-row: 1 / span 3;
   }

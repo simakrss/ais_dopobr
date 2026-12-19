@@ -196,10 +196,18 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.707",
-    releasedAt: "2026-12-18"
+    version: "1.7.708",
+    releasedAt: "2026-12-19"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.708",
+      releasedAt: "2026-12-19",
+      changes: [
+        "В предпросмотре письма программы можно выбрать слушателя и проверить тему и текст с его данными без отправки.",
+        "В карточке сотрудника появился импорт заявок из Google Формы. Источник и параметры переноса доступны в настройках партнёрской программы."
+      ]
+    },
     {
       version: "1.7.707",
       releasedAt: "2026-12-18",
@@ -28105,6 +28113,7 @@ MAX - https://bizvmax.ru/zifra_plus
       "Описание партнерской программы",
       "HTML",
       "Анкета партнера",
+      "Импорт заявок из Google Формы",
       "Материалы партнера"
     ],
     sdoSettings: [
@@ -29675,10 +29684,69 @@ MAX - https://bizvmax.ru/zifra_plus
     `;
   }
 
+  function getPartnerImportSettings() {
+    const settings = state.data.meta?.partnerImportSettings || {};
+    return {
+      source: settings.source === "file" ? "file" : "google",
+      hideRegistered: settings.hideRegistered !== false,
+      includeNotes: settings.includeNotes !== false
+    };
+  }
+
+  function renderPartnerImportSettings() {
+    const settings = getPartnerImportSettings();
+    return `
+      <section class="form-section partner-import-settings">
+        <div class="form-section-head">
+          <h3>Импорт заявок партнёров</h3>
+          <a class="ghost-button" href="https://docs.google.com/forms/d/1C2skOPCwh_r__G1Xa6ejTuqqdGPAFc92YQ6UrLD-r_w/edit#responses" target="_blank" rel="noopener noreferrer">Открыть анкету ↗</a>
+        </div>
+        <div class="partner-import-source">
+          <label>Источник заявок
+            <select class="select-control" name="partnerImportSource">
+              <option value="google" ${settings.source === "google" ? "selected" : ""}>Google Форма · Анкета партнера учебного центра Цифровизация Плюс</option>
+              <option value="file" ${settings.source === "file" ? "selected" : ""}>Файл ответов Google (XLSX или CSV)</option>
+            </select>
+          </label>
+          <button class="ghost-button" type="button" data-check-partner-source>Проверить загрузку</button>
+        </div>
+        <div class="sdo-settings-hint" data-partner-source-status role="status"></div>
+        <label><input type="checkbox" name="partnerImportHideRegistered" ${settings.hideRegistered ? "checked" : ""}> Скрывать уже внесённые заявки и совпадения с базой</label>
+        <label><input type="checkbox" name="partnerImportIncludeNotes" ${settings.includeNotes ? "checked" : ""}> Добавлять в примечание дату заявки, место проживания, направления сотрудничества и сведения о себе</label>
+      </section>
+    `;
+  }
+
+  function bindPartnerImportSettings(form) {
+    if (!form) return;
+    const source = form.elements.partnerImportSource;
+    const test = form.querySelector("[data-check-partner-source]");
+    const status = form.querySelector("[data-partner-source-status]");
+    const update = () => {
+      test.hidden = source.value !== "google";
+      status.textContent = test.hidden
+        ? "При импорте выберите выгрузку ответов до 4 МБ. Файл передаётся серверу АИС для чтения."
+        : "АИС читает связанную таблицу ответов. Для закрытой таблицы выберите импорт из файла.";
+    };
+    source.addEventListener("change", update);
+    update();
+    test.addEventListener("click", async () => {
+      test.disabled = true;
+      status.textContent = "Проверяем таблицу ответов…";
+      try {
+        const result = await requestPartnerApplications({ source: "google", checkOnly: true });
+        if (source.value === "google") status.textContent = `Заявок в таблице: ${result.count}. Пропущено: ${result.skipped}.`;
+      } catch (error) {
+        if (source.value === "google") status.textContent = error.message;
+      } finally { test.disabled = false; }
+    });
+  }
+
   function renderPartnerProgramSettingsDictionary() {
     const partnerProgramDescriptionHtml = getPartnerProgramDescriptionHtml();
     return `
       <form class="partner-program-settings sdo-settings-form" data-action="save-partner-program-settings">
+        ${renderPartnerImportSettings()}
         <div class="partner-program-settings-head">
           <div>
             <strong>Описание партнёрской программы</strong>
@@ -29709,7 +29777,7 @@ MAX - https://bizvmax.ru/zifra_plus
         <p class="sdo-settings-hint">Разрешены заголовки, абзацы, списки, жирный и курсивный текст, цитаты и безопасные ссылки. Скрипты, формы, стили и встраиваемые объекты удаляются при применении.</p>
         <div class="sdo-settings-actions">
           <button class="ghost-button" data-action="reset-partner-program-description" type="button">Восстановить исходный текст</button>
-          <button class="ghost-button settings-apply-button" type="submit" title="Применить HTML к черновику настроек">Применить</button>
+          <button class="ghost-button settings-apply-button" type="submit" title="Применить описание и параметры импорта к черновику настроек">Применить</button>
         </div>
       </form>
     `;
@@ -34627,6 +34695,10 @@ MAX - https://bizvmax.ru/zifra_plus
       <section class="form-section contract-card-section contract-counterparty-section">
         <div class="form-section-head">
           <h3>Контрагент</h3>
+          <button class="ghost-button contract-import-student-button" data-action="open-partner-applications" type="button" title="Заполнить карточку из анкеты партнёра" ${isDatabaseDemoMode() ? "disabled" : ""}>
+            ${renderOrdersSdoIcon("download")}
+            <span>Импорт заявок партнёров</span>
+          </button>
           <button class="ghost-button contract-import-student-button" data-action="open-contract-student-picker" type="button" title="Заполнить карточку сотрудника данными из базы слушателей">
             ${renderOrdersSdoIcon("user")}
             <span>Добавить из базы слушателей</span>
@@ -38457,6 +38529,23 @@ MAX - https://bizvmax.ru/zifra_plus
     `;
   }
 
+  function getProgramEmailPreviewStudents(program) {
+    if (!program.id || !canAccessView("students")) return [];
+    const id = String(program.id);
+    // Resolve legacy name-only links once, against the saved registry, even if the title is being edited.
+    const names = new Set([program.name, program.shortName].filter(name => (
+      name && String(getStudentContextProgram({ program: name })?.id || "") === id
+    )).map(normalizeProgramName));
+    return (state.data.collections.students || [])
+      .filter(student => {
+        if (!student.id) return false;
+        const programId = String(student.programId || "").trim();
+        return programId ? programId === id : names.has(normalizeProgramName(student.program));
+      })
+      .sort((a, b) => String(a.name || "").localeCompare(String(b.name || ""), "ru")
+        || String(a.uid || a.id).localeCompare(String(b.uid || b.id), "ru", { numeric: true }));
+  }
+
   function previewProgramEmail(form) {
     const saved = state.data.collections.programs.find(row => String(row.id) === form.dataset.id) || {};
     const program = { ...saved };
@@ -38477,20 +38566,77 @@ MAX - https://bizvmax.ru/zifra_plus
       studyForm: program.studyForm, qualification: program.qualification, gradeReportUrl: program.gradeReportUrl,
       diplomaIssueDate: todayIso(), endDate: todayIso(), diplomaNumber: "000001"
     };
-    try {
+    const students = getProgramEmailPreviewStudents(saved);
+    const byId = new Map(students.map(student => [String(student.id), student]));
+    const cardId = form.closest("[data-student-program-view]") && state.modal?.config === "students"
+      ? String(state.modal.id || "") : "";
+    const selectedId = byId.has(cardId) ? cardId : "";
+    const render = id => {
+      const student = id ? byId.get(id) : sample;
+      if (!student || (id && !canAccessView("students"))) throw new Error("Слушатель недоступен.");
+      const record = { ...student, program: student.program || program.name };
       const values = {
         ...normalizeDocumentEmailTemplateValues(template?.emailTemplateValues),
-        ...collectContractTemplateSourceValues(sample),
-        ...evaluateContractTemplateFields(sample, template?.fields || [])
+        ...collectContractTemplateSourceValues(record),
+        ...evaluateContractTemplateFields(record, template?.fields || [])
       };
-      return showGeneratedDocumentEmailPreview({
-        recipientDescription: `Пример · ${sample.name}`,
+      return {
         subject: normalizeServerEmailSubject(applyDocumentEmailTemplateMarkers(template?.emailSubjectTemplate, values)),
         message: applyDocumentEmailTemplateMarkers(body, values)
-      }, { title: program.name || "Образовательная программа", noAttachment: true, previewOnly: true });
+      };
+    };
+    const choices = students.map(student => ({
+      id: String(student.id),
+      label: `${getStudentCardTitle(student)} · ${student.email || "Email не указан"}`
+    }));
+    try {
+      return showGeneratedDocumentEmailPreview(render(selectedId), {
+        title: program.name || "Образовательная программа", noAttachment: true, previewOnly: true,
+        programPreview: { selectedId, choices, render, sampleLabel: `Пример · ${sample.name}` }
+      });
     } catch (error) {
-      alert(`Не удалось подготовить пример письма. ${error.message}`);
+      alert(`Не удалось подготовить предпросмотр письма. ${error.message}`);
     }
+  }
+
+  function bindProgramEmailPreviewStudents(backdrop, preview, update) {
+    const select = backdrop.querySelector("[data-preview-student]");
+    const search = backdrop.querySelector("[data-preview-student-search]");
+    const status = backdrop.querySelector("[data-preview-student-status]");
+    let selectedId = preview.selectedId;
+    const showStatus = () => {
+      status.textContent = !preview.choices.length
+        ? "Нет доступных слушателей. Показан пример с условными данными."
+        : selectedId ? "Показаны данные выбранного слушателя. Письмо не отправляется."
+          : "Пример с условными данными. Письмо не отправляется.";
+    };
+    const filter = () => {
+      const query = String(search?.value || "").trim().toLocaleLowerCase("ru");
+      const matches = preview.choices.filter(item => item.label.toLocaleLowerCase("ru").includes(query));
+      const options = [new Option(preview.sampleLabel, "")];
+      for (const item of matches) options.push(new Option(item.label, item.id));
+      if (query && !matches.length) {
+        const empty = new Option("Слушатели не найдены", "");
+        empty.disabled = true;
+        options.push(empty);
+      }
+      select.replaceChildren(...options);
+      select.value = matches.some(item => item.id === selectedId) ? selectedId : "";
+      if (select.value !== selectedId) select.dispatchEvent(new Event("change"));
+    };
+    select.addEventListener("change", () => {
+      try {
+        update(preview.render(select.value));
+        selectedId = select.value;
+        showStatus();
+      } catch (error) {
+        select.value = selectedId;
+        status.textContent = `Не удалось обновить письмо. ${error.message}`;
+      }
+    });
+    search?.addEventListener("input", filter);
+    filter();
+    showStatus();
   }
 
   function renderProgramEmailSection(record) {
@@ -50031,6 +50177,8 @@ MAX - https://bizvmax.ru/zifra_plus
       });
     });
     recordForm?.addEventListener("submit", saveRecord);
+    document.querySelector("[data-action='open-partner-applications']")
+      ?.addEventListener("click", openPartnerApplications);
     document.querySelector("[data-action='open-contract-student-picker']")
       ?.addEventListener("click", openContractStudentPicker);
     document.querySelector("[data-action='generate-employee-coupon']")
@@ -50263,6 +50411,7 @@ MAX - https://bizvmax.ru/zifra_plus
     document.querySelector("[data-action='reset-issued-document-settings']")?.addEventListener("click", resetIssuedDocumentSettings);
     const partnerProgramSettingsForm = document.querySelector("form[data-action='save-partner-program-settings']");
     bindPartnerProgramSettingsTabs(partnerProgramSettingsForm);
+    bindPartnerImportSettings(partnerProgramSettingsForm);
     partnerProgramSettingsForm?.addEventListener("submit", savePartnerProgramSettingsDraft);
     partnerProgramSettingsForm?.elements?.partnerProgramDescriptionHtml?.addEventListener("input", () => {
       updatePartnerProgramDescriptionPreview(partnerProgramSettingsForm);
@@ -52847,6 +52996,177 @@ MAX - https://bizvmax.ru/zifra_plus
     couponInput.dispatchEvent(new Event("change", { bubbles: true }));
     couponInput.focus();
     couponInput.select?.();
+  }
+
+  async function requestPartnerApplications(body) {
+    return authRequest("api/contracts/partner-applications", {
+      method: "POST", body: JSON.stringify(body), signal: AbortSignal.timeout(30000)
+    });
+  }
+
+  function formatPartnerApplicationDate(received) {
+    return String(received || "").replace(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}:\d{2}).*/, "$3.$2.$1 $4");
+  }
+
+  function findPartnerContract(row) {
+    const email = String(row.email || "").trim().toLowerCase();
+    const phone = normalizeMessengerPhone(row.phone);
+    return (state.data.collections.contracts || []).find(contract =>
+      (email && email === String(contract.email || "").trim().toLowerCase())
+      || (phone.length >= 10 && phone === normalizeMessengerPhone(contract.phone))
+    );
+  }
+
+  function applyPartnerApplication(row, settings) {
+    const duplicate = findPartnerContract(row);
+    const current = collectContractFormDraft();
+    const warnings = [];
+    if (duplicate && String(duplicate.id) !== String(state.modal.id)) {
+      warnings.push(`В базе уже есть сотрудник «${duplicate.name}» с таким email или телефоном.`);
+    }
+    if (row.registered) warnings.push("В анкете уже стоит отметка «Внесено в реестр».");
+    const conflicts = [["name", "ФИО"], ["phone", "телефон"], ["email", "email"]]
+      .filter(([key]) => current[key] && row[key] && current[key] !== row[key]).map(([, label]) => label);
+    if (conflicts.length) warnings.push(`Будут заменены поля: ${conflicts.join(", ")}.`);
+    if (warnings.length && !confirm([...warnings, "Перенести данные в текущую карточку?"].join("\n"))) return;
+    const note = [
+      row.received && "Заявка партнёра от " + formatPartnerApplicationDate(row.received),
+      row.city && "Место проживания: " + row.city,
+      row.cooperation && "Направления сотрудничества: " + row.cooperation,
+      row.about && "О себе: " + row.about
+    ].filter(Boolean).join("\n");
+    const partnerType = (state.data.dictionaries.contractTypes || []).find(value => /^партн[её]ры$/iu.test(value));
+    const resetGender = current.genderSource === "auto" && row.name !== current.name;
+    state.modal.draft = fillMissingPersonGender(normalizeContractRecord({
+      ...current,
+      ...(!state.modal.id ? {
+        section: CONTRACT_SECTIONS[1],
+        type: current.type || partnerType || "Сотрудники",
+        subject: current.subject || "Участие в партнерской программе",
+        source: "Анкета партнёра Google"
+      } : {}),
+      ...(settings.includeNotes ? {
+        city: current.city || row.city,
+        partnerDirections: current.partnerDirections || row.cooperation,
+        additionalInfo: current.additionalInfo || row.about
+      } : {}),
+      name: row.name, phone: row.phone || current.phone, email: row.email || current.email,
+      ...(resetGender ? { gender: "", genderSource: "" } : {}),
+      note: settings.includeNotes && note && !String(current.note || "").includes(note)
+        ? [current.note, note].filter(Boolean).join("\n\n") : current.note
+    }));
+    state.modal.hasDraftChanges = true;
+    closeContractStudentPicker();
+    render();
+  }
+
+  function openPartnerApplications() {
+    if (state.modal?.config !== "contracts" || isDatabaseDemoMode()) return;
+    const modal = state.modal;
+    const settings = getPartnerImportSettings();
+    closeContractStudentPicker();
+    const backdrop = document.createElement("div");
+    backdrop.className = "modal-backdrop contract-student-picker-backdrop";
+    backdrop.dataset.contractStudentPicker = "partners";
+    backdrop.innerHTML = `
+      <section class="modal contract-student-picker-dialog partner-import-dialog" role="dialog" aria-modal="true" aria-labelledby="partnerImportTitle">
+        <header class="modal-head">
+          <div>
+            <p class="eyebrow">Партнёрская программа · Google Форма</p>
+            <h2 id="partnerImportTitle">Импорт заявок партнёров</h2>
+            <p>Выберите заявку для заполнения карточки. Проверьте данные перед сохранением договора.</p>
+          </div>
+          <button type="button" class="icon-button" data-partner-close aria-label="Закрыть">×</button>
+        </header>
+        <div class="contract-student-picker-body">
+          <div class="partner-import-source">
+            <label class="contract-student-picker-search"><span>Поиск заявок</span>
+              <input class="select-control" type="search" placeholder="ФИО, телефон, email или город" autocomplete="off">
+            </label>
+            <label><input type="checkbox" data-show-entered ${settings.hideRegistered ? "" : "checked"}> Показать внесённых</label>
+          </div>
+          <div class="contract-student-picker-summary" role="status"></div>
+          <div class="contract-student-picker-results"></div>
+        </div>
+        <footer class="modal-actions">
+          <input type="file" accept=".xlsx,.csv" hidden>
+          <button type="button" class="ghost-button" data-partner-file ${settings.source === "google" ? "hidden" : ""}>Выбрать файл</button>
+          ${settings.source === "google" ? '<button type="button" class="ghost-button" data-partner-refresh>Обновить</button>' : ""}
+          <button type="button" class="ghost-button" data-partner-close>Закрыть</button>
+        </footer>
+      </section>`;
+    document.body.append(backdrop);
+    const search = backdrop.querySelector("input[type=search]");
+    const entered = backdrop.querySelector("[data-show-entered]");
+    const results = backdrop.querySelector(".contract-student-picker-results");
+    const status = backdrop.querySelector("[role=status]");
+    const file = backdrop.querySelector("input[type=file]");
+    const choose = backdrop.querySelector("[data-partner-file]");
+    const refresh = backdrop.querySelector("[data-partner-refresh]");
+    let applications = null;
+    let skipped = 0;
+    const show = () => {
+      if (!applications) return;
+      const query = search.value.toLowerCase().trim();
+      const digits = normalizeMessengerPhone(query);
+      const visible = applications.filter(row =>
+        (entered.checked || !(row.registered || row.duplicate))
+        && (!query || [row.name, row.phone, row.email, row.city].join(" ").toLowerCase().includes(query)
+          || (digits.length >= 3 && normalizeMessengerPhone(row.phone).includes(digits)))
+      );
+      status.textContent = `Найдено: ${visible.length} из ${applications.length}.`
+        + (visible.length > 150 ? " Показаны первые 150. Уточните поиск." : "")
+        + (skipped ? ` Пропущено без контактов, ФИО или согласия: ${skipped}.` : "");
+      results.innerHTML = visible.slice(0, 150).map(row => `
+        <button type="button" class="contract-student-picker-item" data-partner-index="${row.index}">
+          <span class="contract-student-picker-name">${escapeHtml(row.name)}</span>
+          <span class="contract-student-picker-details">${[formatPartnerApplicationDate(row.received), row.phone, row.email, row.city].filter(Boolean).map(escapeHtml).join(" · ")}</span>
+          ${row.duplicate || row.registered ? `<span class="contract-student-picker-duplicate">${row.duplicate ? "Есть в базе" : "Внесено в реестр"}</span>` : ""}
+        </button>`).join("") || `<div class="empty-state contract-student-picker-empty">${search.value ? "Нет совпадений." : !entered.checked && applications.length ? "Новых заявок нет. Включите «Показать внесённых», чтобы увидеть предыдущие заявки." : "В таблице нет заявок."}</div>`;
+    };
+    const load = async selected => {
+      applications = null;
+      results.replaceChildren();
+      choose.hidden = !selected && Boolean(refresh);
+      choose.disabled = true;
+      if (refresh) refresh.disabled = true;
+      status.textContent = selected ? "Читаем файл ответов…" : "Загружаем ответы Google Формы…";
+      try {
+        if (selected && (selected.size > 4 * 1024 * 1024 || !/\.(xlsx|csv)$/i.test(selected.name))) {
+          throw new Error("Выберите XLSX или CSV до 4 МБ.");
+        }
+        const data = await requestPartnerApplications(selected
+          ? { source: "file", base64: await blobToBase64(selected) } : { source: "google" });
+        if (!backdrop.isConnected || modal !== state.modal) return;
+        applications = data.applications.map((row, index) => ({ ...row, index, duplicate: Boolean(findPartnerContract(row)) }));
+        skipped = data.skipped;
+        show();
+      } catch (error) {
+        choose.hidden = false;
+        status.textContent = error.name === "TimeoutError" ? "Время ожидания истекло. Повторите попытку." : error.message;
+      } finally {
+        choose.disabled = false;
+        if (refresh) refresh.disabled = false;
+      }
+    };
+    backdrop.addEventListener("click", event => {
+      if (event.target === backdrop || event.target.closest("[data-partner-close]")) closeContractStudentPicker();
+      const item = event.target.closest("[data-partner-index]");
+      if (item && applications && state.modal === modal) applyPartnerApplication(applications[item.dataset.partnerIndex], settings);
+    });
+    search.addEventListener("input", show);
+    entered.addEventListener("change", show);
+    refresh?.addEventListener("click", () => load());
+    choose.addEventListener("click", () => file.click());
+    file.addEventListener("change", () => {
+      if (file.files[0]) load(file.files[0]);
+      file.value = "";
+    });
+    if (refresh) { search.focus(); load(); }
+    else {
+      status.textContent = "Выберите файл ответов Google Формы в формате XLSX или CSV до 4 МБ.";
+      choose.focus();
+    }
   }
 
   function closeContractStudentPicker() {
@@ -70797,8 +71117,13 @@ MAX - https://bizvmax.ru/zifra_plus
       return;
     }
     state.data.meta.partnerProgramDescriptionHtml = descriptionHtml;
+    state.data.meta.partnerImportSettings = {
+      source: form.elements.partnerImportSource.value,
+      hideRegistered: form.elements.partnerImportHideRegistered.checked,
+      includeNotes: form.elements.partnerImportIncludeNotes.checked
+    };
     addAudit(
-      "Изменено описание партнёрской программы",
+      "Изменены настройки партнёрской программы",
       dictionaryTitle("partnerProgramSettings"),
       `HTML-код: ${descriptionHtml.length} символов`
     );
@@ -77574,6 +77899,7 @@ MAX - https://bizvmax.ru/zifra_plus
     const title = String(options.title || "Документ").trim() || "Документ";
     const fileName = String(options.fileName || "документ").trim() || "документ";
     const reviewTemplate = emailRequest.reviewTemplate;
+    const programPreview = options.previewOnly && options.programPreview;
     const draft = emailRequest.templateDraft || reviewTemplate || emailRequest;
     let subject = String(draft.subject || "");
     let message = String(draft.message || "");
@@ -77601,19 +77927,27 @@ MAX - https://bizvmax.ru/zifra_plus
             </div>
             <button class="icon-button" data-action="cancel-generated-document-email-preview" type="button" title="Закрыть" aria-label="Закрыть">×</button>
           </header>
-          <div class="generated-document-email-summary">
-            <div>
-              <span>Получатель</span>
-              <strong>${escapeHtml(recipientDescription)}</strong>
-            </div>
+          <div class="generated-document-email-summary${programPreview ? " program-email-preview-summary" : ""}">
+            ${programPreview ? `
+              <div class="program-email-preview-picker">
+                <label for="programEmailStudent">Слушатель</label>
+                <div class="program-email-preview-controls">
+                  ${programPreview.choices.length > 10 ? '<input class="select-control" type="search" data-preview-student-search autocomplete="off" placeholder="Поиск по ФИО, номеру или email" aria-label="Поиск слушателя">' : ""}
+                  <select class="select-control" id="programEmailStudent" data-preview-student ${programPreview.choices.length ? "" : "disabled"}></select>
+                </div>
+              </div>` : `
+              <div>
+                <span>Получатель</span>
+                <strong>${escapeHtml(recipientDescription)}</strong>
+              </div>`}
             <div>
               <span>Тема</span>
               <strong data-generated-document-email-subject>${escapeHtml(subject)}</strong>
             </div>
-            <div>
+            ${programPreview ? "" : `<div>
               <span>Вложение</span>
               <strong>${options.noAttachment ? "Без вложения" : escapeHtml(fileName)}</strong>
-            </div>
+            </div>`}
             <span class="generated-document-email-format" data-generated-document-email-format>${documentEmailMessageContainsHtml(message) ? "HTML" : "Текст"}</span>
           </div>
           <div class="generated-document-email-workspace" data-generated-document-email-workspace>
@@ -77657,7 +77991,7 @@ MAX - https://bizvmax.ru/zifra_plus
       let emailConfirmPending = false;
       if (options.previewOnly) {
         backdrop.querySelector(".generated-document-email-actions").innerHTML = `
-          <small>Пример с условными данными. Письмо не отправляется.</small>
+          <small data-preview-student-status role="status">Пример с условными данными. Письмо не отправляется.</small>
           <button class="ghost-button" data-action="cancel-generated-document-email-preview" type="button">Закрыть</button>`;
       }
       const frame = backdrop.querySelector("[data-generated-document-email-frame]");
@@ -77724,6 +78058,13 @@ MAX - https://bizvmax.ru/zifra_plus
         if (applyButton) applyButton.hidden = !editing;
         if (editing) messageInput?.focus({ preventScroll: true });
       };
+      if (programPreview) {
+        bindProgramEmailPreviewStudents(backdrop, programPreview, letter => {
+          subjectInput.value = letter.subject;
+          messageInput.value = letter.message;
+          refreshPreview();
+        });
+      }
       refreshPreview();
       const trapFocus = (event) => {
         if (event.key !== "Tab") return;
