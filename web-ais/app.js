@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.711",
+    version: "1.7.712",
     releasedAt: "2026-12-19"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.712",
+      releasedAt: "2026-12-19",
+      changes: ["Шаблоны в настройках и сообщения в карточках сотрудников и слушателей используют общий порядок и нумерацию. Для перестановки перетащите номер сообщения."]
+    },
     {
       version: "1.7.711",
       releasedAt: "2026-12-19",
@@ -13697,13 +13702,17 @@ MAX - https://bizvmax.ru/zifra_plus
       .filter((control) => !["button", "submit", "reset", "file"].includes(String(control.type || "").toLowerCase()))
       .map((control, index) => ({
         index,
-        name: String(control.name || control.getAttribute?.("aria-label") || ""),
+        name: String(control.name || (control.dataset?.templateIndex != null ? "editor" + control.dataset.templateIndex : control.getAttribute?.("aria-label")) || ""),
         type: String(control.type || control.tagName || "").toLowerCase(),
         checked: "checked" in control ? Boolean(control.checked) : undefined,
         value: control.isContentEditable
           ? serializeCommunicationTemplateEditor(control)
           : String(control.value ?? "")
       }));
+    // Layout changes are saved separately. Compare draft text by its stable template key.
+    if (form?.dataset?.action === "save-communication-templates") {
+      controls.sort((a,b) => a.name.localeCompare(b.name)).forEach((item,index) => { item.index = index; });
+    }
     const studentEventOrder = Array.from(form?.querySelectorAll?.("[data-student-event-setting-row]") || [])
       .map((row) => String(row.dataset.studentEventSettingKey || ""));
     const contractEventOrder = Array.from(form?.querySelectorAll?.("[data-contract-event-setting-row]") || [])
@@ -29626,7 +29635,20 @@ MAX - https://bizvmax.ru/zifra_plus
     `;
   }
 
+  function orderedCommunicationMessages(employee) {
+    const messages = employee ? employeeCommunicationMessages : studentCommunicationMessages;
+    const indexes = employee ? employeeMessageDisplayOrder : messages.map((_, i) => i);
+    const entries = indexes.map(index => ({ id: messages[index].key, index, message: messages[index] }));
+    const visible = entries.filter(entry => entry.message.showInCommunications !== false);
+    return getOrderedTabs(employee ? "employee-messages" : "student-messages", visible);
+  }
+
   function renderCommunicationTemplateAudienceForm({ audience, messages, templates, descriptions, templateFields, active }) {
+    const employee = audience === "employees";
+    const ordered = orderedCommunicationMessages(employee);
+    messages.forEach((message, index) => {
+      if (message.showInCommunications === false) ordered.push({ message, index });
+    });
     const audienceLabel = audience === "employees" ? "сотрудников" : "слушателей";
     return `
       <section
@@ -29645,11 +29667,11 @@ MAX - https://bizvmax.ru/zifra_plus
               renderCommunicationTemplateFieldToken(field, "Перетащите поле в текст сообщения. Нажмите правой кнопкой мыши для настройки")
             )).join("")}</div>
           </details>
-          <div class="communication-template-list">
-            ${messages.map((message, index) => `
-              <section class="communication-template-item">
+          <div class="communication-template-list" data-message-order="${employee ? "employee-messages" : "student-messages"}" data-message-audience="${audienceLabel}">
+            ${ordered.map(({message, index, id}, position) => `
+              <section class="communication-template-item" ${id ? `data-message-id="${escapeAttr(id)}"` : ""}>
                 <label class="communication-template-item-head">
-                  <strong>Сообщение ${index + 1}</strong>
+                  ${id ? `<strong draggable="true" data-message-handle title="Перетащите для изменения порядка в настройках и карточках">Сообщение ${position + 1}</strong>` : "<strong>Доступ к СДО</strong>"}
                   <input name="description${index}" value="${escapeAttr(descriptions[index])}" placeholder="Краткое описание" />
                 </label>
                 <div
@@ -29658,7 +29680,7 @@ MAX - https://bizvmax.ru/zifra_plus
                   data-template-editor
                   data-template-index="${index}"
                   role="textbox"
-                  aria-label="${escapeAttr(`Текст сообщения ${index + 1} для ${audienceLabel}`)}"
+                  aria-label="${id ? escapeAttr(`Текст сообщения ${position + 1} для ${audienceLabel}`) : "Текст доступа к СДО"}"
                   aria-multiline="true"
                 >${renderCommunicationTemplateEditorContent(templates[index])}</div>
                 <input name="template${index}" value="${escapeAttr(templates[index])}" type="hidden" />
@@ -40851,15 +40873,14 @@ MAX - https://bizvmax.ru/zifra_plus
     );
     return `
       <div class="communication-message-grid" data-message-order="student-messages">
-        ${getOrderedTabs("student-messages", section.fields.map(item => ({id: item.key, item}))).map(({ item, defaultTabIndex }, index) => {
-          const message = studentCommunicationMessages.find((entry) => entry.key === item.key);
-          const source = message?.source || `Примечание${defaultTabIndex + 1}`;
-          const label = descriptions[defaultTabIndex] || message?.label || item.label;
+        ${orderedCommunicationMessages(false).map(({message: item, index: sourceIndex}, index) => {
+          const source = item.source;
+          const label = descriptions[sourceIndex] || item.label;
           const generatedValue = generatedMessages[item.key] || "";
           const value = record[item.key] || generatedValue;
           const isCustomized = String(record[item.key] || "") !== "" && String(record[item.key]) !== String(generatedValue);
           return `
-            <article class="communication-message-card ${isCustomized ? "is-customized" : ""}">
+            <article class="communication-message-card ${isCustomized ? "is-customized" : ""}" data-message-id="${item.key}">
               <div class="communication-message-head" draggable="true" data-message-handle title="Перетащите для изменения порядка сообщений">
                 <strong>Сообщение ${index + 1}</strong>
                 <span title="${escapeAttr(label)}">${escapeHtml(label)}</span>
@@ -41145,17 +41166,14 @@ MAX - https://bizvmax.ru/zifra_plus
       <section class="form-section contract-card-section contract-messages-section">
         <div class="form-section-head"><h3>Сообщения</h3></div>
         <div class="communication-message-grid" data-message-order="employee-messages">
-          ${getOrderedTabs("employee-messages", employeeMessageDisplayOrder.map(sourceIndex => ({
-            id: employeeCommunicationMessages[sourceIndex].key, sourceIndex
-          }))).map(({sourceIndex}, index) => {
-            const message = employeeCommunicationMessages[sourceIndex];
+          ${orderedCommunicationMessages(true).map(({message, index: sourceIndex}, index) => {
             const label = descriptions[sourceIndex] || message.label;
             const generatedValue = generatedMessages[message.key] || "";
             const savedValue = String(record[message.key] || "");
             const value = savedValue || generatedValue;
             const isCustomized = savedValue !== "" && savedValue !== String(generatedValue);
             return `
-              <article class="communication-message-card ${isCustomized ? "is-customized" : ""}">
+              <article class="communication-message-card ${isCustomized ? "is-customized" : ""}" data-message-id="${message.key}">
                 <div class="communication-message-head" draggable="true" data-message-handle title="Перетащите для изменения порядка сообщений">
                   <strong>Сообщение ${index + 1}</strong>
                   <span title="${escapeAttr(label)}">${escapeHtml(label)}</span>
@@ -50845,7 +50863,7 @@ MAX - https://bizvmax.ru/zifra_plus
       grid.addEventListener("dragstart", event => {
         const handle = event.target.closest("[data-message-handle]");
         if (!handle) return;
-        source = handle.closest(".communication-message-card");
+        source = handle.closest("[data-message-id]");
         source.classList.add("is-moving");
         event.dataTransfer.effectAllowed = "move";
         event.dataTransfer.setData("application/x-ais-message", grid.dataset.messageOrder);
@@ -50854,7 +50872,7 @@ MAX - https://bizvmax.ru/zifra_plus
         if (!source) return;
         event.preventDefault();
         event.dataTransfer.dropEffect = "move";
-        const card = event.target.closest(".communication-message-card");
+        const card = event.target.closest("[data-message-id]");
         target?.classList.remove("is-drop-target");
         target = card !== source ? card : null;
         target?.classList.add("is-drop-target");
@@ -50868,15 +50886,16 @@ MAX - https://bizvmax.ru/zifra_plus
       grid.addEventListener("drop", event => {
         if (!source) return;
         event.preventDefault();
-        const card = event.target.closest(".communication-message-card");
+        const card = event.target.closest("[data-message-id]");
         if (!card || card === source) return clear();
         const forward = source.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING;
         grid.insertBefore(source, forward ? card.nextSibling : card);
         clear();
-        const order = Array.from(grid.children, (node, i) => {
-          node.querySelector(".communication-message-head strong").textContent = "Сообщение " + (i + 1);
-          node.querySelector(".communication-message-menu").setAttribute("aria-label", "Действия для сообщения " + (i + 1));
-          return node.querySelector("[data-communication-message]").dataset.communicationMessage;
+        const order = Array.from(grid.querySelectorAll(":scope > [data-message-id]"), (node, i) => {
+          node.querySelector(".communication-message-head strong, strong[data-message-handle]").textContent = "Сообщение " + (i + 1);
+          node.querySelector(".communication-message-menu")?.setAttribute("aria-label", "Действия для сообщения " + (i + 1));
+          node.querySelector("[data-template-editor]")?.setAttribute("aria-label", `Текст сообщения ${i + 1} для ${grid.dataset.messageAudience}`);
+          return node.dataset.messageId;
         });
         state.tabOrders = { ...state.tabOrders, [grid.dataset.messageOrder]: order };
         persistTabOrders();

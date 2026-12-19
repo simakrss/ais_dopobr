@@ -70,6 +70,19 @@ const app = fs.readFileSync(path.join(root,"app.js"), "utf8").replaceAll("\r\n",
       persist = render = addAudit = () => {};
       bindShiftDragRequirement();
       window.fixture = {
+        templates(employee) {
+          state.tabOrders=loadTabOrders();
+          const messages=employee?employeeCommunicationMessages:studentCommunicationMessages;
+          document.querySelector("#app").innerHTML=renderCommunicationTemplateAudienceForm({
+            audience:employee?"employees":"students",messages,active:true,templateFields:[],
+            descriptions:messages.map(item=>"Описание "+item.key),templates:messages.map(item=>"Текст "+item.key)
+          });
+          bindMessageOrdering();
+          bindCommunicationTemplateDragAndDrop();
+          annotateShiftRequiredDraggableElements();
+          window.snapshot=()=>captureSettingsFormSnapshot(document.querySelector(".communication-template-form"));
+          window.collect=()=>collectCommunicationTemplateFormDraft(document.querySelector(".communication-template-form"));
+        },
         messages(employee) {
           state.tabOrders=loadTabOrders();
           const fields=studentCommunicationMessages.filter(item=>item.showInCommunications!==false);
@@ -174,6 +187,30 @@ const app = fs.readFileSync(path.join(root,"app.js"), "utf8").replaceAll("\r\n",
     }
     await page.evaluate(()=>fixture.messages(true));
     assert.equal(await page.locator(".communication-message-card textarea").first().getAttribute("name"),"message5");
+    for(const employee of [true,false]){
+      const key=employee?"message5":"note2";
+      const index=employee?4:1;
+      await page.evaluate(flag=>fixture.templates(flag),employee);
+      const templates=page.locator(".communication-template-item");
+      assert.equal(await templates.first().getAttribute("data-message-id"),key);
+      if(!employee) assert.equal(await templates.last().locator("[data-message-handle]").count(),0);
+      const before=await page.evaluate(()=>snapshot());
+      await templates.first().locator("[data-message-handle]").dragTo(templates.nth(1).locator("[data-template-editor]"));
+      assert.equal(await templates.nth(1).getAttribute("data-message-id"),key);
+      assert.equal(await templates.nth(1).locator("strong").innerText(),"Сообщение 2");
+      assert.equal(await page.evaluate(()=>snapshot()),before);
+      await templates.nth(1).locator("[data-template-editor]").fill("Черновик шаблона");
+      await templates.nth(1).locator("[data-message-handle]").dragTo(templates.nth(2).locator("[data-message-handle]"));
+      assert.notEqual(await page.evaluate(()=>snapshot()),before);
+      await page.evaluate(()=>collect());
+      const dict=await page.evaluate(()=>fixture.state.data.dictionaries);
+      assert.equal(dict[employee?"employeeCommunicationTemplates":"communicationTemplates"][index],"Черновик шаблона");
+      await page.evaluate(flag=>fixture.messages(flag),employee);
+      const third=page.locator(".communication-message-card").nth(2);
+      assert.equal(await third.locator("textarea").getAttribute("name"),key);
+      assert.equal(await third.locator("strong").innerText(),"Сообщение 3");
+      assert.equal(await third.locator(".communication-message-head span").innerText(),"Описание "+key);
+    }
     assert.equal(decisions.length,2);
     assert.deepEqual(errors,[]);
     console.log("Partner import OK: XLSX, CSV, settings, search, duplicate checks, unsaved card, desktop and mobile.");
