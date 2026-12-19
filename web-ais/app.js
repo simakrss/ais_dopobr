@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.708",
+    version: "1.7.709",
     releasedAt: "2026-12-19"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.709",
+      releasedAt: "2026-12-19",
+      changes: ["После подключения Google Таблицы в настройках партнёрской программы сохранённые заявки автоматически получают отметку «Внесено в реестр»."]
+    },
     {
       version: "1.7.708",
       releasedAt: "2026-12-19",
@@ -29713,12 +29718,82 @@ MAX - https://bizvmax.ru/zifra_plus
         <div class="sdo-settings-hint" data-partner-source-status role="status"></div>
         <label><input type="checkbox" name="partnerImportHideRegistered" ${settings.hideRegistered ? "checked" : ""}> Скрывать уже внесённые заявки и совпадения с базой</label>
         <label><input type="checkbox" name="partnerImportIncludeNotes" ${settings.includeNotes ? "checked" : ""}> Добавлять в примечание дату заявки, место проживания, направления сотрудничества и сведения о себе</label>
+        <details class="partner-registry" data-partner-registry>
+          <summary>Автоматическая отметка «Внесено в реестр» в Google Таблице</summary>
+          <p data-partner-registry-status role="status">Проверяем подключение…</p>
+          <div class="partner-registry-actions">
+            <button type="button" class="ghost-button" data-registry-action="setup">Скопировать скрипт</button>
+            <a class="ghost-button" target="_blank" rel="noopener noreferrer" href="https://docs.google.com/spreadsheets/d/1SQXe2d9O3y6UGIn0iKocm9Yw9N8hCsWB1yf7QrS0qjY/edit#gid=723332815">Открыть таблицу ↗</a>
+            <button type="button" class="ghost-button" data-registry-action="status">Проверить связь</button>
+            <button type="button" class="ghost-button" data-registry-action="disconnect" hidden>Отключить</button>
+          </div>
+          <ol>
+            <li>Скопируйте скрипт. Одноразовый код в нём действует 30 минут. Не пересылайте его.</li>
+            <li>В таблице ответов выберите «Расширения → Apps Script». Создайте файл скрипта и вставьте код. Сохраните проект.</li>
+            <li>Один раз запустите <strong>installAisPartnerRegistry</strong>, разрешите доступ и нажмите «Проверить связь» в АИС.</li>
+          </ol>
+          <small>Раз в минуту Google проверяет сохранённые в общей базе карточки из этой анкеты. При неоднозначном совпадении заявка остаётся без изменений. Отмена и просмотр карточки не ставят галочку.</small>
+        </details>
       </section>
     `;
   }
 
+  function bindPartnerRegistry(panel) {
+    if (!panel) return;
+    const status = panel.querySelector("[data-partner-registry-status]");
+    const disconnect = panel.querySelector('[data-registry-action="disconnect"]');
+    const buttons = panel.querySelectorAll("button");
+    const run = async action => {
+      if (panel.getAttribute("aria-busy") === "true") return;
+      if (action === "disconnect" && !confirm("Отключить автоматическую отметку в Google Таблице для всех компьютеров? Существующие галочки сохранятся.")) return;
+      panel.setAttribute("aria-busy", "true");
+      buttons.forEach(button => { button.disabled = true; });
+      status.textContent = "Проверяем подключение…";
+      try {
+        const data = await authRequest("api/admin/partner-registry", {
+          method: "POST", body: JSON.stringify({ action }), signal: AbortSignal.timeout(20000)
+        });
+        if (action === "setup") {
+          if (!data.script) throw new Error("Сервер не вернул скрипт подключения.");
+          disconnect.hidden = false;
+          // Do not retain the pairing code in the application's clipboard cache or settings.
+          try {
+            await navigator.clipboard.writeText(data.script);
+            status.textContent = "Скрипт скопирован. Вставьте его в Apps Script таблицы ответов и запустите в течение 30 минут.";
+          } catch {
+            const url = URL.createObjectURL(new Blob([data.script], { type: "text/plain;charset=utf-8" }));
+            const link = document.createElement("a");
+            link.href = url;
+            link.download = "AIS-Google.txt";
+            link.click();
+            setTimeout(() => URL.revokeObjectURL(url), 30000);
+            status.textContent = "Буфер обмена недоступен. Скопируйте код из скачанного файла AIS-Google.txt.";
+          }
+          return;
+        }
+        disconnect.hidden = !data.connected && !data.waiting;
+        if (!data.connected) {
+          status.textContent = data.waiting ? "Ожидается запуск скрипта в Google Таблице." : "Автоматическая отметка не подключена.";
+        } else {
+          status.textContent = !data.lastSeen ? "Ожидается первая проверка таблицы."
+            : (Date.now() - data.lastSeen > 300000 ? "Нет связи. Последняя проверка " : "Подключено. Последняя проверка ")
+              + new Date(data.lastSeen).toLocaleString("ru-RU") + ".";
+          if (data.unresolved) status.textContent += ` Ожидают подтверждения: ${data.unresolved}. Проверьте совпадение исходных данных и отсутствие повторов.`;
+        }
+      } catch (error) {
+        status.textContent = error.message || "Не удалось проверить подключение.";
+      } finally {
+        buttons.forEach(button => { button.disabled = false; });
+        panel.removeAttribute("aria-busy");
+      }
+    };
+    panel.addEventListener("toggle", () => { if (panel.open) run("status"); });
+    buttons.forEach(button => button.addEventListener("click", () => run(button.dataset.registryAction)));
+  }
+
   function bindPartnerImportSettings(form) {
     if (!form) return;
+    bindPartnerRegistry(form.querySelector("[data-partner-registry]"));
     const source = form.elements.partnerImportSource;
     const test = form.querySelector("[data-check-partner-source]");
     const status = form.querySelector("[data-partner-source-status]");
@@ -53012,7 +53087,8 @@ MAX - https://bizvmax.ru/zifra_plus
     const email = String(row.email || "").trim().toLowerCase();
     const phone = normalizeMessengerPhone(row.phone);
     return (state.data.collections.contracts || []).find(contract =>
-      (email && email === String(contract.email || "").trim().toLowerCase())
+      (row.registryKey && row.registryKey === contract.partnerApplicationKey)
+      || (email && email === String(contract.email || "").trim().toLowerCase())
       || (phone.length >= 10 && phone === normalizeMessengerPhone(contract.phone))
     );
   }
@@ -53025,6 +53101,7 @@ MAX - https://bizvmax.ru/zifra_plus
       warnings.push(`В базе уже есть сотрудник «${duplicate.name}» с таким email или телефоном.`);
     }
     if (row.registered) warnings.push("В анкете уже стоит отметка «Внесено в реестр».");
+    if (!row.registryKey && !row.registered) warnings.push("Время заявки не распознано. Поставить галочку в Google Таблице автоматически не получится.");
     const conflicts = [["name", "ФИО"], ["phone", "телефон"], ["email", "email"]]
       .filter(([key]) => current[key] && row[key] && current[key] !== row[key]).map(([, label]) => label);
     if (conflicts.length) warnings.push(`Будут заменены поля: ${conflicts.join(", ")}.`);
@@ -53039,6 +53116,7 @@ MAX - https://bizvmax.ru/zifra_plus
     const resetGender = current.genderSource === "auto" && row.name !== current.name;
     state.modal.draft = fillMissingPersonGender(normalizeContractRecord({
       ...current,
+      partnerApplicationKey: row.registryKey || "",
       ...(!state.modal.id ? {
         section: CONTRACT_SECTIONS[1],
         type: current.type || partnerType || "Сотрудники",
@@ -53215,6 +53293,7 @@ MAX - https://bizvmax.ru/zifra_plus
     state.modal.draft = fillMissingPersonGender(normalizeContractRecord({
       ...current,
       sourceStudentId: student.id,
+      partnerApplicationKey: (state.data.collections.contracts || []).find(item => item.id === state.modal.id)?.partnerApplicationKey || "",
       sourceStudentUid: student.uid || current.sourceStudentUid || "",
       name: pick(student.name, current.name),
       gender: preserveGender ? current.gender : (student.gender || ""),

@@ -45,6 +45,12 @@ const app = fs.readFileSync(path.join(root,"app.js"), "utf8").replaceAll("\r\n",
     await page.route("**/*", route => {
       const req = route.request();
       if (req.url() === "https://fixture.test/") return route.fulfill({contentType:"text/html", body:'<!doctype html><html lang="ru"><body><div id="app"></div></body></html>'});
+      if (req.url() === "https://fixture.test/api/admin/partner-registry") {
+        assert.equal(req.method(),"POST");
+        const action = req.postDataJSON().action;
+        return route.fulfill({ json: action === "setup" ? {script:"function setupTest(){}"}
+          : {connected:true,lastSeen:Date.now(),unresolved:1} });
+      }
       if (req.url() !== "https://fixture.test/api/contracts/partner-applications") return route.abort();
       assert.equal(req.method(),"POST");
       const q = req.postDataJSON();
@@ -53,6 +59,7 @@ const app = fs.readFileSync(path.join(root,"app.js"), "utf8").replaceAll("\r\n",
     });
     await page.goto("https://fixture.test/");
     await page.evaluate(() => {
+      Object.defineProperty(navigator,"clipboard",{value:{writeText:async text=>{window.copied=text;}}});
       window.AIS_SEED = {meta:{},collections:{programs:[],students:[],trainingPlans:[],contracts:[]},dictionaries:{}};
     });
     await page.addStyleTag({path:path.join(root,"styles.css")});
@@ -82,6 +89,11 @@ const app = fs.readFileSync(path.join(root,"app.js"), "utf8").replaceAll("\r\n",
     for (const width of [1250,375]) {
       await page.setViewportSize({width,height:800});
       await page.evaluate(()=>fixture.settings());
+      await page.locator("[data-partner-registry] summary").click();
+      await page.locator("[data-partner-registry-status]").filter({hasText:"Ожидают подтверждения: 1"}).waitFor();
+      await page.locator('[data-registry-action="setup"]').click();
+      await page.locator("[data-partner-registry-status]").filter({hasText:"Скрипт скопирован"}).waitFor();
+      assert.equal(await page.evaluate(()=>window.copied),"function setupTest(){}");
       await page.locator("[data-check-partner-source]").click();
       await page.locator("[data-partner-source-status]").filter({hasText:"таблице: 4"}).waitFor();
       assert.ok(await page.locator(".partner-import-settings").evaluate(el=>el.scrollWidth<=el.clientWidth+1));
@@ -100,6 +112,8 @@ const app = fs.readFileSync(path.join(root,"app.js"), "utf8").replaceAll("\r\n",
       await items.first().click();
       assert.equal(await picker.count(),0);
       const draft=await page.evaluate(()=>fixture.state.modal.draft);
+      assert.equal(draft.partnerApplicationKey,data.applications[0].registryKey);
+      assert.match(draft.partnerApplicationKey,/^[a-f0-9]{64}$/);
       assert.equal(draft.name,"Новый Иван Петрович");
       assert.equal(draft.email,"new@example.test");
       assert.equal(draft.section,"ПАРТНЕРСКАЯ ПРОГРАММА");

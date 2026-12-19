@@ -15777,6 +15777,41 @@ body.card-window-moving {
   min-width: 0;
 }
 
+.partner-registry {
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.partner-registry summary {
+  cursor: pointer;
+  font-weight: 700;
+  color: var(--teal);
+}
+
+.partner-registry p,
+.partner-registry ol {
+  margin: 8px 0;
+  line-height: 1.5;
+  font-size: 13px;
+}
+
+.partner-registry ol {
+  padding-left: 20px;
+}
+
+.partner-registry small {
+  color: var(--muted);
+}
+
+.partner-registry-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
 .partner-import-source {
   display: flex;
   flex-wrap: wrap;

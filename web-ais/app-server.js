@@ -9125,6 +9125,156 @@ async function readAdvertisingCollectorWorkbook(options = {}) {
   throw new Error(errors.join("; ") || "База рекламы недоступна.");
 }
 
+// The same canonical form is used for the XLSX/CSV import and the bound Google script.
+// Never identify a response by its row number or by the partner's email alone.
+function aisPartnerIdentity(received, name, phone, email) {
+  const clean = value => String(value || "").normalize("NFKC").trim().toLowerCase().replace(/\s+/g, " ");
+  const digits = String(phone || "").replace(/\D/g, "").replace(/^8(?=\d{10}$)/, "7");
+  if (!received || !clean(name) || !(digits || clean(email))) return "";
+  return JSON.stringify([received, clean(name), digits, clean(email)]);
+}
+
+function partnerReceivedTime(raw) {
+  const iso = normalizeAdvertisingSourceReceivedAt(raw);
+  if (!iso) return "";
+  return new Date(Math.round(Date.parse(iso) / 1000) * 1000).toISOString().slice(0, 19);
+}
+
+// These functions run in Google Apps Script, bound to the responses spreadsheet.
+// The install code is single-use. The working token is stored in the installer's user properties.
+function installAisPartnerRegistry() {
+  const sheet = aisPartnerSheet();
+  const properties = PropertiesService.getUserProperties();
+  const token = (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, "");
+  const result = aisPartnerRequest({ pair: "__AIS_PAIR__", token });
+  if (!result.connected) throw new Error("Скопируйте новый код подключения в настройках АИС.");
+  properties.setProperty("aisPartnerToken", token);
+  const existing = ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === "syncAisPartnerRegistry");
+  if (!existing.length) ScriptApp.newTrigger("syncAisPartnerRegistry").timeBased().everyMinutes(1).create();
+  syncAisPartnerRegistry();
+  console.log("АИС подключена к листу «" + sheet.getName() + "».");
+}
+
+function aisPartnerSheet() {
+  const book = SpreadsheetApp.getActiveSpreadsheet();
+  if (!book || book.getId() !== "1SQXe2d9O3y6UGIn0iKocm9Yw9N8hCsWB1yf7QrS0qjY") throw new Error("Откройте скрипт из таблицы ответов анкеты партнёров.");
+  const sheet = book.getSheetById(723332815);
+  if (!sheet || sheet.getRange("A1").getValue() !== "Внесено в реестр") throw new Error("Не найден столбец «Внесено в реестр».");
+  return sheet;
+}
+
+function aisPartnerRequest(data) {
+  const response = UrlFetchApp.fetch("https://edu-plus.ru/lms/api/contracts/partner-registry-sync", {
+    method: "post", contentType: "application/json", payload: JSON.stringify(data),
+    muteHttpExceptions: true, followRedirects: false
+  });
+  const status = response.getResponseCode();
+  if (status === 403 && !data.pair && JSON.parse(response.getContentText()).revoked === true) {
+    ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === "syncAisPartnerRegistry")
+      .forEach(t => ScriptApp.deleteTrigger(t));
+    PropertiesService.getUserProperties().deleteProperty("aisPartnerToken");
+    throw new Error("АИС отключена. Заново подключите таблицу в настройках партнёрской программы.");
+  }
+  if (status !== 200) throw new Error(data.pair ? "Проверьте подключение и срок действия кода в АИС." : "АИС недоступна. Повтор при следующем запуске.");
+  return JSON.parse(response.getContentText());
+}
+
+function syncAisPartnerRegistry() {
+  const token = PropertiesService.getUserProperties().getProperty("aisPartnerToken");
+  if (!token) throw new Error("Сначала запустите installAisPartnerRegistry.");
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(5000)) return;
+  try {
+    const sheet = aisPartnerSheet();
+    const pending = aisPartnerRequest({ token }).pending;
+    if (!pending.length) return;
+    const values = sheet.getDataRange().getValues();
+    const columns = values[0].map(value => String(value).trim().toLowerCase());
+    const time = columns.indexOf("отметка времени");
+    const name = columns.indexOf("ваше фио");
+    const phone = columns.findIndex(value => value.startsWith("мобильный телефон"));
+    const email = columns.indexOf("адрес электронной почты");
+    if (Math.min(time, name, phone, email) < 1) throw new Error("Проверьте названия полей исходной Google Формы.");
+    const timezone = sheet.getParent().getSpreadsheetTimeZone();
+    function key(row) {
+      if (!(row[time] instanceof Date)) return "";
+      const received = Utilities.formatDate(new Date(Math.round(row[time].getTime()/1000)*1000), timezone, "yyyy-MM-dd'T'HH:mm:ss");
+      const identity = aisPartnerIdentity(received, row[name], row[phone], row[email]);
+      if (!identity) return "";
+      return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, identity, Utilities.Charset.UTF_8)
+        .map(n => (n & 255).toString(16).padStart(2, "0")).join("");
+    }
+    const matches = new Map();
+    for (let i = 1; i < values.length; i++) {
+      const id = key(values[i]);
+      if (id) matches.set(id, matches.has(id) ? 0 : i + 1);
+    }
+    const done = [];
+    for (const id of pending) {
+      const number = matches.get(id);
+      if (!number) continue;
+      const readRow = () => sheet.getRange(number, 1, 1, columns.length).getValues()[0];
+      const cell = sheet.getRange(number, 1);
+      const current = readRow();
+      if (key(current) !== id || cell.getFormula()) continue;
+      if (current[0] === false || current[0] === "") {
+        cell.setValue(true);
+        SpreadsheetApp.flush();
+      }
+      const updated = readRow();
+      if (updated[0] === true && key(updated) === id) done.push(id);
+    }
+    aisPartnerRequest({ token, done, checked: pending.length });
+  } finally { lock.releaseLock(); }
+}
+
+function buildPartnerRegistryScript(pair) {
+  return ["/** @OnlyCurrentDoc */", installAisPartnerRegistry.toString().replace("__AIS_PAIR__", pair),
+    aisPartnerSheet, aisPartnerIdentity, aisPartnerRequest, syncAisPartnerRegistry].join("\n\n");
+}
+
+async function handlePartnerRegistrySettings(req, res, authUser) {
+  if (authUser?.role !== "admin" || isDatabaseDemoModeEnabled()) {
+    return sendError(res, 403, "Только для администратора рабочей базы.");
+  }
+  try {
+    const { action } = await readJsonBody(req, 1024);
+    const pool = await getSharedRecordLocksMySqlPool();
+    if (!pool) return sendError(res, 503, "Для связи с Google нужна общая база MySQL.");
+    const key = SHARED_STATE_MYSQL_KEY;
+    if (action === "setup") {
+      await pool.query(`CREATE TABLE IF NOT EXISTS ais_partner_registry_sync (
+        state_key VARCHAR(64) PRIMARY KEY,
+        access_hash CHAR(64) NOT NULL DEFAULT '',
+        pair_hash CHAR(64) NOT NULL DEFAULT '',
+        pair_until BIGINT NOT NULL DEFAULT 0,
+        checked_revision BIGINT NOT NULL DEFAULT -1,
+        last_seen BIGINT NOT NULL DEFAULT 0,
+        unresolved INT NOT NULL DEFAULT 0,
+        confirmed LONGTEXT NOT NULL
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
+      const pair = crypto.randomBytes(32).toString("hex");
+      await pool.query(`INSERT INTO ais_partner_registry_sync (state_key, pair_hash, pair_until, confirmed)
+        VALUES (?, ?, UNIX_TIMESTAMP() + 1800, '[]')
+        ON DUPLICATE KEY UPDATE pair_hash = VALUES(pair_hash), pair_until = VALUES(pair_until)`,
+      [key, crypto.createHash("sha256").update(pair).digest("hex")]);
+      return sendJson(res, 200, { script: buildPartnerRegistryScript(pair) });
+    }
+    if (action === "disconnect") {
+      await pool.query(`UPDATE ais_partner_registry_sync SET access_hash='', pair_hash='', pair_until=0,
+        last_seen=0, checked_revision=-1, unresolved=0 WHERE state_key=?`, [key]);
+    } else if (action !== "status") return sendError(res, 400, "Неизвестная операция.");
+    const [rows] = await pool.query(`SELECT access_hash <> '' AS connected, pair_until > UNIX_TIMESTAMP() AS waiting,
+      last_seen, unresolved FROM ais_partner_registry_sync WHERE state_key=?`, [key]);
+    const row = rows[0] || {};
+    return sendJson(res, 200, { connected: Boolean(Number(row.connected)), waiting: Boolean(Number(row.waiting)),
+      lastSeen: Number(row.last_seen || 0) * 1000, unresolved: Number(row.unresolved || 0) });
+  } catch (error) {
+    if (error.code === "ER_NO_SUCH_TABLE") return sendJson(res, 200, { connected: false });
+    sendError(res, 503, "Не удалось получить настройки подключения Google из общей базы.");
+  }
+}
+
 // Read the partner questionnaire only. Never return the workbook URL or unrelated columns.
 function parsePartnerApplications(bytes) {
   const workbook = XLSX.read(bytes, { type: "buffer", raw: true, codepage: 65001, sheetRows: 10002 });
@@ -9160,9 +9310,10 @@ function parsePartnerApplications(bytes) {
       skipped++;
       continue;
     }
-    const received = normalizeAdvertisingSourceReceivedAt(row[fields.received]);
+    const received = partnerReceivedTime(row[fields.received]);
+    const identity = aisPartnerIdentity(received, read("name"), read("phone"), read("email"));
     applications.push({
-      received: received.slice(0, 19),
+      received, registryKey: identity ? crypto.createHash("sha256").update(identity).digest("hex") : "",
       registered: /^(?:true|1|да|истина|внесено|✓|\+)$/iu.test(read("registered")),
       name: read("name").slice(0, 250), phone: read("phone").slice(0, 80),
       email: read("email").slice(0, 254), city: read("city").slice(0, 500),
@@ -41804,6 +41955,10 @@ async function route(req, res) {
     sendError(res, 403, "Этот раздел недоступен в кабинете партнёра.");
     return;
   }
+  if (req.method === "POST" && requestUrl.pathname === "/api/admin/partner-registry") {
+    await handlePartnerRegistrySettings(req, res, authUser);
+    return;
+  }
   if (req.method === "POST" && requestUrl.pathname === "/api/contracts/partner-applications") {
     await handlePartnerApplications(req, res, authUser);
     return;
@@ -42494,6 +42649,7 @@ module.exports = {
   parseAdvertisingCollectorWorkbook,
   parseAdvertisingGoogleWorkbook,
   parsePartnerApplications,
+  buildPartnerRegistryScript,
   parseAdvertisingSitesWorkbook,
   normalizeAdvertisingSitesNumber,
   buildAdvertisingSitesConnectionSettings,

@@ -2917,6 +2917,71 @@ function gateway_shared_state_decode_value(mixed $value): mixed
     return $decoded;
 }
 
+// Google polls the committed shared database. Never return names, contacts or editable records.
+function gateway_partner_registry_pending(array $contracts, array $confirmed): array
+{
+    $seen = array_fill_keys($confirmed, true);
+    $pending = [];
+    foreach ($contracts as $contract) {
+        $id = $contract['partnerApplicationKey'] ?? null;
+        if (!is_string($id) || !preg_match('/^[a-f0-9]{64}$/D', $id) || isset($seen[$id])) continue;
+        $pending[] = $id;
+        $seen[$id] = true;
+    }
+    return $pending;
+}
+
+function gateway_partner_registry_sync(string $body): void
+{
+    if (gateway_database_demo_mode_enabled()) gateway_database_demo_mode_fail();
+    $input = json_decode($body, true);
+    $token = $input['token'] ?? null;
+    if (!is_string($token) || !preg_match('/^[a-f0-9]{64}$/D', $token)) {
+        gateway_fail(401, 'Требуется подключение Google Таблицы.');
+    }
+    $key = gateway_shared_state_key();
+    $hash = hash('sha256', $token);
+    $pdo = gateway_record_locks_pdo();
+    if (isset($input['pair'])) {
+        $pair = $input['pair'];
+        if (!is_string($pair) || !preg_match('/^[a-f0-9]{64}$/D', $pair)) gateway_fail(400, 'Неверный код.');
+        $bind = $pdo->prepare("UPDATE ais_partner_registry_sync SET access_hash=?, pair_hash='', pair_until=0,
+            last_seen=0, checked_revision=-1, unresolved=0
+            WHERE state_key=? AND pair_hash=? AND pair_until>UNIX_TIMESTAMP()");
+        $bind->execute([$hash, $key, hash('sha256', $pair)]);
+        if ($bind->rowCount() !== 1) gateway_fail(403, 'Срок действия кода истёк.');
+        gateway_json(200, ['connected' => true]);
+    }
+    $query = $pdo->prepare('SELECT checked_revision, confirmed FROM ais_partner_registry_sync
+        WHERE state_key=? AND access_hash=?');
+    $query->execute([$key, $hash]);
+    $sync = $query->fetch();
+    if (!$sync) gateway_json(403, ['revoked' => true]);
+    $meta = gateway_shared_state_meta($pdo);
+    if (!$meta) gateway_fail(503, 'Общая база недоступна.');
+    $revision = (int) $meta['revision'];
+    $confirmed = json_decode($sync['confirmed'], true, 512, JSON_THROW_ON_ERROR);
+    $pending = [];
+    if ((int) $sync['checked_revision'] !== $revision) {
+        $pending = gateway_partner_registry_pending(gateway_shared_state_read_collection($pdo, 'contracts'), $confirmed);
+    }
+    // Acknowledge only IDs observed in saved contracts, after Google verified the checkbox.
+    $missing = 0;
+    if (isset($input['done'])) {
+        if (!is_array($input['done']) || count($input['done']) > 100) gateway_fail(400, 'Неверное подтверждение.');
+        $done = array_intersect($pending, array_filter($input['done'], 'is_string'));
+        $confirmed = array_merge($confirmed, array_values($done));
+        $pending = array_values(array_diff($pending, $done));
+        $missing = max(0, min(100, (int) ($input['checked'] ?? 0)) - count($done));
+    }
+    $save = $pdo->prepare('UPDATE ais_partner_registry_sync
+        SET checked_revision=?, last_seen=UNIX_TIMESTAMP(), confirmed=?, unresolved=?
+        WHERE state_key=? AND access_hash=?');
+    $save->execute([$pending ? -1 : $revision, json_encode($confirmed, JSON_THROW_ON_ERROR),
+        isset($input['done']) || !$pending ? $missing : count($pending), $key, $hash]);
+    gateway_json(200, ['pending' => array_slice($pending, 0, 100)]);
+}
+
 function gateway_shared_state_read_collection(PDO $pdo, string $collection): array
 {
     $sql = <<<'SQL'
@@ -4495,7 +4560,8 @@ $isPreviewControlRequest = in_array($requestPath, [
     '/api/contracts/student-document-preview/editor-refresh',
     '/api/contracts/student-document-preview/cancel',
 ], true);
-$requestBodyLimit = $isPreviewControlRequest ? 4096 : AIS_GATEWAY_MAX_REQUEST_BYTES;
+$requestBodyLimit = $requestPath === '/api/contracts/partner-registry-sync' ? 16384
+    : ($isPreviewControlRequest ? 4096 : AIS_GATEWAY_MAX_REQUEST_BYTES);
 $contentLength = (int) ($_SERVER['CONTENT_LENGTH'] ?? 0);
 if ($contentLength > $requestBodyLimit) {
     gateway_fail(413, 'Размер запроса превышает допустимый предел.');
@@ -4511,6 +4577,13 @@ if (strlen($body) > $requestBodyLimit) {
 }
 
 try {
+    if ($requestPath === '/api/contracts/partner-registry-sync' && $method === 'POST') {
+        try {
+            gateway_partner_registry_sync($body);
+        } catch (Throwable $error) {
+            gateway_fail(503, 'Не удалось проверить сохранённые заявки.');
+        }
+    }
     if ($requestPath === '/api/student-enrollment/paid-order' && $method === 'POST') {
         gateway_send_node_response(gateway_run_node($requestPath, $method, gateway_request_headers(), $body));
     }
