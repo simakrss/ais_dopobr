@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.709",
+    version: "1.7.710",
     releasedAt: "2026-12-19"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.710",
+      releasedAt: "2026-12-19",
+      changes: ["В материалах партнёра документы открываются для просмотра. Кнопка «Скачать всё» загружает папку с вложениями одним ZIP-архивом.", "В коммуникациях сотрудника пятое сообщение перенесено на второе место."]
+    },
     {
       version: "1.7.709",
       releasedAt: "2026-12-19",
@@ -41122,6 +41127,9 @@ MAX - https://bizvmax.ru/zifra_plus
     `;
   }
 
+  // Keep the stored message keys and spreadsheet columns stable when rearranging the cards.
+  const employeeMessageDisplayOrder = [0, 4, 1, 2, 3, 5, 6, 7, 8];
+
   function renderContractCommunicationMessages(record) {
     const generatedMessages = generateEmployeeCommunicationMessages(record);
     const descriptions = normalizeEmployeeCommunicationTemplateDescriptions(
@@ -41131,8 +41139,9 @@ MAX - https://bizvmax.ru/zifra_plus
       <section class="form-section contract-card-section contract-messages-section">
         <div class="form-section-head"><h3>Сообщения</h3></div>
         <div class="communication-message-grid">
-          ${employeeCommunicationMessages.map((message, index) => {
-            const label = descriptions[index] || message.label;
+          ${employeeMessageDisplayOrder.map((sourceIndex, index) => {
+            const message = employeeCommunicationMessages[sourceIndex];
+            const label = descriptions[sourceIndex] || message.label;
             const generatedValue = generatedMessages[message.key] || "";
             const savedValue = String(record[message.key] || "");
             const value = savedValue || generatedValue;

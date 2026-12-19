@@ -40516,6 +40516,19 @@ function safePartnerExternalUrl(value) {
   }
 }
 
+async function partnerMaterialsArchive(requestedPath) {
+  const url = new URL("https://cloud-api.yandex.net/v1/disk/public/resources/download");
+  url.searchParams.set("public_key", normalizePartnerMaterialsUrl(serverSettings.partnerMaterialsUrl || DEFAULT_PARTNER_MATERIALS_URL));
+  url.searchParams.set("path", normalizePartnerMaterialsPath(requestedPath));
+  const result = JSON.parse((await requestBuffer(url, {
+    headers: { Accept: "application/json" }, maxResponseBytes: 65536, timeoutMs: 20000,
+    errorPrefix: "Не удалось подготовить архив материалов"
+  })).toString("utf8"));
+  const href = safePartnerExternalUrl(result.href);
+  if (!href || !new URL(href).hostname.endsWith(".yandex.ru")) throw new Error("Архив материалов недоступен.");
+  return { href };
+}
+
 async function readPartnerMaterialsFolder(requestedPath = "/") {
   const publicUrl = normalizePartnerMaterialsUrl(
     serverSettings.partnerMaterialsUrl || DEFAULT_PARTNER_MATERIALS_URL
@@ -40525,7 +40538,7 @@ async function readPartnerMaterialsFolder(requestedPath = "/") {
   apiUrl.searchParams.set("public_key", publicUrl);
   apiUrl.searchParams.set("path", folderPath);
   apiUrl.searchParams.set("limit", "200");
-  apiUrl.searchParams.set("fields", "name,type,mime,size,modified,file,preview,_embedded.items");
+  apiUrl.searchParams.set("fields", "name,type,public_key,mime,size,modified,file,preview,_embedded.items");
   const response = JSON.parse((await requestBuffer(apiUrl, {
     headers: { Accept: "application/json" },
     maxResponseBytes: 2 * 1024 * 1024,
@@ -40546,6 +40559,10 @@ async function readPartnerMaterialsFolder(requestedPath = "/") {
         mime: String(item?.mime_type || item?.mime || ""),
         size: Math.max(0, Number(item?.size) || 0),
         modified: String(item?.modified || ""),
+        viewUrl: response.public_key && /\.(pdf|docx?|xlsx?|pptx?|odt|ods|odp|rtf|txt)$/i.test(name)
+          ? "https://docs.yandex.ru/docs/view?url=" + encodeURIComponent("ya-disk-public://" + response.public_key + ":" + childPath)
+            + "&name=" + encodeURIComponent(name)
+          : "",
         downloadUrl: safePartnerExternalUrl(item?.file),
         previewUrl: safePartnerExternalUrl(item?.preview)
       };
@@ -40738,6 +40755,11 @@ async function handlePartnerPortalRequest(req, res, authUser, requestUrl) {
         },
         feedbackRecipient: PARTNER_FEEDBACK_RECIPIENT
       });
+      return;
+    }
+    if (req.method === "GET" && requestUrl.pathname === "/api/partner/materials/archive") {
+      try { sendJson(res, 200, await partnerMaterialsArchive(requestUrl.searchParams.get("path"))); }
+      catch { sendError(res, 502, "Не удалось получить архив с Яндекс Диска. Повторите попытку."); }
       return;
     }
     if (req.method === "GET" && requestUrl.pathname === "/api/partner/materials") {

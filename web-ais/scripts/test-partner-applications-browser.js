@@ -98,6 +98,11 @@ const app = fs.readFileSync(path.join(root,"app.js"), "utf8").replaceAll("\r\n",
       await page.locator("[data-partner-source-status]").filter({hasText:"таблице: 4"}).waitFor();
       assert.ok(await page.locator(".partner-import-settings").evaluate(el=>el.scrollWidth<=el.clientWidth+1));
       await page.evaluate(()=>fixture.edit());
+      const cards = page.locator(".contract-messages-section .communication-message-card");
+      assert.deepEqual(await cards.locator("textarea").evaluateAll(nodes=>nodes.map(el=>el.name)),
+        [1,5,2,3,4,6,7,8,9].map(n=>"message"+n));
+      assert.equal(await cards.nth(1).locator("strong").innerText(),"Сообщение 2");
+      assert.equal(await cards.nth(1).locator('[data-action="copy-communication-message"]').getAttribute("data-message-key"),"message5");
       await open.click();
       await items.first().waitFor();
       assert.ok(await picker.evaluate(el=>el.scrollWidth<=el.clientWidth+1));

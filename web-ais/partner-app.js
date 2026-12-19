@@ -482,6 +482,9 @@
       <section class="partner-panel partner-materials-panel">
         <header class="partner-materials-toolbar">
           <nav class="partner-breadcrumbs" aria-label="Путь в материалах">${renderMaterialBreadcrumbs(folder?.path || "/")}</nav>
+          <div class="partner-material-actions">
+            <button type="button" class="partner-primary-button" data-action="download-materials" title="Скачать текущую папку со всеми вложенными папками одним архивом ZIP" ${state.materialsLoading || state.materialsError || !items.length ? "disabled" : ""}>${icon("download")}Скачать всё</button>
+          </div>
           <button data-action="refresh-materials" type="button" title="Обновить список">${icon("refresh")}</button>
         </header>
         ${state.materialsLoading ? `<div class="partner-loading-inline"><span class="auth-spinner"></span>Загрузка папки...</div>` : state.materialsError ? `<div class="partner-error-panel"><p>${escapeHtml(state.materialsError)}</p><button class="partner-secondary-button" data-action="refresh-materials" type="button">Повторить</button></div>` : items.length ? `<div class="partner-file-grid">${items.map(renderMaterialItem).join("")}</div>` : renderEmpty("В этой папке пока нет материалов.")}
@@ -601,11 +604,31 @@
   }
 
   function renderMaterialItem(item) {
-    const isFolder = item.type === "dir";
-    const action = isFolder
-      ? `button data-action="open-material-folder" data-path="${escapeAttr(item.path)}" type="button"`
-      : `a href="${escapeAttr(item.downloadUrl || item.previewUrl || state.portal.materials?.publicUrl || "#")}" target="_blank" rel="noopener noreferrer"`;
-    return `<${action} class="partner-file-card ${isFolder ? "is-folder" : "is-file"}"><span class="partner-file-icon">${renderPartnerFileTypeIcon({ ...item, isDirectory: isFolder })}</span><span><strong>${escapeHtml(item.name)}</strong><small>${isFolder ? "Папка" : [formatFileSize(item.size), formatDateTime(item.modified)].filter(Boolean).join(" · ")}</small></span>${icon(isFolder ? "chevron" : "download")}</${isFolder ? "button" : "a"}>`;
+    const isDirectory = item.type === "dir";
+    const content = `<span class="partner-file-icon">${renderPartnerFileTypeIcon({ ...item, isDirectory })}</span><span><strong>${escapeHtml(item.name)}</strong><small>${isDirectory ? "Папка" : [formatFileSize(item.size), formatDateTime(item.modified)].filter(Boolean).join(" · ")}</small></span>`;
+    if (isDirectory) return `<button class="partner-file-card is-folder" type="button" data-action="open-material-folder" data-path="${escapeAttr(item.path)}">${content}${icon("chevron")}</button>`;
+    const view = item.viewUrl || item.previewUrl || item.downloadUrl || state.portal.materials?.publicUrl;
+    return `<div class="partner-file-card is-file partner-material-file">
+      <a class="partner-material-view" href="${escapeAttr(view)}" target="_blank" rel="noopener noreferrer" title="Открыть в новой вкладке — ${escapeAttr(item.name)}">${content}</a>
+      ${item.downloadUrl ? `<a class="icon-button" href="${escapeAttr(item.downloadUrl)}" rel="noreferrer" aria-label="Скачать ${escapeAttr(item.name)}" title="Скачать файл">${icon("download")}</a>` : ""}
+    </div>`;
+  }
+
+  async function downloadMaterials(button) {
+    if (button.disabled || !state.materials) return;
+    const label = button.innerHTML;
+    button.disabled = true;
+    button.textContent = "Готовим ZIP…";
+    try {
+      const result = await authApi.request("api/partner/materials/archive?path=" + encodeURIComponent(state.materials.path || "/"));
+      if (!result.href) throw new Error("Ссылка на архив недоступна.");
+      window.location.assign(result.href);
+    } catch (error) {
+      window.alert(error.message || "Не удалось скачать архив.");
+    } finally {
+      button.disabled = false;
+      button.innerHTML = label;
+    }
   }
 
   function renderProfile() {
@@ -1062,6 +1085,7 @@
     if (action === "sort-payment") changeSort("payment", button.dataset.key);
     if (action === "sort-group") changeSort("group", button.dataset.key);
     if (action === "open-material-folder") loadMaterials(button.dataset.path || "/");
+    if (action === "download-materials") downloadMaterials(button);
     if (action === "refresh-materials") loadMaterials(state.materials?.path || "/");
     if (action === "set-materials-tab") {
       state.materialsTab = button.dataset.tab === "social" ? "social" : "files";

@@ -31204,6 +31204,39 @@ button.partner-kpi-card:hover {
   background: #fafcfa;
 }
 
+.partner-material-actions {
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.partner-file-card.partner-material-file {
+  grid-template-columns: minmax(0, 1fr) 32px;
+  padding: 0 8px 0 0;
+  gap: 4px;
+}
+
+.partner-material-file .partner-material-view {
+  display: grid;
+  grid-template-columns: 42px minmax(0, 1fr);
+  align-items: center;
+  align-self: stretch;
+  gap: 10px;
+  padding: 10px 0 10px 10px;
+  text-decoration: none;
+  color: inherit;
+}
+
+.partner-material-view:hover strong {
+  text-decoration: underline;
+  color: var(--teal);
+}
+
+@media (max-width: 560px) {
+  .partner-materials-toolbar { flex-wrap: wrap; gap: 6px; }
+  .partner-materials-toolbar .partner-breadcrumbs { flex-basis: 100%; }
+  .partner-material-actions { margin: 0 auto 0 0; }
+}
+
 .partner-materials-toolbar > button {
   display: grid;
   place-items: center;
