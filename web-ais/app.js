@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.717",
+    version: "1.7.718",
     releasedAt: "2026-12-20"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.718",
+      releasedAt: "2026-12-20",
+      changes: ["В выбранной заявке отдельно показаны контакты, программа и оплата. Длинные названия переносятся, а пустые дополнительные поля скрыты."]
+    },
     {
       version: "1.7.717",
       releasedAt: "2026-12-20",
@@ -24556,54 +24561,46 @@ MAX - https://bizvmax.ru/zifra_plus
       ? (financialTerms.percent
         ? `${financialTerms.percent}% — ${financialTerms.description}`
         : financialTerms.description)
-      : "—";
-    const topDetails = [
-      ["Дата", row.date],
+      : "";
+    const contacts = [
       ["ФИО", row.name],
       ["Телефон", row.phone],
       ["Email", row.email],
-      ["Город", row.city]
+      ["Город", row.city],
+      ["Дата", row.date]
     ];
-    const orderLineDetails = [
+    const order = [
       ["Заказ", row.order],
       ["Программа", row.program],
-      ["Категория", inferredProgramType || "—"]
+      ["Категория", inferredProgramType]
     ];
-    const details = [
+    const payment = [
       ["Оплата", hasPayment ? money(paymentAmount) : "—"],
-      ["Стоимость по реестру", financialTerms.registryPrice ? money(financialTerms.registryPrice) : "—"],
+      ["Стоимость по реестру", financialTerms.registryPrice ? money(financialTerms.registryPrice) : ""],
       ["Сумма договора", contractAmount || financialTerms.coupon || Number.isFinite(row.shopAmount) ? money(contractAmount) : "—"],
-      ["Купон", financialTerms.coupon || "—"],
+      ["Купон", financialTerms.coupon],
       ["Скидка / рассрочка", benefitDescription]
     ];
-    const metaDetails = [
+    const meta = [
       ["Организация", row.organization],
       ["Должность", row.position],
       ["Источник", row.source],
       ["Примечание", row.note]
     ];
-    const renderDetailItems = (items, options = {}) => items.map(([label, value, wide]) => {
-      const displayValue = String(value || "—");
-      const title = options.tooltip && displayValue !== "—"
-        ? ` title="${escapeMultilineAttr(displayValue)}"`
-        : "";
-      return `
-        <div class="${wide ? "is-wide" : ""}">
-          <dt>${escapeHtml(label)}</dt>
-          <dd${title}>${escapeHtml(displayValue)}</dd>
-        </div>
-      `;
-    }).join("");
+    const renderLine = (group, fields, { omitEmpty = false } = {}) => {
+      const items = fields.map(([label, value]) => {
+        const text = String(value ?? "").trim();
+        if (omitEmpty && !text) return "";
+        return `<div><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(text || "—")}</dd></div>`;
+      }).join("");
+      return items ? `<dl class="student-application-detail-${group}">${items}</dl>` : "";
+    };
     return `
       <div class="student-application-detail-grid">
-        ${renderDetailItems(topDetails)}
-        <div class="student-application-detail-order-line">
-          ${renderDetailItems(orderLineDetails)}
-        </div>
-        ${renderDetailItems(details)}
-        <div class="student-application-detail-meta-line">
-          ${renderDetailItems(metaDetails, { tooltip: true })}
-        </div>
+        ${renderLine("contacts", contacts)}
+        ${renderLine("order", order)}
+        ${renderLine("payment", payment, { omitEmpty: true })}
+        ${renderLine("meta", meta, { omitEmpty: true })}
       </div>
       <div class="student-application-import-preview">
         <span>Будет добавлено</span>
