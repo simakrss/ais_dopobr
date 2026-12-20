@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.714",
+    version: "1.7.715",
     releasedAt: "2026-12-20"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.715",
+      releasedAt: "2026-12-20",
+      changes: ["В CSV для InSales варианты одной программы с сертификатом и удостоверением различаются по свойству варианта и сохраняют общую категорию карточки."]
+    },
     {
       version: "1.7.714",
       releasedAt: "2026-12-20",
@@ -18839,7 +18844,7 @@ MAX - https://bizvmax.ru/zifra_plus
       <div class="catalog-file">
         <a class="ghost-button" href="${escapeAttr(data.links?.[name] || "")}" target="_blank" rel="noopener noreferrer">Открыть каталог ${shop ? "InSales" : "ВК"} ↗</a>
         ${shop ? `<button type="button" class="ghost-button" data-catalog-action="insales" ${catalogUi.busy ? "disabled" : ""}>Скачать CSV для InSales</button>
-        <small>Цены и описания КПК, ППП и ДОП загружаются с edu-plus.ru при скачивании. При импорте сопоставляйте варианты по артикулу.</small>` : `<button type="button" class="ghost-button" data-catalog-action="yml" ${!data.report?.offers || catalogUi.busy ? "disabled" : ""}>Скачать YML для ВК</button>
+        <small>Цены и описания КПК, ППП и ДОП загружаются с edu-plus.ru при скачивании. Для обновления цен используйте артикул варианта. Для добавления вариантов в одну карточку учитывайте название, складскую категорию и оба свойства.</small>` : `<button type="button" class="ghost-button" data-catalog-action="yml" ${!data.report?.offers || catalogUi.busy ? "disabled" : ""}>Скачать YML для ВК</button>
         <small>В группе откройте «Товары → Импорт товаров». Перед загрузкой проверьте артикулы и возможные дубли. Это разовая выгрузка.</small>`}
       </div>
     </article>`;
@@ -18897,6 +18902,7 @@ MAX - https://bizvmax.ru/zifra_plus
         const date = new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Moscow" });
         downloadBlob("InSales-edu-plus-" + date + ".csv", new Blob([result.csv], { type: "text/csv;charset=utf-8" }));
         catalogUi.notice = "Выгружено вариантов — " + result.count + "." +
+          (result.corrections?.length ? " Перед первым импортом сверьте свойство «Тип образовательной программы» в InSales с CSV для артикулов " + result.corrections.join(", ") + ". Исправьте его в существующей карточке, сохранив её категорию. Для добавления вариантов выберите идентификацию по названию с учётом категории, объёма и типа программы. Включите «Запретить дублирование товаров»." : "") +
           (result.skipped?.length ? " Проверьте пропущенные артикулы " + result.skipped.join(", ") + "." : "");
       } else if (file === "yml") {
         if (!result.xml) throw new Error("Выгрузка не сформирована.");

@@ -323,6 +323,30 @@ function createService({ getPool, source, folder, blocked, adapters = { shop: cr
     });
     return snapshot();
   }
+  // A certificate and a qualification can share a landing, duration and warehouse card.
+  // Only repair the CSV grouping when both source identities are unambiguous and
+  // all matching InSales variants belong to one card. Never reassign a foreign SKU.
+  function sharedCardVariants(courses, targets) {
+    const bySku = grouped(courses), existing = grouped(targets);
+    const variants = new Map(), corrections = [];
+    for (const cert of courses.filter(item => item.type === "ДОП" && item.price > 0 && item.url)) {
+      const pair = courses.filter(i => i.url === cert.url && i.title === cert.title && i.hours === cert.hours);
+      const course = pair.find(i => i.type === "КПК" && i.price > 0);
+      if (pair.length !== 2 || !course || pair.some(i => !/^[1-9]\d*$/.test(i.sku) || bySku.get(i.sku)?.length !== 1)) continue;
+      const matches = targets.filter(t => t.title === cert.title && t.hours === cert.hours);
+      if (!matches.length || new Set(matches.map(t => t.productId)).size !== 1 ||
+          matches.some(t => !t.productId || t.blocked || t.disabled || existing.get(t.sku)?.length !== 1 ||
+            (t.rootType || t.type) !== "КПК" || !pair.some(i => i.sku === t.sku))) continue;
+      if (pair.some(i => (existing.get(i.sku) || []).some(t => !matches.includes(t)))) continue;
+      for (const item of pair) {
+        variants.set(item.sku, { ...item, rootType: "КПК", sharedTitle: item.title + " (" + item.hours + " ч)" });
+        const current = matches.find(t => t.sku === item.sku);
+        if (current && current.type !== item.type) corrections.push(item.sku);
+      }
+    }
+    return { variants, corrections };
+  }
+
   async function exportInsales() {
     // Always read the current WordPress offers. No API credentials or write operations.
     const { items } = await source();
@@ -330,9 +354,10 @@ function createService({ getPool, source, folder, blocked, adapters = { shop: cr
     const plan = compareCatalog("shop", items, targets);
     const accepted = new Set(plan.filter(row => row.action !== "skip").map(row => row.sku));
     const courses = items.filter(item => ["КПК","ППП","ДОП"].includes(item.type));
-    const selected = courses.filter(item => accepted.has(item.sku) ||
+    const { variants, corrections } = sharedCardVariants(courses, targets);
+    const selected = courses.filter(item => variants.has(item.sku) || accepted.has(item.sku) ||
       (item.price === 0 && !targets.some(row => row.sku === item.sku || !row.sku && titleMatches(row.title, item.title) && row.type === item.type)));
-    return { ok: true, csv: insalesCsv(selected), count: selected.length,
+    return { ok: true, csv: insalesCsv(selected.map(i => variants.get(i.sku) || i)), corrections, count: selected.length,
       skipped: courses.filter(item => !selected.includes(item)).map(item => item.sku) };
   }
   async function exportFile() {

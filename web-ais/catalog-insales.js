@@ -45,7 +45,7 @@ function sourceUrl(value) {
 
 function targets(product) {
   if (!validId(product?.id) || !clean(product.title) || !Array.isArray(product.variants) || !product.variants.length) fail(incomplete);
-  const type = Object.keys(CATEGORIES).find(key => CATEGORIES[key].category === Number(product.category_id)) || "";
+  const rootType = Object.keys(CATEGORIES).find(key => CATEGORIES[key].category === Number(product.category_id)) || "";
   const productId = clean(product.id);
   const path = product.permalink ? "/product/" + encodeURIComponent(product.permalink) : clean(product.url);
   const url = /^\/product\/[^/?#\\]+$/.test(path) ? SHOP + path : SHOP + "/collection/all";
@@ -56,12 +56,15 @@ function targets(product) {
     const hoursText = options.find(o => Number(o?.option_name_id) === HOURS_OPTION)?.title ?? variant.title;
     const hours = Number(clean(hoursText).match(/^(\d+)\s*ч(?:ас(?:а|ов)?)?\.?(?:\s*\/|$)/iu)?.[1]) || 0;
     const label = options.find(o => Number(o?.option_name_id) === TYPE_OPTION)?.title;
-    const blocked = !type || !hours || (label && label !== CATEGORIES[type].label)
+    // The warehouse category belongs to the card, the qualification to the variant.
+    const optionType = Object.keys(CATEGORIES).find(key => CATEGORIES[key].label === label);
+    const type = optionType || rootType;
+    const blocked = !rootType || !hours || (label && !optionType)
       || product.archived || product.is_hidden || product.bundle
       || (product.currency_code && !["RUB", "RUR"].includes(product.currency_code));
     return {
       id: clean(variant.id), productId, sku: clean(variant.sku), title: clean(product.title),
-      price: Number(variant.price), hours, type, url, blocked: Boolean(blocked)
+      price: Number(variant.price), hours, type, rootType, url, blocked: Boolean(blocked)
     };
   });
 }
@@ -169,8 +172,8 @@ function createInsales({ key, password, fetchImpl = fetch } = {}) {
     const category = CATEGORIES[item.type];
     const hours = Number(item.hours);
     const title = clean(item.title);
-    const candidates = rows.filter(row => name(row.title) === name(title) && (!row.type || row.type === item.type));
-    if (candidates.some(row => row.blocked || row.hours === hours) || new Set(candidates.map(row => row.productId)).size > 1) {
+    const candidates = rows.filter(row => name(row.title) === name(title) && (!row.type || row.type === item.type || row.rootType === item.type));
+    if (candidates.some(row => row.blocked || (row.type === item.type && row.hours === hours)) || new Set(candidates.map(row => row.productId)).size > 1) {
       fail(conflict);
     }
     const variant = {
@@ -248,18 +251,21 @@ function insalesCsv(items) {
   const lines = items.slice().sort((a,b) => a.title.localeCompare(b.title,"ru") || a.type.localeCompare(b.type,"ru") || a.hours - b.hours)
     .map(item => {
       const label = CATEGORIES[item.type].label;
+      const root = CATEGORIES[item.rootType || item.type].label;
       const hours = item.hours + " ч";
-      const title = item.title + " (" + (item.type === "ДОП" ? "сертиф. " : "") + hours + ")";
+      const title = item.sharedTitle || item.title + " (" + (item.type === "ДОП" ? "сертиф. " : "") + hours + ")";
       const images = [...new Set([item.imageUrl, ...(item.samples || [])].map(sourceUrl).filter(Boolean))].join(" ");
       const url = sourceUrl(item.url);
       const text = item.description || item.title;
       const mismatch = (item.type !== "КПК" && /удостоверени|повышения квалификации/i.test(text))
         || (item.type !== "ППП" && /диплом|профессиональной переподготовки/i.test(text));
       const intro = mismatch ? item.title : text;
-      const description = "<p>" + escapeHtml(intro).replace(/\r?\n/g, "<br>") + "</p>\n<p>" + label + ", " + hours +
+      const description = item.sharedTitle
+        ? "<p>" + escapeHtml(item.title) + ". " + hours + ". Варианты обучения — сертификат или удостоверение о повышении квалификации.</p>\n<p><a href='" + escapeHtml(url).replace(/'/g,"&#39;") + "'>Подробнее о программе</a></p>"
+        : "<p>" + escapeHtml(intro).replace(/\r?\n/g, "<br>") + "</p>\n<p>" + label + ", " + hours +
         ".</p>\n<p><a href='" + escapeHtml(url).replace(/'/g,"&#39;") + "'>Подробнее о программе</a></p>";
       return ["", "Хобби и развлечения/Подарочные сертификаты/Обучение и мастер-классы",
-        label, item.title, item.sku, description, label, title, label, "Каталог/" + label, images,
+        root, item.title, item.sku, description, root, title, root, "Каталог/" + root, images,
         hours, label, item.price, item.oldPrice].map(quote).join(",");
     });
   return [header, ...lines].join("\n");

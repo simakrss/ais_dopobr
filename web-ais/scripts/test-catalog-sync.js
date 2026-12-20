@@ -246,6 +246,24 @@ async function testService(folder) {
 
 (async () => {
   await testMatching();
+  const common = { title: "Основы проектного управления", hours: 72, url: "https://edu-plus.ru/courses-pk/pk-opu/" };
+  const cert = course("4530", { ...common, price: 3000, type: "ДОП" });
+  const training = course("4528", { ...common, price: 5000, type: "КПК" });
+  const target = { ...cert, type: "КПК", productId: "123", rootType: "КПК" };
+  const exportRows = targets => createService({
+    source: async () => ({ items: [cert, training] }),
+    adapters: { shop: () => ({ list: async () => targets }) }
+  }).exportInsales();
+  const initial = await exportRows([target]);
+  assert.equal(initial.count, 2);
+  assert.deepEqual(initial.corrections, ["4530"]);
+  assert.equal(initial.csv.match(/"Повышение квалификации","Основы проектного управления","45/g).length, 2);
+  assert.match(initial.csv, /"72 ч","Прочие курсы \(сертификат\)","3000"/);
+  assert.match(initial.csv, /"72 ч","Повышение квалификации","5000"/);
+  const repeat = await exportRows([{ ...target, type: "ДОП" }, { ...target, ...training }]);
+  assert.equal(repeat.csv, initial.csv);
+  assert.deepEqual(repeat.corrections, []);
+  await assert.rejects(exportRows([target, target]), /Нет предложений/);
   testFile();
   const folder = await fs.mkdtemp(path.join(os.tmpdir(), "ais-catalog-test-"));
   try {
