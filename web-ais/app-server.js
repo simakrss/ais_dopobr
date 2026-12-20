@@ -21724,7 +21724,7 @@ async function handleCatalogSync(req, res, authUser, requestUrl) {
   try {
     if (req.method === "GET") {
       const format = requestUrl.searchParams.get("format");
-      const result = format === "insales" ? await catalogSync.exportInsales()
+      const result = format === "insales" ? await catalogSync.exportInsales(requestUrl.searchParams.get("mode") === "repair")
         : format === "yml" ? await catalogSync.exportFile() : await catalogSync.snapshot();
       return sendJson(res, 200, result);
     }

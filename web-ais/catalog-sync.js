@@ -328,7 +328,7 @@ function createService({ getPool, source, folder, blocked, adapters = { shop: cr
   // all matching InSales variants belong to one card. Never reassign a foreign SKU.
   function sharedCardVariants(courses, targets) {
     const bySku = grouped(courses), existing = grouped(targets);
-    const variants = new Map(), corrections = [];
+    const variants = new Map(), corrections = [], repair = [];
     for (const cert of courses.filter(item => item.type === "ДОП" && item.price > 0 && item.url)) {
       const pair = courses.filter(i => i.url === cert.url && i.title === cert.title && i.hours === cert.hours);
       const course = pair.find(i => i.type === "КПК" && i.price > 0);
@@ -338,23 +338,32 @@ function createService({ getPool, source, folder, blocked, adapters = { shop: cr
           matches.some(t => !t.productId || t.blocked || t.disabled || existing.get(t.sku)?.length !== 1 ||
             (t.rootType || t.type) !== "КПК" || !pair.some(i => i.sku === t.sku))) continue;
       if (pair.some(i => (existing.get(i.sku) || []).some(t => !matches.includes(t)))) continue;
+      // Keep the existing SKU first. It anchors the category, name and options
+      // before InSales encounters a previously unknown sibling variant.
+      const needsRepair = matches.length !== pair.length ||
+        matches.some(t => pair.find(i => i.sku === t.sku).type !== t.type);
       for (const item of pair) {
-        variants.set(item.sku, { ...item, rootType: "КПК", sharedTitle: item.title + " (" + item.hours + " ч)" });
         const current = matches.find(t => t.sku === item.sku);
+        const variant = { ...item, rootType: "КПК", existing: Boolean(current), sharedTitle: item.title + " (" + item.hours + " ч)" };
+        variants.set(item.sku, variant);
+        if (needsRepair) repair.push(variant);
         if (current && current.type !== item.type) corrections.push(item.sku);
       }
     }
-    return { variants, corrections };
+    return { variants, corrections, repair };
   }
 
-  async function exportInsales() {
+  async function exportInsales(repairOnly = false) {
     // Always read the current WordPress offers. No API credentials or write operations.
     const { items } = await source();
     const targets = await adapters.shop({}).list();
     const plan = compareCatalog("shop", items, targets);
     const accepted = new Set(plan.filter(row => row.action !== "skip").map(row => row.sku));
     const courses = items.filter(item => ["КПК","ППП","ДОП"].includes(item.type));
-    const { variants, corrections } = sharedCardVariants(courses, targets);
+    const { variants, corrections, repair } = sharedCardVariants(courses, targets);
+    if (repairOnly) {
+      return { ok: true, csv: repair.length ? insalesCsv(repair, true) : "", count: repair.length, corrections };
+    }
     const selected = courses.filter(item => variants.has(item.sku) || accepted.has(item.sku) ||
       (item.price === 0 && !targets.some(row => row.sku === item.sku || !row.sku && titleMatches(row.title, item.title) && row.type === item.type)));
     return { ok: true, csv: insalesCsv(selected.map(i => variants.get(i.sku) || i)), corrections, count: selected.length,

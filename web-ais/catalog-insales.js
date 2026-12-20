@@ -241,14 +241,19 @@ function createInsales({ key, password, fetchImpl = fetch } = {}) {
   return { list, create: enqueueCreate, update };
 }
 
-function insalesCsv(items) {
+function insalesCsv(items, repairOnly = false) {
   const header = "Параметр: Категория Яндекс Маркета, Параметр: Категория товара в VK,Корневая,Название товара или услуги,Артикул,Описание,Дополнительное описание,Тег title,Мета-тег description,Размещение на сайте,Изображения,Свойство: Объем,Свойство: Тип образовательной программы,Цена продажи,Старая цена";
   const quote = value => {
     const s = String(value ?? "").replace(/\r\n?/g, "\n");
     return '"' + (/^\s*[=+@-]/.test(s) ? "'" : "") + s.replace(/"/g, '""') + '"';
   };
   if (!items.length) fail("Нет предложений для выгрузки в InSales.");
-  const lines = items.slice().sort((a,b) => a.title.localeCompare(b.title,"ru") || a.type.localeCompare(b.type,"ru") || a.hours - b.hours)
+  // A correction must leave photographs, placement, SEO and rich text intact.
+  const columns = values => repairOnly ? [2,3,4,11,12,13,14].map(index => values[index]) : values;
+  const lines = items.slice().sort((a,b) => a.title.localeCompare(b.title,"ru")
+    || (a.rootType || a.type).localeCompare(b.rootType || b.type,"ru")
+    || Number(Boolean(b.existing)) - Number(Boolean(a.existing))
+    || a.hours - b.hours || a.type.localeCompare(b.type,"ru"))
     .map(item => {
       const label = CATEGORIES[item.type].label;
       const root = CATEGORIES[item.rootType || item.type].label;
@@ -264,11 +269,11 @@ function insalesCsv(items) {
         ? "<p>" + escapeHtml(item.title) + ". " + hours + ". Варианты обучения — сертификат или удостоверение о повышении квалификации.</p>\n<p><a href='" + escapeHtml(url).replace(/'/g,"&#39;") + "'>Подробнее о программе</a></p>"
         : "<p>" + escapeHtml(intro).replace(/\r?\n/g, "<br>") + "</p>\n<p>" + label + ", " + hours +
         ".</p>\n<p><a href='" + escapeHtml(url).replace(/'/g,"&#39;") + "'>Подробнее о программе</a></p>";
-      return ["", "Хобби и развлечения/Подарочные сертификаты/Обучение и мастер-классы",
+      return columns(["", "Хобби и развлечения/Подарочные сертификаты/Обучение и мастер-классы",
         root, item.title, item.sku, description, root, title, root, "Каталог/" + root, images,
-        hours, label, item.price, item.oldPrice].map(quote).join(",");
+        hours, label, item.price, item.oldPrice]).map(quote).join(",");
     });
-  return [header, ...lines].join("\n");
+  return [columns(header.split(",")).join(","), ...lines].join("\n");
 }
 
 module.exports = { createInsales, insalesCsv };

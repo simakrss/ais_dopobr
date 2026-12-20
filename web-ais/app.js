@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.715",
+    version: "1.7.716",
     releasedAt: "2026-12-20"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.716",
+      releasedAt: "2026-12-20",
+      changes: ["В «Реклама → Сайты» можно скачать CSV для исправления типов программ и добавления недостающих вариантов в существующие карточки InSales по артикулам."]
+    },
     {
       version: "1.7.715",
       releasedAt: "2026-12-20",
@@ -18844,7 +18849,8 @@ MAX - https://bizvmax.ru/zifra_plus
       <div class="catalog-file">
         <a class="ghost-button" href="${escapeAttr(data.links?.[name] || "")}" target="_blank" rel="noopener noreferrer">Открыть каталог ${shop ? "InSales" : "ВК"} ↗</a>
         ${shop ? `<button type="button" class="ghost-button" data-catalog-action="insales" ${catalogUi.busy ? "disabled" : ""}>Скачать CSV для InSales</button>
-        <small>Цены и описания КПК, ППП и ДОП загружаются с edu-plus.ru при скачивании. Для обновления цен используйте артикул варианта. Для добавления вариантов в одну карточку учитывайте название, складскую категорию и оба свойства.</small>` : `<button type="button" class="ghost-button" data-catalog-action="yml" ${!data.report?.offers || catalogUi.busy ? "disabled" : ""}>Скачать YML для ВК</button>
+        <button type="button" class="ghost-button" data-catalog-action="repair" ${catalogUi.busy ? "disabled" : ""}>CSV для исправления вариантов</button>
+        <small>Для импорта выберите «По артикулу варианта». Сопоставьте «Объем» и «Тип образовательной программы» со свойствами вариантов. Включите обновление цен и «Создавать новые варианты для существующих товаров». Отключите «Разрешить дублирование товаров» и скрытие отсутствующих товаров. Файл исправлений затрагивает только программы с расхождениями.</small>` : `<button type="button" class="ghost-button" data-catalog-action="yml" ${!data.report?.offers || catalogUi.busy ? "disabled" : ""}>Скачать YML для ВК</button>
         <small>В группе откройте «Товары → Импорт товаров». Перед загрузкой проверьте артикулы и возможные дубли. Это разовая выгрузка.</small>`}
       </div>
     </article>`;
@@ -18895,14 +18901,18 @@ MAX - https://bizvmax.ru/zifra_plus
     catalogUi.notice = "";
     paintCatalog();
     try {
-      const result = await authRequest("/api/advertising/catalog" + (file ? "?format=" + file : ""),
+      const result = await authRequest("/api/advertising/catalog" + (file === "repair" ? "?format=insales&mode=repair" : file ? "?format=" + file : ""),
         body ? { method: "POST", body: JSON.stringify(body) } : {});
-      if (file === "insales") {
+      if (file === "insales" || file === "repair") {
+        if (file === "repair" && result.count === 0) {
+          catalogUi.notice = "На открытой витрине не найдено вариантов для автоматического исправления.";
+          return;
+        }
         if (!result.csv) throw new Error("CSV не сформирован.");
         const date = new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Moscow" });
-        downloadBlob("InSales-edu-plus-" + date + ".csv", new Blob([result.csv], { type: "text/csv;charset=utf-8" }));
+        downloadBlob((file === "repair" ? "InSales-variants-" : "InSales-edu-plus-") + date + ".csv", new Blob([result.csv], { type: "text/csv;charset=utf-8" }));
         catalogUi.notice = "Выгружено вариантов — " + result.count + "." +
-          (result.corrections?.length ? " Перед первым импортом сверьте свойство «Тип образовательной программы» в InSales с CSV для артикулов " + result.corrections.join(", ") + ". Исправьте его в существующей карточке, сохранив её категорию. Для добавления вариантов выберите идентификацию по названию с учётом категории, объёма и типа программы. Включите «Запретить дублирование товаров»." : "") +
+          (result.corrections?.length ? " CSV содержит исправленные типы для артикулов " + result.corrections.join(", ") + ". Импортируйте по артикулу варианта с созданием вариантов в существующей карточке." : "") +
           (result.skipped?.length ? " Проверьте пропущенные артикулы " + result.skipped.join(", ") + "." : "");
       } else if (file === "yml") {
         if (!result.xml) throw new Error("Выгрузка не сформирована.");
@@ -18955,7 +18965,7 @@ MAX - https://bizvmax.ru/zifra_plus
       if (action === "apply" && !window.confirm("Сверить подключённые площадки с edu-plus.ru, обновить цены и создать товары там, где это разрешено?")) return;
       if (action === "disconnect" && !window.confirm("Остановить синхронизацию этой площадки и удалить её ключ из АИС?")) return;
       if (action === "reload") loadCatalog();
-      else if (action === "yml" || action === "insales") loadCatalog(null, action);
+      else if (action === "yml" || action === "insales" || action === "repair") loadCatalog(null, action);
       else loadCatalog({ action, name });
     });
     if (!catalogUi.busy && !catalogUi.error && (Date.now() - catalogUi.loaded > 60000 || catalogUi.data?.queued || catalogUi.data?.progress)) {

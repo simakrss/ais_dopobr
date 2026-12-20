@@ -55,6 +55,8 @@ const css = fs.readFileSync(path.join(root, "styles.css"), "utf8");
     assert.equal(await page.evaluate(() => window.saved), "edu-plus-vk.xml");
     await page.click('[data-catalog-action="insales"]');
     assert.match(await page.evaluate(() => window.saved), /^InSales-edu-plus-.*\.csv$/);
+    await page.click('[data-catalog-action="repair"]');
+    assert.match(await page.evaluate(() => window.saved), /^InSales-variants-.*\.csv$/);
     assert.equal(await page.locator(".catalog-file a[target=_blank]").count(), 2);
     await page.locator("[data-catalog-links]").evaluate(form => form.closest("details").open = true);
     await page.click('[data-catalog-links] button');

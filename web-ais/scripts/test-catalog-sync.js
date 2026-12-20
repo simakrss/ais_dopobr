@@ -250,11 +250,23 @@ async function testService(folder) {
   const cert = course("4530", { ...common, price: 3000, type: "ДОП" });
   const training = course("4528", { ...common, price: 5000, type: "КПК" });
   const target = { ...cert, type: "КПК", productId: "123", rootType: "КПК" };
-  const exportRows = targets => createService({
+  const exportRows = (targets, repair = false) => createService({
     source: async () => ({ items: [cert, training] }),
     adapters: { shop: () => ({ list: async () => targets }) }
-  }).exportInsales();
+  }).exportInsales(repair);
   const initial = await exportRows([target]);
+  const fix = await exportRows([target], true);
+  assert.equal(fix.count, 2);
+  assert.equal(fix.csv.split("\n").length, 3);
+  assert(!fix.csv.includes("Изображения"));
+  assert.match(fix.csv.split("\n")[1], /"4530","72 ч","Прочие курсы \(сертификат\)","3000"/);
+  assert.match(fix.csv.split("\n")[2], /"4528","72 ч","Повышение квалификации","5000"/);
+  const partial = await exportRows([{ ...target, type: "ДОП" }], true);
+  assert.equal(partial.csv, fix.csv);
+  const reverse = await exportRows([{ ...target, ...training }], true);
+  assert.match(reverse.csv.split("\n")[1], /"4528"/);
+  assert.equal((await exportRows([target, target], true)).count, 0);
+  assert.equal((await exportRows([{ ...target, type: "ДОП" }, { ...target, ...training }], true)).count, 0);
   assert.equal(initial.count, 2);
   assert.deepEqual(initial.corrections, ["4530"]);
   assert.equal(initial.csv.match(/"Повышение квалификации","Основы проектного управления","45/g).length, 2);
