@@ -238,4 +238,31 @@ function createInsales({ key, password, fetchImpl = fetch } = {}) {
   return { list, create: enqueueCreate, update };
 }
 
-module.exports = { createInsales };
+function insalesCsv(items) {
+  const header = "Параметр: Категория Яндекс Маркета, Параметр: Категория товара в VK,Корневая,Название товара или услуги,Артикул,Описание,Дополнительное описание,Тег title,Мета-тег description,Размещение на сайте,Изображения,Свойство: Объем,Свойство: Тип образовательной программы,Цена продажи,Старая цена";
+  const quote = value => {
+    const s = String(value ?? "").replace(/\r\n?/g, "\n");
+    return '"' + (/^\s*[=+@-]/.test(s) ? "'" : "") + s.replace(/"/g, '""') + '"';
+  };
+  if (!items.length) fail("Нет предложений для выгрузки в InSales.");
+  const lines = items.slice().sort((a,b) => a.title.localeCompare(b.title,"ru") || a.type.localeCompare(b.type,"ru") || a.hours - b.hours)
+    .map(item => {
+      const label = CATEGORIES[item.type].label;
+      const hours = item.hours + " ч";
+      const title = item.title + " (" + (item.type === "ДОП" ? "сертиф. " : "") + hours + ")";
+      const images = [...new Set([item.imageUrl, ...(item.samples || [])].map(sourceUrl).filter(Boolean))].join(" ");
+      const url = sourceUrl(item.url);
+      const text = item.description || item.title;
+      const mismatch = (item.type !== "КПК" && /удостоверени|повышения квалификации/i.test(text))
+        || (item.type !== "ППП" && /диплом|профессиональной переподготовки/i.test(text));
+      const intro = mismatch ? item.title : text;
+      const description = "<p>" + escapeHtml(intro).replace(/\r?\n/g, "<br>") + "</p>\n<p>" + label + ", " + hours +
+        ".</p>\n<p><a href='" + escapeHtml(url).replace(/'/g,"&#39;") + "'>Подробнее о программе</a></p>";
+      return ["", "Хобби и развлечения/Подарочные сертификаты/Обучение и мастер-классы",
+        label, item.title, item.sku, description, label, title, label, "Каталог/" + label, images,
+        hours, label, item.price, item.oldPrice].map(quote).join(",");
+    });
+  return [header, ...lines].join("\n");
+}
+
+module.exports = { createInsales, insalesCsv };

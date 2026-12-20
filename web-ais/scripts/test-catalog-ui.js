@@ -24,8 +24,9 @@ const css = fs.readFileSync(path.join(root, "styles.css"), "utf8");
       'const downloadBlob=(filename)=>{window.saved=filename}; window.commands=[];',
       'async function authRequest(path,opts){',
       '  if(path.includes("format=yml")) return {ok:true,xml:"<yml_catalog/>"};',
+      '  if(path.includes("format=insales")) return {ok:true,csv:"a,b",count:1};',
       '  if(opts.body) window.commands.push(JSON.parse(opts.body));',
-      '  return {online:true,shop:{create:true},vk:{create:true},report:{time:Date.now(),offers:120,',
+      '  return {online:true,links:{shop:"https://myshop-chc805.myinsales.ru/admin2/imports?category_id=35565108",vk:"https://vk.com/market-174955675"},shop:{create:true},vk:{create:true},report:{time:Date.now(),offers:120,',
       '    warnings:["https://edu-plus.ru/"+"x".repeat(90)],',
       '    shop:{total:80,counts:{update:1},rows:[{sku:"101",title:"Программа <img src=x> "+"Длинное".repeat(28),hours:300,type:"ППП",price:9000,previous:18000,action:"update"}]} }};',
       '}', price, panel, 'bindCatalogEvents();'
@@ -52,6 +53,12 @@ const css = fs.readFileSync(path.join(root, "styles.css"), "utf8");
     assert.equal(await page.evaluate(() => commands[2].action), "compare");
     await page.click('[data-catalog-action="yml"]');
     assert.equal(await page.evaluate(() => window.saved), "edu-plus-vk.xml");
+    await page.click('[data-catalog-action="insales"]');
+    assert.match(await page.evaluate(() => window.saved), /^InSales-edu-plus-.*\.csv$/);
+    assert.equal(await page.locator(".catalog-file a[target=_blank]").count(), 2);
+    await page.locator("[data-catalog-links]").evaluate(form => form.closest("details").open = true);
+    await page.click('[data-catalog-links] button');
+    assert.equal(await page.evaluate(() => commands[3].action), "links");
     assert.deepEqual(errors, []);
     console.log("OK: catalog forms, actions, YML, markup and layout (320–1440 px)");
   } finally { await browser.close(); }

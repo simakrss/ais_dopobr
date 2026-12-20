@@ -214,6 +214,17 @@ async function testService(folder) {
   assert.equal(initial.progress, null);
   await service.tick();
   assert.equal(readCount, 1);
+  assert.equal(initial.links.shop, "https://myshop-chc805.myinsales.ru/admin2/imports?category_id=35565108");
+  assert.equal(initial.links.vk, "https://vk.com/market-174955675");
+  await assert.rejects(service.request({ action:"links", links:{ shop:"https://bad.myinsales.ru.example.com/" } }), /HTTPS/);
+  const links = { shop:"https://shop.myinsales.ru/admin2/imports", vk:"https://vk.ru/market-174955675" };
+  assert.equal((await service.request({ action:"links", links })).queued, false);
+  assert.deepEqual((await service.snapshot()).links, links);
+  const file = await service.exportInsales();
+  assert.equal(readCount, 2);
+  assert.equal(file.count, 2);
+  assert.match(file.csv, /"6400.25",""/);
+  assert.deepEqual(shop.writes, []);
   assert.equal((await service.request({ action: "save", name: "shop", ...shopAccess, auto: false, create: true })).queued, true);
   await service.tick();
   assert.deepEqual(shop.writes, []);

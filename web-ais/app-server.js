@@ -21723,14 +21723,16 @@ async function handleCatalogSync(req, res, authUser, requestUrl) {
   if (isDatabaseDemoModeEnabled()) return sendDatabaseDemoModeReadOnly(res);
   try {
     if (req.method === "GET") {
-      const result = requestUrl.searchParams.get("format") === "yml" ? await catalogSync.exportFile() : await catalogSync.snapshot();
+      const format = requestUrl.searchParams.get("format");
+      const result = format === "insales" ? await catalogSync.exportInsales()
+        : format === "yml" ? await catalogSync.exportFile() : await catalogSync.snapshot();
       return sendJson(res, 200, result);
     }
     if (req.method !== "POST") return sendError(res, 405, "Метод не поддерживается.");
     if (req.headers["x-requested-with"] !== "AIS-Web") return sendError(res, 403, "Откройте настройки через АИС.");
     const body = await readJsonBody(req, 16384);
     const result = await catalogSync.request(body);
-    const action = { save: "Настроено подключение", disconnect: "Отключена площадка", compare: "Запрошена сверка", apply: "Запрошена синхронизация" }[body.action];
+    const action = { links: "Сохранены адреса каталогов", save: "Настроено подключение", disconnect: "Отключена площадка", compare: "Запрошена сверка", apply: "Запрошена синхронизация" }[body.action];
     await safelyAppendAuditEntry({ area: "Реклама / Сайты", action,
       details: body.name === "shop" ? "shop-edu.ru" : body.name === "vk" ? "ВК · zifra_plus" : "Зеркала edu-plus.ru"
     }, authUser, req);

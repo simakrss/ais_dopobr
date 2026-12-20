@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.713",
-    releasedAt: "2026-12-19"
+    version: "1.7.714",
+    releasedAt: "2026-12-20"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.714",
+      releasedAt: "2026-12-20",
+      changes: ["В разделе «Реклама → Сайты» добавлены выгрузка CSV для InSales с актуальными данными edu-plus.ru, кнопки открытия каталогов InSales и ВК и настройка их адресов."]
+    },
     {
       version: "1.7.713",
       releasedAt: "2026-12-19",
@@ -18780,7 +18785,7 @@ MAX - https://bizvmax.ru/zifra_plus
     `;
   }
 
-  const catalogUi = { data: null, busy: false, error: "", timer: 0, loaded: 0 };
+  const catalogUi = { notice: "", data: null, busy: false, error: "", timer: 0, loaded: 0 };
 
   function catalogReport(result) {
     if (!result) return "";
@@ -18831,8 +18836,12 @@ MAX - https://bizvmax.ru/zifra_plus
           </div>
         </form>
       </details>
-      ${!shop ? `<div class="catalog-file"><button type="button" class="ghost-button" data-catalog-action="yml" ${!data.report?.offers || catalogUi.busy ? "disabled" : ""}>Скачать YML для ВК</button>
-        <small>В группе откройте «Товары → Импорт товаров». Перед загрузкой проверьте артикулы и возможные дубли. Это разовая выгрузка.</small></div>` : ""}
+      <div class="catalog-file">
+        <a class="ghost-button" href="${escapeAttr(data.links?.[name] || "")}" target="_blank" rel="noopener noreferrer">Открыть каталог ${shop ? "InSales" : "ВК"} ↗</a>
+        ${shop ? `<button type="button" class="ghost-button" data-catalog-action="insales" ${catalogUi.busy ? "disabled" : ""}>Скачать CSV для InSales</button>
+        <small>Цены и описания КПК, ППП и ДОП загружаются с edu-plus.ru при скачивании. При импорте сопоставляйте варианты по артикулу.</small>` : `<button type="button" class="ghost-button" data-catalog-action="yml" ${!data.report?.offers || catalogUi.busy ? "disabled" : ""}>Скачать YML для ВК</button>
+        <small>В группе откройте «Товары → Импорт товаров». Перед загрузкой проверьте артикулы и возможные дубли. Это разовая выгрузка.</small>`}
+      </div>
     </article>`;
   }
 
@@ -18859,6 +18868,15 @@ MAX - https://bizvmax.ru/zifra_plus
         running || busy ? `<div class="catalog-busy" role="status"><span class="auth-spinner" aria-hidden="true"></span>${stage || (running ? "В очереди на SERVER" : "Загрузка…")}${progress?.total ? " · " + progress.step + " из " + progress.total : ""}</div>` : ""}
       ${report?.offers ? `<div class="catalog-meta"><strong>Предложений на edu-plus.ru — ${report.offers}</strong>
         <span>Сверка ${time(report.time)}</span>${data.next ? `<span>Следующий запуск ${time(data.next)}</span>` : '<span>Автообновление выключено</span>'}</div>` : ""}
+      ${catalogUi.notice ? `<div class="advertising-inline-message is-success" role="status">${escapeHtml(catalogUi.notice)}</div>` : ""}
+      ${data?.links ? `<details class="catalog-credentials">
+        <summary>Настройки адресов каталогов</summary>
+        <form class="form-grid" data-catalog-links>
+          <label class="field"><span>Каталог InSales</span><input type="url" name="shop" maxlength="1024" value="${escapeAttr(data.links.shop)}"></label>
+          <label class="field"><span>Каталог ВК</span><input type="url" name="vk" maxlength="1024" value="${escapeAttr(data.links.vk)}"></label>
+          <small>Адреса общие для всех администраторов. Чтобы восстановить исходный адрес, очистите поле и сохраните. Эти ссылки влияют только на кнопки открытия каталогов.</small>
+          <div class="advertising-heading-actions"><button type="submit" class="primary-button" ${busy ? "disabled" : ""}>Сохранить адреса</button></div>
+        </form></details>` : ""}
       ${data ? `<div class="catalog-mirrors">${catalogMirror("shop", data, disabled)}${catalogMirror("vk", data, disabled)}</div>` : ""}
       ${report?.warnings?.length ? `<details class="advertising-sites-details"><summary>Проверить на edu-plus.ru (${report.warnings.length})</summary>
         <ul class="advertising-sites-warnings">${report.warnings.map(w => `<li>${escapeHtml(w)}</li>`).join("")}</ul></details>` : ""}`;
@@ -18869,15 +18887,23 @@ MAX - https://bizvmax.ru/zifra_plus
     clearTimeout(catalogUi.timer);
     catalogUi.busy = true;
     catalogUi.error = "";
+    catalogUi.notice = "";
     paintCatalog();
     try {
-      const result = await authRequest("/api/advertising/catalog" + (file ? "?format=yml" : ""),
+      const result = await authRequest("/api/advertising/catalog" + (file ? "?format=" + file : ""),
         body ? { method: "POST", body: JSON.stringify(body) } : {});
-      if (file) {
+      if (file === "insales") {
+        if (!result.csv) throw new Error("CSV не сформирован.");
+        const date = new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Moscow" });
+        downloadBlob("InSales-edu-plus-" + date + ".csv", new Blob([result.csv], { type: "text/csv;charset=utf-8" }));
+        catalogUi.notice = "Выгружено вариантов — " + result.count + "." +
+          (result.skipped?.length ? " Проверьте пропущенные артикулы " + result.skipped.join(", ") + "." : "");
+      } else if (file === "yml") {
         if (!result.xml) throw new Error("Выгрузка не сформирована.");
         downloadBlob("edu-plus-vk.xml", new Blob([result.xml], { type: "application/xml;charset=utf-8" }));
       } else {
         catalogUi.data = result;
+        if (body?.action === "links") catalogUi.notice = "Адреса каталогов сохранены.";
         catalogUi.loaded = Date.now();
       }
     } catch (error) {
@@ -18903,6 +18929,11 @@ MAX - https://bizvmax.ru/zifra_plus
     const root = document.querySelector("[data-catalog-sync]");
     if (!root || !isAdminUser()) return;
     root.addEventListener("submit", event => {
+      if (event.target.matches("[data-catalog-links]")) {
+        event.preventDefault();
+        loadCatalog({ action: "links", links: Object.fromEntries(new FormData(event.target)) });
+        return;
+      }
       const form = event.target.closest("[data-catalog-form]");
       if (!form) return;
       event.preventDefault();
@@ -18917,7 +18948,8 @@ MAX - https://bizvmax.ru/zifra_plus
       const { catalogAction: action, name } = button.dataset;
       if (action === "apply" && !window.confirm("Сверить подключённые площадки с edu-plus.ru, обновить цены и создать товары там, где это разрешено?")) return;
       if (action === "disconnect" && !window.confirm("Остановить синхронизацию этой площадки и удалить её ключ из АИС?")) return;
-      if (action === "reload" || action === "yml") loadCatalog(null, action === "yml");
+      if (action === "reload") loadCatalog();
+      else if (action === "yml" || action === "insales") loadCatalog(null, action);
       else loadCatalog({ action, name });
     });
     if (!catalogUi.busy && !catalogUi.error && (Date.now() - catalogUi.loaded > 60000 || catalogUi.data?.queued || catalogUi.data?.progress)) {

@@ -4,7 +4,7 @@ const fs = require("node:fs/promises");
 const crypto = require("node:crypto");
 const path = require("node:path");
 const { promisify } = require("node:util");
-const { createInsales } = require("./catalog-insales");
+const { createInsales, insalesCsv } = require("./catalog-insales");
 const { createVk, publicVkSample } = require("./catalog-vk");
 
 const mirrors = ["shop", "vk"];
@@ -181,8 +181,33 @@ function unprotect(key, name, value) {
   } catch { fail("Не удалось открыть ключ подключения. Подключите площадку заново."); }
 }
 
+const defaultLinks = {
+  shop: "https://myshop-chc805.myinsales.ru/admin2/imports?category_id=35565108",
+  vk: "https://vk.com/market-174955675"
+};
+
+function catalogLinks(values = {}) {
+  const links = {};
+  for (const name of mirrors) {
+    const value = String(values[name] || "").trim() || defaultLinks[name];
+    let url;
+    try { url = new URL(value); } catch { fail("Проверьте адрес каталога."); }
+    const valid = name === "shop" ? /^[a-z0-9-]+\.myinsales\.ru$/.test(url.hostname)
+      : ["vk.ru","vk.com","www.vk.com","www.vk.ru"].includes(url.hostname);
+    if (!valid || url.protocol !== "https:" || url.port || url.username || url.password || value.length > 1024) {
+      fail("Укажите HTTPS-ссылку на кабинет myinsales.ru или каталог ВК.");
+    }
+    links[name] = url.href;
+  }
+  return links;
+}
+
 function configure(state, body, pub) {
   const { action, name } = body;
+  if (action === "links") {
+    state.links = catalogLinks(body.links || {});
+    return;
+  }
   if (state.command) fail("Дождитесь выполнения предыдущей операции.");
   if (action === "compare") {
     state.command = "compare";
@@ -281,7 +306,7 @@ function createService({ getPool, source, folder, blocked, adapters = { shop: cr
   async function snapshot() {
     const [[row]] = await (await database()).query("SELECT config,pulse,progress,report FROM ais_catalog_sync WHERE id=1");
     const config = JSON.parse(row.config);
-    const status = { ok: true, online: Date.now() - Number(row.pulse) < 120000, queued: Boolean(config.command),
+    const status = { ok: true, links: catalogLinks(config.links), online: Date.now() - Number(row.pulse) < 120000, queued: Boolean(config.command),
       progress: row.progress ? JSON.parse(row.progress) : null, report: row.report ? JSON.parse(row.report) : null,
       next: mirrors.some(name => config[name]?.auto) ? config.next || 0 : 0 };
     for (const name of mirrors) {
@@ -292,11 +317,23 @@ function createService({ getPool, source, folder, blocked, adapters = { shop: cr
   }
   async function request(body) {
     await exclusive(async (conn, state, row) => {
-      if (!row.pub || Date.now() - Number(row.pulse) > 120000) fail("Нет связи с SERVER. Проверьте запуск локальной АИС на нём.");
+      if (body.action !== "links" && (!row.pub || Date.now() - Number(row.pulse) > 120000)) fail("Нет связи с SERVER. Проверьте запуск локальной АИС на нём.");
       configure(state, body, row.pub);
       await conn.query("UPDATE ais_catalog_sync SET config=? WHERE id=1", [JSON.stringify(state)]);
     });
     return snapshot();
+  }
+  async function exportInsales() {
+    // Always read the current WordPress offers. No API credentials or write operations.
+    const { items } = await source();
+    const targets = await adapters.shop({}).list();
+    const plan = compareCatalog("shop", items, targets);
+    const accepted = new Set(plan.filter(row => row.action !== "skip").map(row => row.sku));
+    const courses = items.filter(item => ["КПК","ППП","ДОП"].includes(item.type));
+    const selected = courses.filter(item => accepted.has(item.sku) ||
+      (item.price === 0 && !targets.some(row => row.sku === item.sku || !row.sku && titleMatches(row.title, item.title) && row.type === item.type)));
+    return { ok: true, csv: insalesCsv(selected), count: selected.length,
+      skipped: courses.filter(item => !selected.includes(item)).map(item => item.sku) };
   }
   async function exportFile() {
     const [[row]] = await (await database()).query("SELECT report,offers FROM ais_catalog_sync WHERE id=1");
@@ -346,6 +383,6 @@ function createService({ getPool, source, folder, blocked, adapters = { shop: cr
     timer.unref();
     poll();
   }
-  return { snapshot, request, exportFile, tick, start, busy: () => active };
+  return { snapshot, request, exportFile, exportInsales, tick, start, busy: () => active };
 }
 module.exports = { createService, compareCatalog, syncMirror, configure, runPass, workerKeys, vkFile };

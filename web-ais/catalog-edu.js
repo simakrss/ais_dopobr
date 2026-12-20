@@ -7,14 +7,14 @@ const catalogSql = `
          m.meta_key AS field, m.meta_value AS value, file.meta_value AS imageFile
     FROM wp_posts p
     JOIN wp_postmeta m ON m.post_id = p.ID
-    LEFT JOIN wp_posts img ON m.meta_key = '_thumbnail_id' AND img.ID = CAST(m.meta_value AS UNSIGNED)
+    LEFT JOIN wp_posts img ON m.meta_key IN ('_thumbnail_id','izobrazhenie_vydavaemogo_dokumenta','izobrazhenie_vydavaemogo_dokumenta_2') AND img.ID = CAST(m.meta_value AS UNSIGNED)
                           AND img.post_type = 'attachment' AND img.post_status = 'inherit'
     LEFT JOIN wp_postmeta file ON file.post_id = img.ID AND file.meta_key = '_wp_attached_file'
    WHERE p.post_type IN ('courses-pk', 'courses-pp', 'other-course')
      AND p.post_status = 'publish' AND p.post_password = ''
-     AND (m.meta_key IN ('_thumbnail_id', '_ais_hidden_landing_offers', 'blok_ceny',
+     AND (m.meta_key IN ('_thumbnail_id', 'izobrazhenie_vydavaemogo_dokumenta', 'izobrazhenie_vydavaemogo_dokumenta_2', '_ais_hidden_landing_offers', 'blok_ceny',
                          'opisanie_o_programme', 'opisanie_dokumenta', 'data_starta')
-          OR m.meta_key REGEXP '^blok_ceny_[0-9]+_(kolichestvo_chasov|stoimost_kursa|ssylka_na_registraciyu|primechanie_ceny)$')
+          OR m.meta_key REGEXP '^blok_ceny_[0-9]+_(kolichestvo_chasov|staraya_cena|stoimost_kursa|ssylka_na_registraciyu|primechanie_ceny)$')
    ORDER BY p.ID, m.meta_id`;
 
 const pages = {
@@ -111,6 +111,9 @@ async function readEduCatalog({ pool, programs = [] } = {}) {
     if (Object.hasOwn(page.fields, row.field)) page.ambiguous = true;
     page.fields[row.field] = row.value;
     if (row.field === "_thumbnail_id") page.image = imageUrl(row.imageFile);
+    if (row.field.startsWith("izobrazhenie_vydavaemogo_dokumenta") && row.imageFile) {
+      (page.samples ||= []).unshift(imageUrl(row.imageFile));
+    }
   }
 
   const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Moscow" }).format(new Date());
@@ -150,7 +153,10 @@ async function readEduCatalog({ pool, programs = [] } = {}) {
         continue;
       }
       const type = offerType(page, sku, plainText(field("primechanie_ceny")), programs);
-      const item = { sku, title, hours, type, price, url, imageUrl: page.image || "", description };
+      const old = String(field("staraya_cena") ?? "").trim().replace(",", ".");
+      const oldPrice = /^\d+(?:\.\d{1,2})?$/.test(old) && Number(old) > price ? Number(old) : null;
+      const item = { sku, title, hours, type, price, oldPrice, url, imageUrl: page.image || "", description,
+        samples: page.samples || [] };
       const reason = type === "ПРО" && webinarRestriction(fields, today);
       if (reason) item.createBlockedReason = reason;
       bySku.set(sku, item);
