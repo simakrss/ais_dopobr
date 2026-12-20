@@ -250,23 +250,22 @@ async function testService(folder) {
   const cert = course("4530", { ...common, price: 3000, type: "ДОП" });
   const training = course("4528", { ...common, price: 5000, type: "КПК" });
   const target = { ...cert, type: "КПК", productId: "123", rootType: "КПК" };
-  const exportRows = (targets, repair = false) => createService({
-    source: async () => ({ items: [cert, training] }),
+  const exportRows = (targets, items = [cert, training]) => createService({
+    source: async () => ({ items }),
     adapters: { shop: () => ({ list: async () => targets }) }
-  }).exportInsales(repair);
+  }).exportInsales();
   const initial = await exportRows([target]);
-  const fix = await exportRows([target], true);
-  assert.equal(fix.count, 2);
-  assert.equal(fix.csv.split("\n").length, 3);
-  assert(!fix.csv.includes("Изображения"));
-  assert.match(fix.csv.split("\n")[1], /"4530","72 ч","Прочие курсы \(сертификат\)","3000"/);
-  assert.match(fix.csv.split("\n")[2], /"4528","72 ч","Повышение квалификации","5000"/);
-  const partial = await exportRows([{ ...target, type: "ДОП" }], true);
-  assert.equal(partial.csv, fix.csv);
-  const reverse = await exportRows([{ ...target, ...training }], true);
-  assert.match(reverse.csv.split("\n")[1], /"4528"/);
-  assert.equal((await exportRows([target, target], true)).count, 0);
-  assert.equal((await exportRows([{ ...target, type: "ДОП" }, { ...target, ...training }], true)).count, 0);
+  const full = await exportRows([target], [training, ...offers, cert]);
+  assert.equal(full.count, 4);
+  assert.equal(full.csv.split("\n")[0].split(",").length, 15);
+  for (const sku of ["4530","4528","11","12"]) assert.equal(full.csv.split('","' + sku + '","').length, 2);
+  assert(full.csv.indexOf('"4530"') < full.csv.indexOf('"4528"'));
+  const reverse = await exportRows([{ ...target, ...training }]);
+  assert(reverse.csv.indexOf('"4528"') < reverse.csv.indexOf('"4530"'));
+  const second = { ...cert, sku: "999", price: 0 };
+  await assert.rejects(exportRows([{ ...target, type: "ДОП", rootType: "ДОП" }], [cert, second]), /совпали свойства/);
+  const modes = await exportRows([{ ...target, type: "ДОП", rootType: "ДОП" }], [cert, { ...second, inPerson: true }]);
+  assert.match(modes.csv, /72 ч \/ очно/);
   assert.equal(initial.count, 2);
   assert.deepEqual(initial.corrections, ["4530"]);
   assert.equal(initial.csv.match(/"Повышение квалификации","Основы проектного управления","45/g).length, 2);

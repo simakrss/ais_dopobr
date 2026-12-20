@@ -152,11 +152,12 @@ async function readEduCatalog({ pool, programs = [] } = {}) {
         bySku.set(sku, null);
         continue;
       }
-      const type = offerType(page, sku, plainText(field("primechanie_ceny")), programs);
+      const note = plainText(field("primechanie_ceny"));
+      const type = offerType(page, sku, note, programs);
       const old = String(field("staraya_cena") ?? "").trim().replace(",", ".");
       const oldPrice = /^\d+(?:\.\d{1,2})?$/.test(old) && Number(old) > price ? Number(old) : null;
       const item = { sku, title, hours, type, price, oldPrice, url, imageUrl: page.image || "", description,
-        samples: page.samples || [] };
+        inPerson: /(?:^|\s)очное обучение(?:\s|$)/i.test(note), samples: page.samples || [] };
       const reason = type === "ПРО" && webinarRestriction(fields, today);
       if (reason) item.createBlockedReason = reason;
       bySku.set(sku, item);
