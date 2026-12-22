@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.720",
+    version: "1.7.721",
     releasedAt: "2026-12-22"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.721",
+      releasedAt: "2026-12-22",
+      changes: ["На вкладке «Приказы, СДО» кнопка «Сгенерировать» сразу обновляет пароль в сообщении о доступе к порталу обучения."]
+    },
     {
       version: "1.7.720",
       releasedAt: "2026-12-22",
@@ -42959,6 +42964,9 @@ MAX - https://bizvmax.ru/zifra_plus
       return;
     }
     if (passwordInput.value && !confirm("Пароль уже заполнен. Заменить его новым шестизначным паролем?")) return;
+    // Credential input handlers can rebuild the entire message during dispatch.
+    const previousMessage = form.elements.portalAccessMessage?.value || "";
+    const previousPassword = passwordInput.value;
     passwordInput.value = createPortalPassword();
     if (needsLogin) {
       loginInput.value = generatedLogin;
@@ -42967,14 +42975,46 @@ MAX - https://bizvmax.ru/zifra_plus
     }
     passwordInput.dispatchEvent(new Event("input", { bubbles: true }));
     passwordInput.dispatchEvent(new Event("change", { bubbles: true }));
+    const messageDraft = syncGeneratedPortalPassword(form, previousMessage, previousPassword, generatedLogin);
     state.modal.draft = {
       ...(state.modal.draft || {}),
+      ...messageDraft,
       login: loginInput.value,
       password: passwordInput.value
     };
     state.modal.hasDraftChanges = true;
     passwordInput.focus({ preventScroll: true });
     passwordInput.select();
+  }
+
+  function syncGeneratedPortalPassword(form, previousMessage, previousPassword, generatedLogin) {
+    if (form.dataset.config === "contracts") {
+      syncContractPortalCredentials(form, { regenerate: true });
+      return { portalCredentials: form.elements.portalCredentials.value };
+    }
+    const generated = getGeneratedPortalAccessMessage(form);
+    const password = form.elements.password.value;
+    const customized = previousMessage.trim() && previousMessage !== form.cardGeneratedFormulaValues?.portalAccessMessage;
+    let message = customized ? previousMessage : generated;
+    if (customized || !generated.includes(password)) {
+      const label = /((?:^|[ \t])(?:пароль|password)[ \t]*[:=–—-][ \t]*)(.*)$/gimu;
+      message = message.replace(label, (_, prefix, line) => {
+        const suffix = line.slice(previousPassword.length);
+        if (previousPassword && line.startsWith(previousPassword) && /^(?:$|[\s,.;)])/u.test(suffix)) {
+          return prefix + password + suffix;
+        }
+        return prefix + line.replace(/^\S*/u, password);
+      });
+    }
+    if (customized && generatedLogin) {
+      const loginLine = /^([ \t]*(?:логин|login)[ \t]*[:=][ \t]*).*$/imu;
+      message = loginLine.test(message)
+        ? message.replace(loginLine, (_, prefix) => prefix + generatedLogin)
+        : "Логин: " + generatedLogin + "\n" + message;
+    }
+    if (!message.includes(password)) message = [message, "Пароль: " + password].filter(Boolean).join("\n");
+    setOrdersSdoFieldValue(form, "portalAccessMessage", message);
+    return { portalAccessMessage: message === generated ? "" : message };
   }
 
   function updatePortalAccessMessage() {
