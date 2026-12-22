@@ -268,9 +268,14 @@ const proAutofillFields = Object.fromEntries([
   "portalAccessMessage"
 ].map((name) => [name, { value: name === "contractDate" ? "2026-08-26" : "", focus() {} }]));
 const proAutofillForm = {
-  dataset: { id: "pro-student" },
-  elements: proAutofillFields
+  dataset: { id: "pro-student", config: "students" },
+  elements: proAutofillFields,
+  querySelector(selector) {
+    return this.elements[selector.match(/name='([^']+)'/u)[1]];
+  }
 };
+const writtenFields = [];
+let passwordCount = 0;
 let proTrainingOptions = null;
 let confirmationText = "";
 const proAutofillContext = {
@@ -299,19 +304,22 @@ const proAutofillContext = {
   getBaseTrainingHoursPerWeek: () => 40,
   getGeneratedNumberFromDataFormula: (key) => ({ value: key }),
   getStudentGroupNumber: () => "ПРО-26",
-  getPortalCredentialsForAutofill: () => ({ login: "student", password: "secret" }),
-  getGeneratedPortalAccessMessage: () => "Доступ",
+  createPortalPassword: () => "test-" + ++passwordCount,
+  generateStudentCommunicationMessages: ({ login, password }) => ({ portalAccessMessage: login + "/" + password }),
   setOrdersSdoFieldValue(form, fieldName, value) {
+    writtenFields.push(fieldName);
     form.elements[fieldName].value = value;
   },
   collectStudentFormDraft: () => Object.fromEntries(
     Object.entries(proAutofillFields).map(([name, input]) => [name, input.value])
   ),
-  state: { modal: { draft: null, hasDraftChanges: false } }
+  state: { data: { collections: { students: [] } }, modal: { draft: { email: "Student@example.test" }, hasDraftChanges: false } }
 };
 vm.createContext(proAutofillContext);
 vm.runInContext(
-  `${fullAutofillSource}
+  `${extractBetween("  function getPortalLoginFromForm", "  function createPortalPassword")}
+   ${extractBetween("  function getPortalCredentialsForAutofill", "  function generatePortalPassword")}
+   ${fullAutofillSource}
    this.autoFillOrdersSdo = autoFillOrdersSdo;`,
   proAutofillContext
 );
@@ -323,4 +331,42 @@ assert.equal(proTrainingOptions.programType, "ПРО");
 assert.equal(proTrainingOptions.sameDayForPro, true);
 assert.match(confirmationText, /дата окончания и дата отчисления будут равны дате начала обучения/u);
 
-console.log("Training end date tests passed.");
+function checkAccess(login, password, writes) {
+  const draft = proAutofillContext.state.modal.draft;
+  assert.equal(draft.login, login);
+  assert.equal(draft.password, password);
+  assert.equal(draft.portalAccessMessage, login + "/" + password);
+  assert.deepEqual(writtenFields.filter(key => ["login", "password"].includes(key)), writes);
+  assert.ok(writtenFields.includes("contractNo"));
+  writtenFields.length = 0;
+}
+
+checkAccess("student", "test-1", ["login", "password"]);
+// Повторное нажатие без почты не меняет ни одно заполненное поле.
+proAutofillContext.autoFillOrdersSdo();
+checkAccess("student", "test-1", []);
+proAutofillFields.login.value = "Custom.Login";
+proAutofillFields.password.value = " 00x ";
+proAutofillContext.autoFillOrdersSdo();
+checkAccess("Custom.Login", " 00x ", []);
+assert.equal(passwordCount, 1);
+
+proAutofillFields.password.value = "";
+proAutofillContext.autoFillOrdersSdo();
+checkAccess("Custom.Login", "test-2", ["password"]);
+
+proAutofillFields.login.value = "";
+proAutofillContext.state.modal.draft.email = "NewLogin@example.test";
+proAutofillContext.autoFillOrdersSdo();
+checkAccess("newlogin", "test-2", ["login"]);
+assert.equal(passwordCount, 2);
+
+proAutofillFields.login.value = "";
+let warning = "";
+proAutofillContext.alert = message => { warning = message; };
+proAutofillContext.autoFillOrdersSdo();
+assert.match(warning, /адрес электронной почты/u);
+assert.deepEqual(writtenFields, []);
+assert.equal(passwordCount, 2);
+
+console.log("Training end date and SDO autofill tests passed.");

@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.718",
-    releasedAt: "2026-12-20"
+    version: "1.7.719",
+    releasedAt: "2026-12-22"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.719",
+      releasedAt: "2026-12-22",
+      changes: ["На вкладке «Приказы, СДО» кнопка «Авто» сохраняет введённые логин и пароль и заполняет только пустые поля доступа."]
+    },
     {
       version: "1.7.718",
       releasedAt: "2026-12-20",
@@ -40923,8 +40928,9 @@ MAX - https://bizvmax.ru/zifra_plus
     const confirmed = confirm(
       `Использовать ${parsedContractDate ? "дату договора" : "текущую дату"} ${baseDateLabel} `
       + "для даты договора, начала обучения и зачисления, "
-      + "автоматически сформировать дату окончания, номер договора, номер приказа, номер группы, "
-      + `а также данные СДО: логин, пароль и сообщение о доступе?${proDateNotice}`
+      + "автоматически сформировать дату окончания, номер договора, номер приказа, номер группы "
+      + "и сообщение о доступе к СДО? "
+      + `Логин и пароль будут заполнены только в пустых полях.${proDateNotice}`
     );
     if (!confirmed) return;
 
@@ -40952,8 +40958,9 @@ MAX - https://bizvmax.ru/zifra_plus
     setOrdersSdoFieldValue(context.form, "contractNo", contract.value);
     setOrdersSdoFieldValue(context.form, "enrollmentOrderNo", enrollmentOrder.value);
     setOrdersSdoFieldValue(context.form, "group", group);
-    setOrdersSdoFieldValue(context.form, "login", portalCredentials.login);
-    setOrdersSdoFieldValue(context.form, "password", portalCredentials.password);
+    for (const [field, value] of Object.entries(portalCredentials)) {
+      setOrdersSdoFieldValue(context.form, field, value);
+    }
     setOrdersSdoFieldValue(context.form, "portalAccessMessage", getGeneratedPortalAccessMessage(context.form));
 
     state.modal.draft = collectStudentFormDraft();
@@ -42906,13 +42913,17 @@ MAX - https://bizvmax.ru/zifra_plus
   }
 
   function getPortalCredentialsForAutofill(form) {
-    const login = getPortalLoginFromForm(form);
-    if (!login) {
-      alert("Заполните корректный адрес электронной почты слушателя. Логин СДО формируется из части адреса до символа @.");
-      form?.querySelector("[name='email']")?.focus({ preventScroll: true });
-      return null;
+    const missing = {};
+    if (!form.elements.login.value.trim()) {
+      missing.login = getPortalLoginFromForm(form);
+      if (!missing.login) {
+        alert("Заполните корректный адрес электронной почты слушателя. Логин СДО формируется из части адреса до символа @.");
+        form.querySelector("[name='email']")?.focus({ preventScroll: true });
+        return null;
+      }
     }
-    return { login, password: createPortalPassword() };
+    if (!form.elements.password.value) missing.password = createPortalPassword();
+    return missing;
   }
 
   function getGeneratedPortalAccessMessage(form) {
