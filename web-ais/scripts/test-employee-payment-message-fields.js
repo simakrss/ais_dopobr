@@ -18,6 +18,7 @@ function constant(name) {
 const state = { data: { dictionaries: {} }, communicationTemplateFieldsCollapsed: {} };
 const context = {
   state, window: {}, unique: values => [...new Set(values)],
+  orderedCommunicationMessages: () => [{ index: 0, message: { key: "message1" } }],
   DEFAULT_REPRESENTATIVE_NAME: "Тестовый представитель", DEFAULT_CONTACT_EMAIL: "test@example.invalid",
   isChecked: value => value === "Да",
   escapeHtml: value => String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;")

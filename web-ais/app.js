@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.721",
+    version: "1.7.722",
     releasedAt: "2026-12-22"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.722",
+      releasedAt: "2026-12-22",
+      changes: ["При ручном изменении логина или пароля СДО соответствующее значение сразу обновляется в сообщении о доступе. Остальные правки текста сохраняются."]
+    },
     {
       version: "1.7.721",
       releasedAt: "2026-12-22",
@@ -42964,76 +42969,83 @@ MAX - https://bizvmax.ru/zifra_plus
       return;
     }
     if (passwordInput.value && !confirm("Пароль уже заполнен. Заменить его новым шестизначным паролем?")) return;
-    // Credential input handlers can rebuild the entire message during dispatch.
-    const previousMessage = form.elements.portalAccessMessage?.value || "";
-    const previousPassword = passwordInput.value;
+    const previous = { password: passwordInput.value };
+    if (needsLogin || form.dataset.config === "contracts") previous.login = loginInput.value;
     passwordInput.value = createPortalPassword();
+    if (needsLogin) loginInput.value = generatedLogin;
+    updatePortalAccessMessage(form, previous);
     if (needsLogin) {
-      loginInput.value = generatedLogin;
       loginInput.dispatchEvent(new Event("input", { bubbles: true }));
       loginInput.dispatchEvent(new Event("change", { bubbles: true }));
     }
     passwordInput.dispatchEvent(new Event("input", { bubbles: true }));
     passwordInput.dispatchEvent(new Event("change", { bubbles: true }));
-    const messageDraft = syncGeneratedPortalPassword(form, previousMessage, previousPassword, generatedLogin);
-    state.modal.draft = {
-      ...(state.modal.draft || {}),
-      ...messageDraft,
-      login: loginInput.value,
-      password: passwordInput.value
-    };
-    state.modal.hasDraftChanges = true;
     passwordInput.focus({ preventScroll: true });
     passwordInput.select();
   }
 
-  function syncGeneratedPortalPassword(form, previousMessage, previousPassword, generatedLogin) {
-    if (form.dataset.config === "contracts") {
-      syncContractPortalCredentials(form, { regenerate: true });
-      return { portalCredentials: form.elements.portalCredentials.value };
+  function replacePortalCredential(message, field, previous, value) {
+    const login = field === "login";
+    const label = login
+      ? /(^[ \t]*(?:ваш[ \t]+)?(?:логин|login)[ \t]*[:=–—-][ \t]?|[ \t](?:логин|login)[ \t]*[:=][ \t]?)([^\r\n]*)/gimu
+      : /(^[ \t]*(?:ваш[ \t]+)?(?:пароль|password)[ \t]*[:=–—-][ \t]?|[ \t](?:пароль|password)[ \t]*[:=][ \t]?)([^\r\n]*)/gimu;
+    let found = false;
+    const updated = message.replace(label, (_, prefix, line) => {
+      found = true;
+      // Clearing a field must leave the following comment intact for the next keystroke.
+      if (!previous) return prefix + value + line;
+      const spacing = line.match(/^[ \t]*/u)[0];
+      const rest = line.slice(spacing.length);
+      const suffix = rest.startsWith(previous) ? rest.slice(previous.length) : rest.replace(/^\S*/u, "");
+      return prefix + spacing + value + suffix;
+    });
+    if (!found) {
+      if (!value) return message;
+      return login ? "Логин: " + value + "\n" + message : message + "\nПароль: " + value;
     }
-    const generated = getGeneratedPortalAccessMessage(form);
-    const password = form.elements.password.value;
-    const customized = previousMessage.trim() && previousMessage !== form.cardGeneratedFormulaValues?.portalAccessMessage;
-    let message = customized ? previousMessage : generated;
-    if (customized || !generated.includes(password)) {
-      const label = /((?:^|[ \t])(?:пароль|password)[ \t]*[:=–—-][ \t]*)(.*)$/gimu;
-      message = message.replace(label, (_, prefix, line) => {
-        const suffix = line.slice(previousPassword.length);
-        if (previousPassword && line.startsWith(previousPassword) && /^(?:$|[\s,.;)])/u.test(suffix)) {
-          return prefix + password + suffix;
-        }
-        return prefix + line.replace(/^\S*/u, password);
-      });
-    }
-    if (customized && generatedLogin) {
-      const loginLine = /^([ \t]*(?:логин|login)[ \t]*[:=][ \t]*).*$/imu;
-      message = loginLine.test(message)
-        ? message.replace(loginLine, (_, prefix) => prefix + generatedLogin)
-        : "Логин: " + generatedLogin + "\n" + message;
-    }
-    if (!message.includes(password)) message = [message, "Пароль: " + password].filter(Boolean).join("\n");
-    setOrdersSdoFieldValue(form, "portalAccessMessage", message);
-    return { portalAccessMessage: message === generated ? "" : message };
+    return updated;
   }
 
-  function updatePortalAccessMessage() {
-    const form = document.getElementById("recordForm");
-    const messageInput = form?.querySelector("[name='portalAccessMessage']");
-    if (!form || !messageInput || form.dataset.config !== "students") return;
-    const generated = getGeneratedPortalAccessMessage(form);
-    const values = {
-      login: String(form.querySelector("[name='login']")?.value || ""),
-      password: String(form.querySelector("[name='password']")?.value || "")
-    };
-    messageInput.value = generated;
+  function updatePortalAccessMessage(form, previous) {
+    const employee = form.dataset.config === "contracts";
+    const key = employee ? "portalCredentials" : "portalAccessMessage";
+    const output = form.elements[key];
+    if (!output) return;
+    const current = output.value;
+    const generated = employee ? getCardGeneratedFormulaValues(form)[key] : getGeneratedPortalAccessMessage(form);
+    const customized = current.trim() && current !== form.cardGeneratedFormulaValues?.[key] && current !== generated;
+    let message = customized ? current : generated;
+    for (const [field, oldValue] of Object.entries(previous)) {
+      const input = form.elements[field];
+      input.portalSyncedValue = input.value;
+      if (customized || (generated && !generated.includes(input.value))) {
+        message = replacePortalCredential(message, field, oldValue, input.value);
+      }
+    }
+    if (current !== message) setOrdersSdoFieldValue(form, key, message);
     state.modal.draft = {
       ...(state.modal.draft || {}),
-      login: values.login,
-      password: values.password,
-      portalAccessMessage: ""
+      login: form.elements.login.value,
+      password: form.elements.password.value,
+      [key]: !employee && message === generated ? "" : message
     };
     state.modal.hasDraftChanges = true;
+  }
+
+  function bindPortalCredentialInputs(form) {
+    if (!form || !["students", "contracts"].includes(form.dataset.config)) return;
+    for (const field of ["login", "password"]) {
+      const input = form.elements[field];
+      if (!input || input.portalSyncedValue !== undefined) continue;
+      input.portalSyncedValue = input.value;
+      const sync = () => {
+        if (input.value !== input.portalSyncedValue) {
+          updatePortalAccessMessage(form, { [field]: input.portalSyncedValue });
+        }
+      };
+      input.addEventListener("input", sync);
+      input.addEventListener("change", sync);
+    }
   }
 
   function updatePortalAccessEndDate() {
@@ -49546,11 +49558,7 @@ MAX - https://bizvmax.ru/zifra_plus
     document.querySelector("[data-action='export-employee-to-sdo']")?.addEventListener("click", exportEmployeeToSdo);
     document.querySelector("[data-action='email-portal-access']")?.addEventListener("click", emailPortalAccessMessage);
     document.querySelector("[data-action='email-employee-portal-access']")?.addEventListener("click", emailEmployeePortalAccessMessage);
-    ["login", "password"].forEach((fieldName) => {
-      const input = document.querySelector(`[name="${fieldName}"]`);
-      input?.addEventListener("input", updatePortalAccessMessage);
-      input?.addEventListener("change", updatePortalAccessMessage);
-    });
+    bindPortalCredentialInputs(document.getElementById("recordForm"));
     ["endDate", "extendedEndDate"].forEach((fieldName) => {
       const input = document.querySelector(`form[data-config="students"] [name="${fieldName}"]`);
       input?.addEventListener("input", updatePortalAccessEndDate);
@@ -49716,12 +49724,9 @@ MAX - https://bizvmax.ru/zifra_plus
       switchContractTab(panel.dataset.contractTabPanel);
       requestAnimationFrame(() => event.target.focus({ preventScroll: false }));
     }, true);
-    ["type", "login", "password"].forEach((key) => {
-      const control = contractForm?.elements?.[key];
-      const syncCredentials = () => syncContractPortalCredentials(contractForm, { regenerate: ["login", "password"].includes(control?.name) });
-      control?.addEventListener("input", syncCredentials);
-      control?.addEventListener("change", syncCredentials);
-    });
+    for (const event of ["input", "change"]) {
+      contractForm?.elements.type?.addEventListener(event, () => syncContractPortalCredentials(contractForm));
+    }
     document.querySelectorAll("[data-payment-index]").forEach((input) => {
       input.addEventListener("input", () => {
         syncPaymentRowDeleteButton(input.dataset.paymentIndex);
