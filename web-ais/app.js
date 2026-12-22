@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.719",
+    version: "1.7.720",
     releasedAt: "2026-12-22"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.720",
+      releasedAt: "2026-12-22",
+      changes: ["Кнопка «Сгенерировать» в карточках слушателей и сотрудников сохраняет введённый логин СДО. Если он уже указан, для создания нового пароля почта не требуется."]
+    },
     {
       version: "1.7.719",
       releasedAt: "2026-12-22",
@@ -42945,18 +42950,21 @@ MAX - https://bizvmax.ru/zifra_plus
     const loginInput = form?.querySelector("[name='login']");
     const passwordInput = form?.querySelector("[name='password']");
     if (!loginInput || !passwordInput) return;
-    const generatedLogin = getPortalLoginFromForm(form);
-    if (!generatedLogin) {
+    const needsLogin = !loginInput.value.trim();
+    const generatedLogin = needsLogin ? getPortalLoginFromForm(form) : "";
+    if (needsLogin && !generatedLogin) {
       const recipient = form?.dataset.config === "contracts" ? "сотрудника" : "слушателя";
       alert(`Заполните корректный адрес электронной почты ${recipient}. Логин формируется из части адреса до символа @.`);
       form?.querySelector("[name='email']")?.focus({ preventScroll: true });
       return;
     }
     if (passwordInput.value && !confirm("Пароль уже заполнен. Заменить его новым шестизначным паролем?")) return;
-    loginInput.value = generatedLogin;
     passwordInput.value = createPortalPassword();
-    loginInput.dispatchEvent(new Event("input", { bubbles: true }));
-    loginInput.dispatchEvent(new Event("change", { bubbles: true }));
+    if (needsLogin) {
+      loginInput.value = generatedLogin;
+      loginInput.dispatchEvent(new Event("input", { bubbles: true }));
+      loginInput.dispatchEvent(new Event("change", { bubbles: true }));
+    }
     passwordInput.dispatchEvent(new Event("input", { bubbles: true }));
     passwordInput.dispatchEvent(new Event("change", { bubbles: true }));
     state.modal.draft = {
