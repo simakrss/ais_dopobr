@@ -1,0 +1,117 @@
+"use strict";
+// Synthetic card, real client and Word template. Intercept document transport before any external requests.
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const { chromium } = require("playwright");
+const server = require("../app-server");
+const root = path.resolve(__dirname, "..");
+const source = fs.readFileSync(process.env.AIS_TEST_APP_SOURCE || path.join(root, "app.js"), "utf8");
+
+(async () => {
+  const browser = await chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL || undefined });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1160, height: 800 } });
+    page.setDefaultTimeout(4500);
+    const errors = [], requests = [], cancelled = [];
+    page.on("pageerror", error => errors.push(error.message));
+    page.on("dialog", async dialog => { errors.push(dialog.message()); await dialog.dismiss(); });
+    const pdf = await require("../vendor/pdf-lib.min.js").PDFDocument.create();
+    pdf.addPage().drawText("Preview");
+    const pdfBytes = Buffer.from(await pdf.save());
+    await page.route("**/*", route => {
+      const url = new URL(route.request().url());
+      if (url.pathname === "/") return route.fulfill({ contentType: "text/html", body: '<!doctype html><div id="app"></div>' });
+      if (url.pathname === "/api/contracts/student-document") {
+        requests.push(route.request().postDataJSON());
+        return route.fulfill({ contentType: "application/pdf", headers: { "X-Document-Preview-Token": "sample" }, body: pdfBytes });
+      }
+      if (url.pathname === "/api/contracts/student-document-preview/cancel") {
+        cancelled.push(route.request().postDataJSON());
+        return route.fulfill({ json: { ok: true } });
+      }
+      if (["/pdf-preview.js", "/pdfjs-core.js", "/pdfjs-worker.js"].includes(url.pathname)) {
+        return route.fulfill({ contentType: "text/javascript", path: path.join(root, url.pathname.slice(1)) });
+      }
+      if (route.request().method() === "POST") errors.push(url.pathname);
+      return route.abort();
+    });
+    await page.goto("https://fixture.test/");
+    await page.evaluate(() => {
+      window.AIS_SEED = { meta: {}, collections: { programs: [], students: [], trainingPlans: [], contracts: [] }, dictionaries: {} };
+    });
+    await page.addStyleTag({ path: path.join(root, "styles.css") });
+    await page.addScriptTag({ path: path.join(root, "document-workflow.js") });
+    await page.addScriptTag({ content: source.split("  initializeApplication().catch(")[0] + `
+      canAccessView = () => true;
+      resolveDocumentProcessingOrigin = async () => location.origin;
+      documentProcessingApiUrl = path => location.origin + path;
+      const program = { id: "p", name: "Методика (300 ч)", type: "ППП", hours: 300, qualification: "Методист", activityScope: "Образование" };
+      state.data.collections.programs = [program];
+      state.data.dictionaries.programTypes = ["ППП", "КПК", "ПРО", "ДОП"];
+      state.data.collections.trainingPlans = [
+        {id:"r1", programId:"p", discipline:"Исходный модуль", theoryHours:10, practiceHours:20, totalHours:30},
+        {id:"r2", programId:"p", discipline:"Практикум", theoryHours:20, practiceHours:250, totalHours:270}
+      ];
+      state.modal = {config:"programs", id:"p"};
+      state.programCardTab = "trainingPlan";
+      window.snapshot = () => JSON.stringify(state.data.collections);
+      document.getElementById("app").innerHTML = renderProgramModal(program);
+      bindEvents();
+    })();` });
+    assert.deepEqual(errors, []);
+    const before = await page.evaluate(() => snapshot());
+    const button = page.locator('[data-action="preview-program-education-document"]');
+    const add = page.locator('[data-action="add-program-training-plan-row"]');
+    const row = page.locator("[data-program-training-plan-row]");
+    await button.waitFor();
+    assert.ok((await button.boundingBox()).x < (await add.boundingBox()).x);
+    const preview = async () => {
+      await button.click();
+      const modal = page.locator("[data-generated-document-preview]");
+      await modal.waitFor().catch(e => { throw Error(errors.join("\n") || e.message); });
+      await modal.locator('[data-pdf-state="ready"]').waitFor();
+      assert.equal(await modal.locator('[data-action="confirm-generated-document-preview"]').isVisible(), false);
+      assert.equal(await modal.locator('[data-action="edit-generated-document-preview"]').isVisible(), false);
+      await modal.locator('[data-action="cancel-generated-document-preview"]').click();
+      await page.waitForFunction(() => !document.querySelector('[data-action="preview-program-education-document"]').disabled);
+      assert.equal(cancelled.length, requests.length);
+      assert.equal(await page.evaluate(() => snapshot()), before);
+      const request = requests.at(-1);
+      assert.equal(request.previewOnly, true);
+      assert.equal(request.saveToYandexDisk, false);
+      assert.equal(request.autoSaveLocal, false);
+      assert.equal(request.documentKind, "education");
+      return request;
+    };
+    await row.first().locator('[data-plan-field="discipline"]').fill("Новая дисциплина");
+    await row.first().locator('[data-plan-field="practiceHours"]').fill("25");
+    await row.first().locator('[data-action="move-program-training-plan-row"][data-direction="1"]').click();
+    const request = await preview();
+    const plan = "Практикум\t270\tЗачтено\nНовая дисциплина\t35\tЗачтено";
+    assert.equal(request.sourceValues.УчебныйПлан, plan);
+    assert.equal(request.fieldValues.УчебныйПлан, plan);
+    assert.match(request.templatePath, /Диплом/);
+    const bytes = fs.readFileSync(path.join(root, request.templatePath));
+    const values = request.useCustomDocumentProperties
+      ? server.applyCustomDocumentPropertyFormulas(bytes, request.fieldValues, request.sourceValues) : request.fieldValues;
+    const doc = server.fillDocxMarkers(bytes, values);
+    const xml = server.readDocxZipEntries(doc).find(entry => entry.name === "word/document.xml").content.toString();
+    assert.match(xml, /Практикум[\s\S]+Новая дисциплина/);
+    assert.doesNotMatch(xml, /Исходный модуль/);
+    await page.setViewportSize({ width: 390, height: 800 });
+    for (const control of [button, add]) {
+      const box = await control.boundingBox();
+      assert.ok(box.x >= 0 && box.x + box.width <= 390, JSON.stringify(box));
+    }
+    await page.evaluate(() => {
+      document.querySelectorAll("[data-program-training-plan-row]").forEach(node => node.remove());
+      document.querySelector('#recordForm [name="type"]').value = "КПК";
+    });
+    const empty = await preview();
+    assert.equal(empty.sourceValues.УчебныйПлан, "");
+    assert.match(empty.templatePath, /Удостоверение/);
+    assert.deepEqual(errors, []);
+    console.log("Program preview, draft order, hours, DOCX, empty plan, narrow screen, cleanup and no writes OK");
+  } finally { await browser.close(); }
+})().catch(error => { console.error(error); process.exitCode = 1; });

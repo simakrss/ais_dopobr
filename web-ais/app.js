@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.722",
-    releasedAt: "2026-12-22"
+    version: "1.7.723",
+    releasedAt: "2026-12-23"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.723",
+      releasedAt: "2026-12-23",
+      changes: ["На вкладке «Учебный план» карточки программы можно посмотреть образец документа об образовании с учётом несохранённых правок плана."]
+    },
     {
       version: "1.7.722",
       releasedAt: "2026-12-22",
@@ -12990,6 +12995,7 @@ MAX - https://bizvmax.ru/zifra_plus
     if (action.startsWith("copy-")) return true;
     return new Set([
       "acquire-available-record-lock",
+      "preview-program-education-document",
       "check-post-index",
       "open-sdo-courses",
       "open-employee-coupon",
@@ -20805,20 +20811,24 @@ MAX - https://bizvmax.ru/zifra_plus
     if (problem) throw new Error(problem);
     const template = getStudentCardDocumentTemplate(definition.kind);
     const draft = prepareStudentAttestationDocumentRecord(record, definition.kind);
-    const taskId = beginDocumentGeneration(`Просмотр: ${definition.title}`);
+    return previewReadOnlyDocument(template, draft, definition.title, record.name);
+  }
+
+  async function previewReadOnlyDocument(template, draft, title, displayName) {
+    const taskId = beginDocumentGeneration(`Просмотр: ${title}`);
     let token = "", origin = "";
     try {
       origin = await awaitDocumentGenerationStage(taskId, () => resolveDocumentProcessingOrigin("documentConversion"));
       const preview = await requestGeneratedDocumentPreview({ templateUrl: template.templateUrl, templatePath: template.templatePath,
-        fallbackTemplatePath: template.fallbackTemplatePath || "", fileName: `${definition.title}.pdf`,
+        fallbackTemplatePath: template.fallbackTemplatePath || "", fileName: `${title}.pdf`,
         fieldValues: evaluateContractTemplateFields(draft, template.fields),
         fieldFormulas: (template.fields || []).map(({ name, formula }) => ({ name, formula })),
         sourceValues: { ...collectContractTemplateSourceValues(draft), ...draft.workflowSourceValues },
-        documentKind: definition.kind, useCustomDocumentProperties: isChecked(template.useCustomDocumentProperties),
+        documentKind: template.documentKind, useCustomDocumentProperties: isChecked(template.useCustomDocumentProperties),
         preferLocalTemplate: getOpenDocumentsLocally(), outputFormat: "pdf", skipPhoto: true }, origin, taskId);
       token = preview.previewToken;
       throwIfDocumentGenerationCancelled(taskId);
-      await showGeneratedDocumentPreview(preview.blob, { title: `${definition.title} — ${record.name}`, fileName: preview.fileName, outputFormat: preview.outputFormat, previewAvailable: preview.previewAvailable, editorAvailable: false, readOnly: true, signal: getDocumentGenerationSignal(taskId), generationTaskId: taskId });
+      await showGeneratedDocumentPreview(preview.blob, { title: `${title} — ${displayName}`, fileName: preview.fileName, outputFormat: preview.outputFormat, previewAvailable: preview.previewAvailable, editorAvailable: false, readOnly: true, signal: getDocumentGenerationSignal(taskId), generationTaskId: taskId });
     } catch (error) {
       if (!getDocumentGenerationSignal(taskId)?.aborted) throw error;
     } finally {
@@ -39251,6 +39261,59 @@ MAX - https://bizvmax.ru/zifra_plus
     return `${result}${renderFormulaSegment(source.slice(offset))}`;
   }
 
+  async function previewProgramEducationDocument(event) {
+    const button = event.currentTarget;
+    const form = button.form;
+    if (!form || button.disabled) return;
+    const saved = state.data.collections.programs.find(row => String(row.id) === form.dataset.id) || {};
+    const program = { ...saved };
+    for (const key of ["name", "type", "hours", "studyForm", "qualification", "activityScope", "nameEnglish", "promoSite"]) {
+      program[key] = String(form.elements[key]?.value ?? saved[key] ?? "").trim();
+    }
+    const type = normalizeEducationProgramType(program.type);
+    if (!program.name || !type) {
+      alert("На вкладке «Основное» укажите название и тип программы обучения.");
+      return;
+    }
+    const template = getEducationDocumentTemplateForRecord({ educationType: type });
+    if (!template || !(template.templatePath || template.templateUrl)) {
+      alert(`Для вида программы ${type} укажите шаблон документа об образовании в конструкторе документов.`);
+      return;
+    }
+    button.disabled = true;
+    button.setAttribute("aria-busy", "true");
+    button.classList.add("is-document-generating");
+    try {
+      const rows = collectProgramTrainingPlanRows(form, form.dataset.id, program);
+      const date = todayIso();
+      const sample = {
+        name: "ОБРАЗЕЦ Анна Сергеевна", nameEnglish: "SAMPLE Anna", noDeclension: "Да",
+        program: program.name, educationType: type, hours: program.hours, studyForm: program.studyForm,
+        qualification: program.qualification, qrCode: getProgramPromoUrl(program),
+        startDate: date, endDate: date, expulsionDate: date, diplomaIssueDate: date,
+        diplomaBlankNo: "ОБРАЗЕЦ", registrationNo: "ОБРАЗЕЦ", protocolNo: "ОБРАЗЕЦ", finalGrade: "Зачтено"
+      };
+      // The registry can still contain the old name, type and plan, including rows just deleted.
+      sample.workflowSourceValues = {
+        "Вид программы ДПО": type,
+        "Квалификация": program.qualification,
+        "Часы": program.hours, "Количество часов": program.hours,
+        "Прогр обуч факт_ENG": program.nameEnglish || program.name,
+        "СфераДеятельности": program.activityScope, "Сфера деятельности": program.activityScope,
+        "Документ об образовании": getIssuedEducationDocumentName({ educationType: type }),
+        "УчебныйПлан": formatEducationDocumentTrainingPlan(sample, rows)
+      };
+      await previewReadOnlyDocument(template, sample, "Образец · " + template.title, program.name);
+    } catch (error) {
+      alert("Не удалось открыть предпросмотр документа об образовании. " + error.message);
+    } finally {
+      button.disabled = false;
+      button.removeAttribute("aria-busy");
+      button.classList.remove("is-document-generating");
+      if (button.isConnected) button.focus({ preventScroll: true });
+    }
+  }
+
   function renderProgramTrainingPlanSection(record, rowsOverride = null) {
     const rows = Array.isArray(rowsOverride) ? rowsOverride : getProgramTrainingPlanRows(record);
     const hoursSummary = getProgramTrainingPlanHoursSummary(record, rows);
@@ -39262,7 +39325,10 @@ MAX - https://bizvmax.ru/zifra_plus
             <h3>Учебный план</h3>
             <p class="program-training-plan-hint">Строки привязываются к этой программе и подставляются в поле «УчебныйПлан» документов об образовании.</p>
           </div>
-          <button class="ghost-button payment-add-button" data-action="add-program-training-plan-row" type="button">Добавить строку</button>
+          <div class="program-training-plan-tools">
+            <button class="ghost-button payment-add-button" data-action="preview-program-education-document" type="button" title="Предпросмотр документа об образовании с текущим учебным планом">Предпросмотр документа</button>
+            <button class="ghost-button payment-add-button" data-action="add-program-training-plan-row" type="button">Добавить строку</button>
+          </div>
         </div>
         <div
           class="program-training-plan-hours-summary ${hoursSummary.hasPlan ? (hoursSummary.mismatch ? "is-mismatch" : "is-balanced") : "is-empty"}"
@@ -49675,6 +49741,7 @@ MAX - https://bizvmax.ru/zifra_plus
       updateProgramTrainingPlanRowNumbers(programTrainingPlanBody);
       refreshProgramTrainingPlanHoursState(programForm);
     }
+    programForm?.querySelector("[data-action='preview-program-education-document']")?.addEventListener("click", previewProgramEducationDocument);
     programForm?.querySelector("[data-preview-program-email]")?.addEventListener("click", () => previewProgramEmail(programForm));
     document.querySelectorAll("[data-action='switch-program-tab']").forEach((button) => {
       button.addEventListener("click", () => switchProgramTab(button.dataset.programTab));
@@ -75912,13 +75979,14 @@ MAX - https://bizvmax.ru/zifra_plus
       if (["checkbox", "radio", "file", "range", "color"].includes(control.type)) control.disabled = true;
       else control.readOnly = true;
     });
-    form.querySelectorAll("select, button:not([data-program-tab], [data-close-program-view], [data-preview-program-email])")
+    form.querySelectorAll("select, button:not([data-program-tab], [data-close-program-view], [data-preview-program-email], [data-action='preview-program-education-document'])")
       .forEach(control => { control.disabled = true; });
     form.querySelectorAll("[contenteditable]").forEach(control => { control.contentEditable = "false"; });
     form.querySelectorAll("[draggable]").forEach(control => { control.draggable = false; });
     form.querySelectorAll("[data-program-tab]").forEach(tab => {
       tab.addEventListener("click", () => switchProgramTab(tab.dataset.programTab, modal));
     });
+    form.querySelector("[data-action='preview-program-education-document']")?.addEventListener("click", previewProgramEducationDocument);
     form.querySelector("[data-preview-program-email]")?.addEventListener("click", () => previewProgramEmail(form));
     const close = form.querySelector("[data-close-program-view]");
     backdrop.closeProgramView = () => {
@@ -78273,7 +78341,7 @@ MAX - https://bizvmax.ru/zifra_plus
         editButton.hidden = true;
         continueButton.hidden = true;
         if (description) description.textContent = previewAvailable ? "Только просмотр. Файл не сохраняется, письмо не отправляется." : "PDF-просмотр недоступен. Скачайте DOCX для проверки. В папку документов файл не сохраняется, письмо не отправляется.";
-        if (hint) hint.textContent = "Закройте просмотр, чтобы вернуться к списку.";
+        if (hint) hint.textContent = "Закройте окно, чтобы завершить просмотр.";
       }
       document.body.appendChild(backdrop);
       requestAnimationFrame(() => {
@@ -80486,7 +80554,7 @@ MAX - https://bizvmax.ru/zifra_plus
         return record.workflowSourceValues[fieldName];
       }
       if (["СфераДеятельности", "Сфера деятельности"].includes(fieldName)) return getContractTemplateSourceValue(fieldName, record);
-      return field.name === "УчебныйПлан" ? formatEducationDocumentTrainingPlan(record) : "";
+      return field.name === "УчебныйПлан" ? getContractTemplateSourceValue("УчебныйПлан", record) : "";
     }
     if (fieldName === "ФИО_ENG" && /ТРАНСЛИТЕРАЦИЯ/i.test(formula)) {
       return String(record?.fullNameEnglish || record?.nameEnglish || record?.fioEnglish || "").trim()
@@ -80799,10 +80867,10 @@ MAX - https://bizvmax.ru/zifra_plus
     return distinctPlans.size <= 1 ? comparableRows : [];
   }
 
-  function formatEducationDocumentTrainingPlan(record) {
+  function formatEducationDocumentTrainingPlan(record, draftRows = null) {
     const programName = String(record?.program || "").trim();
     if (!programName) return "";
-    const related = getEducationDocumentTrainingPlanRows(record);
+    const related = draftRows ?? getEducationDocumentTrainingPlanRows(record);
     if (!related.length) return "";
     return related.map((item) => {
       const discipline = String(item.discipline || item.code || "").trim();

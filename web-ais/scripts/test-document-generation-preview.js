@@ -1296,7 +1296,7 @@ assert.match(
   gatewaySource,
   /\$isPreviewControlRequest\s*=\s*in_array\([\s\S]+student-document-preview\/editor-discard[\s\S]+true\);/u
 );
-assert.match(gatewaySource, /\$requestBodyLimit\s*=\s*\$isPreviewControlRequest\s*\?\s*4096/u);
+assert.match(gatewaySource, /\$requestBodyLimit\s*=\s*(?:\$requestPath\s*===\s*'\/api\/contracts\/partner-registry-sync'\s*\?\s*16384\s*:\s*\()?\$isPreviewControlRequest\s*\?\s*4096\s*:\s*AIS_GATEWAY_MAX_REQUEST_BYTES\)?;/u);
 assert.match(gatewaySource, /stream_get_contents\(\$inputStream,\s*\$requestBodyLimit\s*\+\s*1\)/u);
 assert.match(stylesSource, /\.generated-document-preview-dialog/u);
 assert.match(stylesSource, /\.generated-document-preview-frame/u);

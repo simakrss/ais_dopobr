@@ -62,7 +62,7 @@ const names = ["normalizeProgramName", "getStudentContextProgram", "getProgramCo
   "isExplicitUncheckedEventState", "normalizeEventState", "getStudentAttestationDocumentUnavailableReason",
   "getAttestationTaskDefinitions", "getAttestationTaskEventKeys", "isAttestationTaskCompleted", "isAttestationProtocolAwaitingSignature", "getPendingAttestationRows",
   "getAttestationChairRecipient", "getAttestationTaskEmailRecipient", "getAttestationTaskEmailPlan", "getAttestationTaskProblem", "getAttestationTaskFingerprint", "refreshAttestationTaskSnapshot",
-  "withAttestationStudentLock", "executeAttestationTask", "previewAttestationTask", "renderAttestationDashboardTile", "openAttestationTaskStudentCard"];
+  "withAttestationStudentLock", "executeAttestationTask", "previewAttestationTask", "previewReadOnlyDocument", "renderAttestationDashboardTile", "openAttestationTaskStudentCard"];
 function harness() {
   const c=vm.createContext({window:{setInterval:()=>1,clearInterval:()=>{}}, console});
   vm.runInContext(setup+names.map(extract).join("\n"),c);

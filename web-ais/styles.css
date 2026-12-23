@@ -15565,6 +15565,12 @@ body.card-window-moving {
   align-items: flex-start;
 }
 
+.program-training-plan-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .program-training-plan-hint {
   margin: 3px 0 0;
   color: var(--muted);
