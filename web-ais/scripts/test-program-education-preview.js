@@ -43,11 +43,17 @@ const source = fs.readFileSync(process.env.AIS_TEST_APP_SOURCE || path.join(root
     await page.addStyleTag({ path: path.join(root, "styles.css") });
     await page.addScriptTag({ path: path.join(root, "document-workflow.js") });
     await page.addScriptTag({ content: source.split("  initializeApplication().catch(")[0] + `
-      canAccessView = () => true;
+      canAccessView = view => view !== "students" || !window.denyStudents;
       resolveDocumentProcessingOrigin = async () => location.origin;
       documentProcessingApiUrl = path => location.origin + path;
       const program = { id: "p", name: "Методика (300 ч)", type: "ППП", hours: 300, qualification: "Методист", activityScope: "Образование" };
       state.data.collections.programs = [program];
+      state.data.collections.students = [
+        {id:"s1", uid:"101", program:program.name, name:"Иванов Пётр Львович"},
+        {id:"s2", uid:"202", programId:"p", program:"Старое название", name:"Тестова Мария Ивановна",
+          registrationNo:"AB-202", diplomaIssueDate:"2026-11-15", finalGrade:"Отлично"},
+        {id:"s3", programId:"other", program:program.name, name:"Другая программа"}
+      ];
       state.data.dictionaries.programTypes = ["ППП", "КПК", "ПРО", "ДОП"];
       state.data.collections.trainingPlans = [
         {id:"r1", programId:"p", discipline:"Исходный модуль", theoryHours:10, practiceHours:20, totalHours:30},
@@ -99,6 +105,37 @@ const source = fs.readFileSync(process.env.AIS_TEST_APP_SOURCE || path.join(root
     const xml = server.readDocxZipEntries(doc).find(entry => entry.name === "word/document.xml").content.toString();
     assert.match(xml, /Практикум[\s\S]+Новая дисциплина/);
     assert.doesNotMatch(xml, /Исходный модуль/);
+    // Exercise switching and filtering without saving the program or selecting an unrelated student.
+    await button.click();
+    const modal = page.locator("[data-generated-document-preview]");
+    const picker = modal.locator("[data-preview-student]");
+    const search = modal.locator("[data-preview-student-search]");
+    await picker.waitFor();
+    assert.deepEqual(await picker.locator("option").evaluateAll(items => items.map(item => item.value)), ["", "s1", "s2"]);
+    await search.fill("202");
+    assert.equal(await picker.locator("option").count(), 2);
+    const choose = async id => {
+      const current = await modal.elementHandle();
+      await picker.selectOption(id);
+      await current.waitForElementState("hidden");
+      await modal.locator('[data-pdf-state="ready"]').waitFor();
+      assert.equal(await picker.inputValue(), id);
+      return requests.at(-1);
+    };
+    const student = await choose("s2");
+    assert.equal(student.fieldValues.ФИО, "Тестова Мария Ивановна");
+    assert.equal(student.sourceValues.РегНомер, "AB-202");
+    assert.equal(student.sourceValues["Номер бланка"], "—");
+    assert.equal(student.sourceValues["Дата начала обучения"], "—");
+    assert.equal(student.sourceValues["Дата выдачи документа"], "15.11.2026");
+    assert.equal(student.sourceValues.УчебныйПлан, plan);
+    assert.equal(student.sourceValues["Оценка ИА"], "Отлично");
+    assert.equal(student.previewOnly, true);
+    assert.equal((await choose("s1")).fieldValues.ФИО, "Иванов Пётр Львович");
+    assert.match((await choose("")).fieldValues.ФИО, /ОБРАЗЕЦ/);
+    await modal.locator('[data-action="cancel-generated-document-preview"]').click();
+    assert.equal(await page.evaluate(() => snapshot()), before);
+    assert.equal(cancelled.length, requests.length);
     await page.setViewportSize({ width: 390, height: 800 });
     for (const control of [button, add]) {
       const box = await control.boundingBox();
@@ -110,6 +147,11 @@ const source = fs.readFileSync(process.env.AIS_TEST_APP_SOURCE || path.join(root
     });
     const empty = await preview();
     assert.equal(empty.sourceValues.УчебныйПлан, "");
+    await page.evaluate(() => { window.denyStudents = true; });
+    await button.click();
+    assert.equal(await picker.isDisabled(), true);
+    assert.equal(await picker.locator("option").count(), 1);
+    await modal.locator('[data-action="cancel-generated-document-preview"]').click();
     assert.match(empty.templatePath, /Удостоверение/);
     assert.deepEqual(errors, []);
     console.log("Program preview, draft order, hours, DOCX, empty plan, narrow screen, cleanup and no writes OK");

@@ -13989,8 +13989,20 @@ body.card-window-moving {
 .pdf-preview-toolbar [data-pdf-page] { min-width: 44px; text-align: center; }
 .pdf-preview-toolbar [hidden] { display: none !important; }
 .pdf-preview-status { padding: 6px 10px; font-size: 12px; }
-.pdf-preview-scroll { flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 8px; }
-.pdf-preview-scroll canvas { display: block; margin: 0 auto; background: white; box-shadow: 0 1px 5px #0002; }
+.pdf-preview-toolbar [data-pdf-zoom] { min-width: 62px; font-variant-numeric: tabular-nums; }
+.pdf-preview-scroll { flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; overflow-anchor: none; scrollbar-gutter: stable; padding: 8px; }
+.pdf-preview-pages { position: relative; margin-inline: auto; }
+.pdf-preview-sheet { position: absolute; width: 100%; overflow: hidden; background: white; box-shadow: 0 1px 5px #0002; }
+.pdf-preview-sheet canvas { position: absolute; display: block; max-width: none; transform-origin: 0 0; }
+.generated-document-preview-summary.program-document-preview-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+.program-document-preview-summary label { font-weight: 600; }
+.program-document-preview-summary .program-email-preview-controls { flex: 1 1 480px; }
+.program-document-preview-summary [role="status"] { overflow-wrap: anywhere; }
 
 .generated-document-preview-actions {
   display: flex;

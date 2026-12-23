@@ -43,13 +43,13 @@ if(process.argv.includes("--serve") || process.argv.includes("--browser")) (asyn
       await page.setViewportSize(viewport);await page.goto(`http://127.0.0.1:${server.address().port}`);
       await page.waitForSelector('[data-generated-pdf-viewer][data-pdf-state="ready"]');
       assert.equal(await page.locator('[data-pdf-page]').textContent(),'1 / 2');
-      assert.ok(await page.locator('[data-pdf-canvas]').evaluate(c=>c.width>0&&c.height>0&&c.width*c.height<=4000000));
+      assert.ok(await page.locator('[data-pdf-canvas]').evaluateAll(list=>list.length && list.every(c=>c.width>0&&c.height>0&&c.width*c.height<=4000000)));
       assert.match(await page.locator('[data-pdf-download]').getAttribute('href'),/^blob:/);
       assert.equal(await page.locator('[data-pdf-download]').getAttribute('download'),'Проверка.pdf');
       await page.click('[data-pdf-next]');await page.waitForFunction(()=>document.querySelector('[data-pdf-page]').textContent==='2 / 2');
-      const width=await page.locator('[data-pdf-canvas]').evaluate(c=>parseFloat(c.style.width));
-      await page.click('[data-pdf-plus]');await page.waitForFunction(w=>parseFloat(document.querySelector('[data-pdf-canvas]').style.width)>w,width);
-      await page.click('[data-pdf-minus]');await page.waitForFunction(w=>Math.abs(parseFloat(document.querySelector('[data-pdf-canvas]').style.width)-w)<1,width);
+      const width=await page.locator('[data-pdf-pages]').evaluate(c=>parseFloat(c.style.width));
+      await page.click('[data-pdf-plus]');await page.waitForFunction(w=>parseFloat(document.querySelector('[data-pdf-pages]').style.width)>w,width);
+      await page.click('[data-pdf-minus]');await page.waitForFunction(w=>Math.abs(parseFloat(document.querySelector('[data-pdf-pages]').style.width)-w)<1,width);
       await page.click('.modal-head [data-action="cancel-generated-document-preview"]');
       assert.equal(await page.locator('[data-generated-document-preview]').count(),0);
     }

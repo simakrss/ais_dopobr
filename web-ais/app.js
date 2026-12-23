@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.723",
+    version: "1.7.724",
     releasedAt: "2026-12-23"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.724",
+      releasedAt: "2026-12-23",
+      changes: ["В предпросмотре документа из учебного плана можно выбрать слушателя программы. Страницы PDF прокручиваются непрерывно, а Ctrl + колесо мыши меняет масштаб от 10 до 800 %."]
+    },
     {
       version: "1.7.723",
       releasedAt: "2026-12-23",
@@ -20814,25 +20819,46 @@ MAX - https://bizvmax.ru/zifra_plus
     return previewReadOnlyDocument(template, draft, definition.title, record.name);
   }
 
-  async function previewReadOnlyDocument(template, draft, title, displayName) {
+  async function previewReadOnlyDocument(template, draft, title, displayName, students = null) {
     const taskId = beginDocumentGeneration(`Просмотр: ${title}`);
-    let token = "", origin = "";
     try {
-      origin = await awaitDocumentGenerationStage(taskId, () => resolveDocumentProcessingOrigin("documentConversion"));
-      const preview = await requestGeneratedDocumentPreview({ templateUrl: template.templateUrl, templatePath: template.templatePath,
-        fallbackTemplatePath: template.fallbackTemplatePath || "", fileName: `${title}.pdf`,
-        fieldValues: evaluateContractTemplateFields(draft, template.fields),
-        fieldFormulas: (template.fields || []).map(({ name, formula }) => ({ name, formula })),
-        sourceValues: { ...collectContractTemplateSourceValues(draft), ...draft.workflowSourceValues },
-        documentKind: template.documentKind, useCustomDocumentProperties: isChecked(template.useCustomDocumentProperties),
-        preferLocalTemplate: getOpenDocumentsLocally(), outputFormat: "pdf", skipPhoto: true }, origin, taskId);
-      token = preview.previewToken;
-      throwIfDocumentGenerationCancelled(taskId);
-      await showGeneratedDocumentPreview(preview.blob, { title: `${title} — ${displayName}`, fileName: preview.fileName, outputFormat: preview.outputFormat, previewAvailable: preview.previewAvailable, editorAvailable: false, readOnly: true, signal: getDocumentGenerationSignal(taskId), generationTaskId: taskId });
+      const origin = await awaitDocumentGenerationStage(taskId, () => resolveDocumentProcessingOrigin("documentConversion"));
+      const load = async record => {
+        throwIfDocumentGenerationCancelled(taskId);
+        const preview = await requestGeneratedDocumentPreview({
+          templateUrl: template.templateUrl, templatePath: template.templatePath,
+          fallbackTemplatePath: template.fallbackTemplatePath || "", fileName: `${title}.pdf`,
+          fieldValues: evaluateContractTemplateFields(record, template.fields),
+          fieldFormulas: (template.fields || []).map(({ name, formula }) => ({ name, formula })),
+          sourceValues: { ...collectContractTemplateSourceValues(record), ...record.workflowSourceValues },
+          documentKind: template.documentKind, useCustomDocumentProperties: isChecked(template.useCustomDocumentProperties),
+          preferLocalTemplate: getOpenDocumentsLocally(), outputFormat: "pdf", skipPhoto: true
+        }, origin, taskId);
+        // Read-only previews use the returned blob and never finalize the temporary file.
+        await cancelGeneratedDocumentPreview(preview.previewToken, origin).catch(() => null);
+        throwIfDocumentGenerationCancelled(taskId);
+        return preview;
+      };
+      let preview = await load(draft);
+      while (preview) {
+        let next = null;
+        const programPreview = students && {
+          ...students,
+          async change(id) {
+            next = await load(students.recordFor(id));
+            students.selectedId = id;
+          }
+        };
+        await showGeneratedDocumentPreview(preview.blob, {
+          title: `${title} — ${displayName}`, fileName: preview.fileName, outputFormat: preview.outputFormat,
+          previewAvailable: preview.previewAvailable, editorAvailable: false, readOnly: true, programPreview,
+          signal: getDocumentGenerationSignal(taskId), generationTaskId: taskId
+        });
+        preview = next;
+      }
     } catch (error) {
       if (!getDocumentGenerationSignal(taskId)?.aborted) throw error;
     } finally {
-      if (token) await cancelGeneratedDocumentPreview(token, origin).catch(() => null);
       endDocumentGeneration(taskId);
     }
   }
@@ -38865,7 +38891,7 @@ MAX - https://bizvmax.ru/zifra_plus
     `;
   }
 
-  function getProgramEmailPreviewStudents(program) {
+  function getProgramPreviewStudents(program) {
     if (!program.id || !canAccessView("students")) return [];
     const id = String(program.id);
     // Resolve legacy name-only links once, against the saved registry, even if the title is being edited.
@@ -38902,7 +38928,7 @@ MAX - https://bizvmax.ru/zifra_plus
       studyForm: program.studyForm, qualification: program.qualification, gradeReportUrl: program.gradeReportUrl,
       diplomaIssueDate: todayIso(), endDate: todayIso(), diplomaNumber: "000001"
     };
-    const students = getProgramEmailPreviewStudents(saved);
+    const students = getProgramPreviewStudents(saved);
     const byId = new Map(students.map(student => [String(student.id), student]));
     const cardId = form.closest("[data-student-program-view]") && state.modal?.config === "students"
       ? String(state.modal.id || "") : "";
@@ -39303,7 +39329,34 @@ MAX - https://bizvmax.ru/zifra_plus
         "Документ об образовании": getIssuedEducationDocumentName({ educationType: type }),
         "УчебныйПлан": formatEducationDocumentTrainingPlan(sample, rows)
       };
-      await previewReadOnlyDocument(template, sample, "Образец · " + template.title, program.name);
+      const choices = getProgramPreviewStudents(saved).map(student => ({
+        id: String(student.id), label: getStudentCardTitle(student) + (student.email ? " · " + student.email : "")
+      }));
+      const recordFor = id => {
+        if (!id) return sample;
+        const student = getProgramPreviewStudents(saved).find(row => String(row.id) === id);
+        if (!student) throw new Error("Слушатель больше недоступен для этой программы.");
+        const record = {
+          ...student, program: program.name, educationType: type, hours: program.hours,
+          studyForm: program.studyForm, qualification: student.qualification || program.qualification,
+          qrCode: student.qrCode || sample.qrCode
+        };
+        // Empty Word properties can show cached placeholders when converted to PDF.
+        for (const key of ["startDate", "endDate", "expulsionDate", "diplomaIssueDate", "diplomaBlankNo", "registrationNo", "protocolNo"]) {
+          if (!String(record[key] ?? "").trim()) record[key] = "—";
+        }
+        record.workflowSourceValues = {
+          ...sample.workflowSourceValues,
+          "Квалификация": record.qualification,
+          "УчебныйПлан": formatEducationDocumentTrainingPlan(record, rows)
+        };
+        return record;
+      };
+      const cardId = form.closest("[data-student-program-view]") && state.modal?.config === "students"
+        ? String(state.modal.id || "") : "";
+      const selectedId = choices.some(item => item.id === cardId) ? cardId : "";
+      await previewReadOnlyDocument(template, recordFor(selectedId), "Образец · " + template.title, program.name,
+        { choices, selectedId, recordFor });
     } catch (error) {
       alert("Не удалось открыть предпросмотр документа об образовании. " + error.message);
     } finally {
@@ -59495,7 +59548,7 @@ MAX - https://bizvmax.ru/zifra_plus
       };
 
       const changeScale = (delta) => {
-        const limits = previewKind === "image" ? [0.25, 6] : previewKind === "pdf" ? [0.5, 3] : [0.75, 2.5];
+        const limits = previewKind === "image" ? [0.25, 6] : previewKind === "pdf" ? [0.1, 8] : [0.75, 2.5];
         previewScale = clamp(previewScale + delta, limits[0], limits[1]);
         previewFitMode = false;
         applyPreviewScale();
@@ -59574,7 +59627,7 @@ MAX - https://bizvmax.ru/zifra_plus
           }
           const pdfBlob = await response.blob();
           if (!pdfBlob.size) throw new Error("PDF-файл пуст.");
-          await import(new URL("pdf-preview.js?v=20261217-preview-slide", APP_BASE_URL).href);
+          await import(new URL("pdf-preview.js?v=20261223-continuous", APP_BASE_URL).href);
           if (
             requestToken !== previewRequestToken
             || selectedEntryPath !== entry.path
@@ -59582,6 +59635,11 @@ MAX - https://bizvmax.ru/zifra_plus
           ) return;
           activePdfViewer = window.AisPdfPreview.mount(previewPdf, pdfBlob, {
             fileName: entry.name, baseUrl: APP_BASE_URL.href, externalControls: true,
+            onZoom: scale => {
+              previewScale = scale;
+              previewFitMode = false;
+              applyPreviewScale();
+            },
             onRender: () => {
               if (requestToken !== previewRequestToken || !backdrop.isConnected) return;
               previewPdf.dataset.previewReady = "true";
@@ -77392,7 +77450,7 @@ MAX - https://bizvmax.ru/zifra_plus
   async function requestGeneratedDocumentPreview(generationRequest, processingOrigin, generationTaskId = "") {
     // Load the renderer while the server is generating; never delay the document request.
     if (typeof window !== "undefined" && typeof APP_BASE_URL !== "undefined") {
-      import(new URL("pdf-preview.js?v=20261217-preview-slide", APP_BASE_URL).href)
+      import(new URL("pdf-preview.js?v=20261223-continuous", APP_BASE_URL).href)
         .then(() => window.AisPdfPreview.preload(APP_BASE_URL.href)).catch(() => null);
     }
     return fetchWithTimeout(documentProcessingApiUrl(
@@ -77687,6 +77745,7 @@ MAX - https://bizvmax.ru/zifra_plus
     const emailDescription = String(options.emailDescription || "").trim();
     const previewToken = String(options.previewToken || "").trim();
     const processingOrigin = String(options.processingOrigin || "").trim();
+    const programPreview = options.readOnly && options.programPreview;
     const previewAvailable = options.previewAvailable !== false;
     const editorAvailable = options.editorAvailable !== false && previewAvailable;
     const previewLifetime = options.previewLifetime || {};
@@ -77708,9 +77767,14 @@ MAX - https://bizvmax.ru/zifra_plus
             </div>
             <button class="icon-button" data-action="cancel-generated-document-preview" type="button" title="Закрыть" aria-label="Закрыть">×</button>
           </header>
-          <div class="generated-document-preview-summary">
-            <strong>${escapeHtml(fileName)}</strong>
-            <span data-generated-document-preview-description>${options.orderSample ? "Образец на одного слушателя. Полный список войдёт в приказ после подтверждения.<br>" : options.bulkCount ? "Проверьте образец для группы. Правки документа относятся только к этому файлу.<br>" : ""}${!previewAvailable
+          <div class="generated-document-preview-summary${programPreview ? " program-document-preview-summary" : ""}">
+            ${programPreview ? `
+              <label for="programDocumentStudent">Слушатель</label>
+              <div class="program-email-preview-controls">
+                ${programPreview.choices.length ? '<input type="search" class="select-control" data-preview-student-search placeholder="ФИО, номер или email" aria-label="Поиск слушателя" autocomplete="off">' : ""}
+                <select id="programDocumentStudent" class="select-control" data-preview-student></select>
+              </div>` : `<strong>${escapeHtml(fileName)}</strong>`}
+            <span data-generated-document-preview-description role="status">${options.orderSample ? "Образец на одного слушателя. Полный список войдёт в приказ после подтверждения.<br>" : options.bulkCount ? "Проверьте образец для группы. Правки документа относятся только к этому файлу.<br>" : ""}${!previewAvailable
               ? "PDF-конвертер недоступен. Документ сформирован в формате DOCX без изменения оформления. Скачайте файл для проверки; после подтверждения он будет сохранён в этом формате."
               : outputFormat === "docx"
               ? "Предпросмотр показан в PDF. После подтверждения будет использован исходный файл DOCX."
@@ -77744,7 +77808,7 @@ MAX - https://bizvmax.ru/zifra_plus
         pdfViewer?.destroy(); pdfViewer = null;
         pdfHost.hidden = false;
         try {
-          await import(new URL("pdf-preview.js?v=20261217-preview-slide", APP_BASE_URL).href);
+          await import(new URL("pdf-preview.js?v=20261223-continuous", APP_BASE_URL).href);
           if (settled || current !== pdfViewerSequence) return;
           pdfViewer = window.AisPdfPreview.mount(pdfHost, previewBlob, {fileName, baseUrl: APP_BASE_URL.href});
         } catch {
@@ -78342,6 +78406,47 @@ MAX - https://bizvmax.ru/zifra_plus
         continueButton.hidden = true;
         if (description) description.textContent = previewAvailable ? "Только просмотр. Файл не сохраняется, письмо не отправляется." : "PDF-просмотр недоступен. Скачайте DOCX для проверки. В папку документов файл не сохраняется, письмо не отправляется.";
         if (hint) hint.textContent = "Закройте окно, чтобы завершить просмотр.";
+        if (programPreview) {
+          const select = backdrop.querySelector("[data-preview-student]");
+          const search = backdrop.querySelector("[data-preview-student-search]");
+          const body = backdrop.querySelector(".generated-document-preview-body, [data-action='download-generated-document-preview']");
+          const { choices, selectedId } = programPreview;
+          const filter = () => {
+            const query = search?.value.trim().toLocaleLowerCase("ru") || "";
+            const matches = choices.filter(item => item.label.toLocaleLowerCase("ru").includes(query));
+            const options = [new Option("Пример с условными данными", "")];
+            const selected = choices.find(item => item.id === selectedId);
+            if (selected && !matches.includes(selected)) options.push(new Option(selected.label, selected.id));
+            for (const item of matches) options.push(new Option(item.label, item.id));
+            select.replaceChildren(...options);
+            select.value = selectedId;
+            description.textContent = !choices.length ? "Нет доступных слушателей программы."
+              : !matches.length ? "Слушатели не найдены." : "Только просмотр, без сохранения и отправки.";
+          };
+          select.disabled = !choices.length;
+          search?.addEventListener("input", filter);
+          filter();
+          select.addEventListener("change", async () => {
+            if (select.disabled || select.value === selectedId) return;
+            select.disabled = true;
+            if (search) search.disabled = true;
+            body.inert = true;
+            body.style.visibility = "hidden";
+            description.textContent = "Подготавливаем документ…";
+            try {
+              await programPreview.change(select.value);
+              if (!settled) finish(false);
+            } catch (error) {
+              if (settled) return;
+              select.value = selectedId;
+              select.disabled = false;
+              if (search) search.disabled = false;
+              body.inert = false;
+              body.style.visibility = "";
+              description.textContent = error.message;
+            }
+          });
+        }
       }
       document.body.appendChild(backdrop);
       requestAnimationFrame(() => {

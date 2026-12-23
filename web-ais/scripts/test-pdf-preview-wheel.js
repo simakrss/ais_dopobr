@@ -40,6 +40,7 @@ async function main() {
     const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
     browser = await chromium.launch({ headless: true, ...(process.env.PLAYWRIGHT_CHANNEL ? { channel: process.env.PLAYWRIGHT_CHANNEL } : {}) });
     const page = await browser.newPage({ viewport: { width: 1000, height: 800 } });
+    page.setDefaultTimeout(5000);
     const errors = [];
     page.on("pageerror", error => errors.push(error.message));
     const scroll = page.locator("[data-pdf-scroll]");
@@ -73,90 +74,83 @@ async function main() {
     assert.equal(await label.textContent(), "1 / 3");
     assert.equal(await page.evaluate(() => window.scrollY), 0, "The containing page must not scroll");
 
-    // At the lower boundary the next page starts at its top; upward returns to the previous bottom.
-    await moveTo("bottom");
-    await page.emulateMedia({ reducedMotion: "no-preference" });
-    await nativeWheel(120);
+    // Both sides of the page break remain visible, including after stopping the wheel.
+    await scroll.evaluate(el => { el.scrollTop = el.querySelector(".pdf-preview-sheet").offsetHeight - el.clientHeight + 20; });
+    await nativeWheel(105);
     await page.waitForFunction(() => {
       const area = document.querySelector("[data-pdf-scroll]");
-      return area.querySelectorAll("canvas").length === 2 && area.scrollTop > area.firstChild.offsetHeight - area.clientHeight + 20;
+      const sheets = area.querySelectorAll(".pdf-preview-sheet");
+      return sheets[0].querySelector("canvas") && sheets[1].querySelector("canvas")
+        && sheets[1].getBoundingClientRect().top < area.getBoundingClientRect().bottom - 45;
     });
-    await waitPage(2);
-    assert.equal(await scroll.locator("canvas").count(), 1);
-    assert.equal(await scroll.evaluate(element => element.scrollTop), 0);
-    assert.ok(await scroll.evaluate(element => element.scrollHeight <= element.clientHeight + 1), "Middle page must fit completely");
     await settleGesture();
-    await nativeWheel(-120);
-    await waitPage(1);
-    assert.ok(await scroll.evaluate(element => Math.abs(element.scrollHeight - element.clientHeight - element.scrollTop) <= 2), "Previous page must open at its bottom");
-    await settleGesture();
-    await moveTo("top");
-    await nativeWheel(-120);
-    await page.waitForTimeout(60);
-    assert.equal(await label.textContent(), "1 / 3", "The first page has no previous page");
-
-    // A burst while rendering must not queue additional page changes or skip the short middle page.
-    await moveTo("bottom");
-    await settleGesture();
-    await scroll.evaluate(element => {
-      for (let n = 0; n < 60; n++) element.dispatchEvent(new WheelEvent("wheel", { deltaY: 20, bubbles: true, cancelable: true }));
+    const atBreak = await scroll.evaluate(el => {
+      const [a,b] = el.querySelectorAll(".pdf-preview-sheet");
+      const bounds = el.getBoundingClientRect();
+      return a.getBoundingClientRect().bottom > bounds.top + 60 && b.getBoundingClientRect().top < bounds.bottom - 45;
     });
-    await waitPage(2);
-    await page.waitForTimeout(80);
-    assert.equal(await label.textContent(), "2 / 3");
+    assert.ok(atBreak, "The viewer must not snap to a single page");
+    await nativeWheel(-80);
     await settleGesture();
-
-    // Trackpad-sized deltas do not accumulate across a direction reversal.
-    await dispatch({ deltaY: 25 });
-    await dispatch({ deltaY: -25 });
-    await page.waitForTimeout(25);
-    assert.equal(await label.textContent(), "2 / 3");
-    await dispatch({ deltaY: -20 });
-    await waitPage(1);
     await clickPage("next");
     await waitPage(2);
-    await settleGesture();
-
-    // Browser zoom, horizontal scroll and modified gestures remain available.
-    const rendered = await page.evaluate(() => renderCount);
-    for (const modifier of ["ctrlKey", "metaKey", "shiftKey", "altKey"]) {
-      assert.equal(await dispatch({ [modifier]: true }), false, `${modifier} must not be prevented`);
-    }
-    assert.equal(await dispatch({ deltaX: 120, deltaY: 10 }), false, "Predominantly horizontal gesture must not be prevented");
-    assert.equal(await dispatch({ deltaX: 120, deltaY: 0 }), false, "Horizontal-only gesture must not be prevented");
-    await page.waitForTimeout(30);
-    assert.equal(await label.textContent(), "2 / 3");
-    assert.equal(await page.evaluate(() => renderCount), rendered);
-
-    // Line and page delta modes behave like pixel events.
-    await dispatch({ deltaY: 3, deltaMode: 1 });
+    await clickPage("next");
     await waitPage(3);
-    assert.equal(await scroll.evaluate(element => element.scrollTop), 0);
-    await settleGesture();
-    await dispatch({ deltaY: -1, deltaMode: 2 });
+    await clickPage("prev");
     await waitPage(2);
-    await settleGesture();
+    await clickPage("prev");
+    await waitPage(1);
+    await moveTo("top");
 
-    // A page that fits still advances with a genuine browser wheel event.
-    await nativeWheel(120);
+    // Cursor anchoring, browser zoom suppression, large ranges and bounded sharp tiles.
+    const cursor = await scroll.evaluate(el => {
+      const box = el.getBoundingClientRect();
+      return {clientX: Math.round(box.x + 175), clientY: Math.round(box.y + 147)};
+    });
+    const anchor = () => scroll.evaluate((el, point) => {
+      const box = el.querySelector(".pdf-preview-sheet").getBoundingClientRect();
+      return [(point.clientX - box.left) / box.width, (point.clientY - box.top) / box.height];
+    },cursor);
+    const zoomLabel = page.locator("[data-pdf-zoom]");
+    const start = await anchor();
+    for (let i=0; i<12; i++) assert.equal(await dispatch({...cursor,ctrlKey:true,deltaY:-120}),true);
+    assert.equal(await zoomLabel.textContent(),"800%");
+    const after = await anchor();
+    assert.ok(after.every((value,i)=>Math.abs(value-start[i]) < 0.01), JSON.stringify({start,after}));
+    await page.waitForFunction(() => {
+      const tile = document.querySelector(".pdf-preview-sheet canvas");
+      return tile && tile.width > 750 && tile.width * tile.height <= 4000000 && !tile.style.transform;
+    });
+    await scroll.evaluate(el => { el.scrollLeft = el.scrollWidth; el.scrollTop = el.scrollHeight; });
     await waitPage(3);
+    await page.waitForFunction(() => {
+      const tile = document.querySelector(".pdf-preview-sheet:last-child canvas");
+      return tile && parseFloat(tile.style.left) > 0 && parseFloat(tile.style.top) > 0;
+    });
+    for (let i=0; i<20; i++) await dispatch({...cursor,ctrlKey:true,deltaY:160});
+    assert.equal(await zoomLabel.textContent(),"10%");
     await settleGesture();
-    await moveTo("bottom");
-    await nativeWheel(120);
-    await page.waitForTimeout(60);
-    assert.equal(await label.textContent(), "3 / 3", "The final page has no next page");
-    assert.equal(await page.evaluate(() => window.scrollY), 0);
-
-    // Destroy removes the active listener: no interception, rendering or stale page navigation.
+    assert.ok(await scroll.evaluate(el => el.scrollHeight <= el.clientHeight+1));
+    await zoomLabel.click();
+    assert.equal(await zoomLabel.textContent(),"100%");
+    await dispatch({...cursor,ctrlKey:true,deltaMode:1,deltaY:-3});
+    assert.ok(parseInt(await zoomLabel.textContent()) > 100);
+    await dispatch({...cursor,ctrlKey:true,deltaMode:2,deltaY:1});
+    assert.ok(parseInt(await zoomLabel.textContent()) < 100);
+    await zoomLabel.click();
+    await settleGesture();
+    for (const modifier of ["metaKey", "shiftKey", "altKey"]) {
+      assert.equal(await dispatch({ [modifier]: true }), false);
+    }
+    assert.equal(await dispatch({deltaX:120,deltaY:0}),false);
+    assert.equal(await dispatch({deltaY:50}),false);
+    assert.equal(await page.evaluate(() => window.scrollY),0);
     await page.evaluate(() => viewer.destroy());
-    const beforeDestroyWheel = await label.textContent();
-    assert.equal(await dispatch({ deltaY: -120 }), false);
-    await page.waitForTimeout(60);
-    assert.equal(await label.textContent(), beforeDestroyWheel);
-    assert.equal(await page.locator("canvas").evaluate(canvas => canvas.width + canvas.height), 0);
+    assert.equal(await dispatch({ctrlKey:true,deltaY:-120}),false);
+    assert.equal(await scroll.locator("canvas").count(),0);
     assert.deepEqual(await page.evaluate(() => viewerErrors), []);
     assert.deepEqual(errors, []);
-    console.log("PASS: real PDF wheel scrolling, page boundaries, short pages, directions, burst/render protection, delta modes, modifiers and cleanup");
+    console.log("PASS: continuous PDF scroll, stable page breaks, zoom, anchored high-resolution tiles, navigation and cleanup");
   } finally {
     await browser?.close();
     server.closeAllConnections();
