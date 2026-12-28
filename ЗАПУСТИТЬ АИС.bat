@@ -45,7 +45,108 @@ function Assert-AisBundleManifest([string]$File) {
     } finally { $bytes.Dispose() }
   } finally { $stream.Dispose() }
 }
+function Test-AisReady {
+  try {
+    $health = Invoke-RestMethod -UseBasicParsing -Uri 'http://127.0.0.1:8081/api/local-document-services/health' -TimeoutSec 4
+    return ($health.appServerAvailable -eq $true)
+  } catch { return $false }
+}
+function Test-AisPort([int]$Port) {
+  $client = New-Object Net.Sockets.TcpClient
+  try { return ($client.ConnectAsync('127.0.0.1', $Port).Wait(800) -and $client.Connected) }
+  catch { return $false } finally { $client.Dispose() }
+}
+function Test-AisLocalFile([string]$Path) {
+  if ($Path -notmatch '^[A-Za-z]:[\\/]') { return $false }
+  $full = [IO.Path]::GetFullPath($Path)
+  if ($full -match '\\(YandexDisk|Яндекс[ ._-]?Диск|OneDrive[^\\]*|Dropbox|Google ?Drive|iCloudDrive)\\') { return $false }
+  if (-not [IO.File]::Exists($full)) { return $false }
+  $drive = $full.Substring(0,2)
+  if (-not (Get-CimInstance Win32_Volume -Filter "DriveLetter='$drive' AND DriveType=3")) { return $false }
+  while ($full) {
+    if ([IO.File]::GetAttributes($full) -band [IO.FileAttributes]::ReparsePoint) { return $false }
+    $full = [IO.Path]::GetDirectoryName($full)
+  }
+  return $true
+}
+function Find-AisRoot($service) {
+  $config = "$env:ProgramData\AisDopobrWeb\service-config.json"
+  $record = "$cache\installation.json"
+  $roots = @()
+  if ($service) {
+    try {
+      if (Test-Path -LiteralPath $config) {
+        $data = Get-Content -LiteralPath $config -Raw -Encoding UTF8 | ConvertFrom-Json
+        $roots += @($data.serviceAppRoot, $data.sourceAppRoot)
+      }
+    } catch { } # Service configuration can be restricted to administrators.
+  } elseif (!$service -and (Test-Path -LiteralPath $record)) {
+    try {
+      $data = Get-Content -LiteralPath $record -Raw -Encoding UTF8 | ConvertFrom-Json
+      if ($data.protocol -eq 1) { $roots += $data.appRoot }
+    } catch { } # A stale record must not hide a standard installation.
+  }
+  $roots += @('D:\AIS\web-ais', "$env:SystemDrive\AIS\web-ais", "$(Split-Path -Parent $cache)\AisDopobrLocal\web-ais")
+  foreach ($root in $roots | Select-Object -Unique) {
+    if (!$root -or $root -notmatch '^[A-Za-z]:[\\/]') { continue }
+    $root = [IO.Path]::GetFullPath($root).TrimEnd('\')
+    if (!$service -and [IO.Path]::GetFileName($root) -ne 'web-ais') { continue }
+    if ($service) {
+      if (Test-AisLocalFile "$root\scripts\control-ais-service.ps1") { return $root }
+    } elseif ([IO.File]::Exists("$root\.runtime\standalone-install.json") -or
+              ([IO.Directory]::Exists("$root\.runtime") -and [IO.File]::Exists("$root\app-server.js"))) {
+      return $root
+    }
+  }
+}
+function Start-InstalledAis {
+  $service = Get-Service -Name 'AisDopobrWeb' -ErrorAction SilentlyContinue
+  $url = 'http://127.0.0.1:8081/'
+  $ready = Test-AisReady
+  if ($service -and $ready) { Start-Process $url; return $true }
+  $root = Find-AisRoot $service
+  if ($service) {
+    if (!$root) { throw 'Служба АИС установлена, но её файлы недоступны. Проверьте папку службы.' }
+    & $env:AIS_LAUNCHER_PS -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File "$root\scripts\control-ais-service.ps1" -Action Start -ShowTray -OpenBrowser -SourceAppRoot $root | Out-Null
+    if ($LASTEXITCODE) { throw 'Не удалось запустить службу АИС. Проверьте журнал службы.' }
+    return $true
+  }
+  $client = $root -and [IO.File]::Exists("$root\.runtime\standalone-install.json")
+  if ($client) { $url = 'https://edu-plus.ru/lms/' }
+  if ($ready) { Start-Process $url; return $true }
+  if ((Test-AisPort 8081) -or (Test-AisPort 19081)) {
+    throw 'Локальные порты АИС заняты. Если АИС запускается, повторите попытку через минуту.'
+  }
+  if (!$root) { return $false }
+  $worker = "$root\scripts\start-lan-system.js"
+  foreach ($file in @($worker, "$root\app-server.js", "$root\local-server.js")) {
+    if (!(Test-AisLocalFile $file)) { throw "Проверьте файлы локальной АИС. Недоступен файл $file" }
+  }
+  $node = "$(Split-Path -Parent $root)\node\node.exe"
+  if (!(Test-AisLocalFile $node)) {
+    $node = "$env:ProgramFiles\nodejs\node.exe"
+    if (!(Test-AisLocalFile $node)) { throw 'Не найден Node.js для запуска установленной АИС.' }
+  }
+  $arguments = '"' + $worker + '"'
+  if ($client) { $arguments += ' --cloud-client' }
+  $env:AIS_NODE_PATH = $node
+  $process = Start-Process -FilePath $node -WorkingDirectory $root -WindowStyle Hidden -ArgumentList $arguments -PassThru
+  $until = [DateTime]::UtcNow.AddSeconds(90)
+  do {
+    Start-Sleep -Seconds 1
+    if (Test-AisReady) { Start-Process $url; return $true }
+  } while (!$process.HasExited -and [DateTime]::UtcNow -lt $until)
+  throw "Локальная АИС не ответила. Проверьте журналы в $root\tmp\lan-system."
+}
+function Confirm-AisInstallation {
+  Add-Type -AssemblyName System.Windows.Forms
+  return ([Windows.Forms.MessageBox]::Show('На этом компьютере не найдена локальная АИС. Начать новую установку?', 'Запуск АИС', 'YesNo', 'Question', 'Button2') -eq 'Yes')
+}
 try {
+  if (Start-InstalledAis) { exit 0 }
+  if (!(Confirm-AisInstallation)) { exit 0 }
+  # Another user may have started AIS while the dialog was open.
+  if (Start-InstalledAis) { exit 0 }
   $directory = [IO.Path]::GetFullPath($cache)
   while ($directory) {
     if ((Test-Path -LiteralPath $directory) -and ((Get-Item -LiteralPath $directory -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Папка установщика является ссылкой. Запуск остановлен.' }

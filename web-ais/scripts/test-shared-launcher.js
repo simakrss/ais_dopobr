@@ -18,7 +18,14 @@ assert.ok(pinMatch);
 replaceOnce(pinMatch[0], "$publisherPin = '" + testPin + "'");
 replaceOnce("([Environment]::GetFolderPath('LocalApplicationData'))", "($env:AIS_TEST_LOCALAPPDATA)");
 replaceOnce("[void][Windows.Forms.MessageBox]::Show($_.Exception.Message, 'Запуск АИС', 'OK', 'Error')", "Write-Output ('Launcher blocked: ' + $_.Exception.Message)");
-replaceOnce("Add-Type -AssemblyName System.Windows.Forms", "# No dialogs in this test fixture.");
+assert.match(body, /'YesNo', 'Question', 'Button2'\) -eq 'Yes'/);
+replaceOnce("function Confirm-AisInstallation {", "function Unused-ConfirmationDialog {");
+body = body.replaceAll("Add-Type -AssemblyName System.Windows.Forms", "# No dialogs in this test fixture.");
+replaceOnce("$config = \"$env:ProgramData", "$config = \"$env:AIS_TEST_LOCALAPPDATA");
+replaceOnce("$roots += @('D:\\AIS\\web-ais', \"$env:SystemDrive\\AIS\\web-ais\",", "$roots += @(");
+replaceOnce("Get-CimInstance Win32_Volume -Filter \"DriveLetter='$drive' AND DriveType=3\"", "$true");
+replaceOnce("& $env:AIS_LAUNCHER_PS", "Invoke-TestController");
+replaceOnce("function Test-AisPort([int]$Port) {", "function Unused-TestAisPort([int]$Port) {");
 // UNC tests map only filesystem access to a local fixture. The launcher retains
 // its UNC source path, and the same real FileStream enforces manifest limits.
 replaceOnce("[IO.File]::Open($File, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)", "(Open-TestManifest $File)");
@@ -26,6 +33,24 @@ const prefix = String.raw`
 $ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'
 $utf8=New-Object Text.UTF8Encoding($false)
 [Console]::OutputEncoding=$utf8
+function Confirm-AisInstallation {
+  Write-TestEvent @{kind='prompt'}
+  if ($env:AIS_TEST_MODE -eq 'started-during-prompt') { $script:started=$true }
+  return ($env:AIS_TEST_MODE -ne 'declined')
+}
+function Get-Service { if ($env:AIS_TEST_MODE -like 'service-*') { return @{Name='AisDopobrWeb'} } }
+function Invoke-RestMethod { return @{appServerAvailable=($env:AIS_TEST_MODE -like '*-running' -or $script:started);ok=$false} }
+function Test-AisPort { return ($env:AIS_TEST_MODE -eq 'busy') }
+function Invoke-TestController {
+  Write-TestEvent @{kind='controller';arguments=($args -join ' ')}
+  $global:LASTEXITCODE=0
+}
+function Start-Process {
+  param($FilePath,$WorkingDirectory,$WindowStyle,$ArgumentList,[switch]$PassThru)
+  Write-TestEvent @{kind='start';path=$FilePath;arguments=$ArgumentList}
+  $script:started=$true
+  if ($PassThru) { return @{HasExited=$false} }
+}
 function Convert-TestPath([string]$Value) {
   $unc=$env:AIS_TEST_UNC_ROOT
   if ($unc -and ($Value -eq $unc -or $Value.StartsWith($unc+'\', [StringComparison]::OrdinalIgnoreCase))) {
@@ -97,6 +122,19 @@ function run(name, options = {}) {
   // An old valid cached installer must not become a fallback for a bad bundle.
   fs.writeFileSync(cachedInstaller, stub);
   fs.writeFileSync(tracePath, "");
+  const root = path.join(localData, "Моя АИС", "web-ais");
+  if (options.mode?.startsWith("client-") || options.mode === "service-stopped") {
+    const configDir = path.join(localData, "AisDopobrWeb");
+    fs.mkdirSync(configDir, { recursive: true });
+    fs.writeFileSync(path.join(configDir, "service-config.json"), JSON.stringify({ serviceAppRoot: root }));
+    fs.writeFileSync(path.join(cache, "installation.json"), JSON.stringify({ protocol: 1, appRoot: root }));
+    for (const file of [".runtime/standalone-install.json", "scripts/control-ais-service.ps1", "scripts/start-lan-system.js",
+      "app-server.js", "local-server.js", "../node/node.exe"]) {
+      if (options.mode === "client-damaged" && file === "local-server.js") continue;
+      fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+      fs.writeFileSync(path.join(root, file), "");
+    }
+  }
   if (!options.noBundle) {
     fs.mkdirSync(bundle, { recursive: true });
     if (!options.missingInstaller) fs.writeFileSync(path.join(bundle, "install-ais.ps1"), stub);
@@ -116,8 +154,20 @@ function run(name, options = {}) {
   });
   const detail = name + ": " + (result.error?.message || "") + result.stdout + result.stderr;
   assert.equal(result.status, options.blocked ? 1 : 0, detail);
-  assert.equal(fs.existsSync(resultPath), !options.blocked, detail);
+  assert.equal(fs.existsSync(resultPath), !options.blocked && !options.events, detail);
   const trace = fs.readFileSync(tracePath, "utf8").split(/\r?\n/).filter(Boolean).map(line => JSON.parse(line));
+  if (options.events) {
+    assert.deepEqual(trace.map(event => event.kind), options.events, detail);
+    if (options.url) assert.equal(trace.at(-1).path, options.url);
+    if (options.mode === "client-stopped") assert.equal(trace[0].arguments, '"' + path.join(root, "scripts/start-lan-system.js") + '" --cloud-client');
+    if (options.mode === "service-stopped") {
+      assert.match(trace[0].arguments, /-Action Start -ShowTray -OpenBrowser/);
+      assert.doesNotMatch(trace[0].arguments, /InstallIfMissing/);
+    }
+    cases++;
+    return;
+  }
+  assert.equal(trace[0].kind, "prompt", detail);
   assert.equal(trace.filter(event => event.kind === "network").length, options.noBundle ? 1 : 0, detail);
   assert.equal(fs.readdirSync(cache).some(file => /^download-.*\.ps1$/.test(file)), false, "Temporary launcher leaked: " + name);
   if (!options.blocked) {
@@ -138,6 +188,15 @@ function run(name, options = {}) {
 }
 try {
   const success = ["signature", "copy", "signature", "move", "signature"];
+  const local = "http://127.0.0.1:8081/", cloud = "https://edu-plus.ru/lms/";
+  run("running", { mode: "service-running", events: ["start"], url: local });
+  run("stopped", { mode: "service-stopped", events: ["controller"] });
+  run("running-client", { mode: "client-running", events: ["start"], url: cloud });
+  run("stopped-client", { mode: "client-stopped", events: ["start", "start"], url: cloud });
+  run("damaged", { mode: "client-damaged", blocked: true, events: [] });
+  run("busy", { mode: "busy", blocked: true, events: [] });
+  run("declined", { mode: "declined", noBundle: true, events: ["prompt"] });
+  run("started-during-prompt", { mode: "started-during-prompt", events: ["prompt", "start"], url: local });
   run("valid-local", { operations: success });
   run("valid-unc", { unc: true, operations: success });
   run("missing-manifest", { missingManifest: true, blocked: true, operations: [] });

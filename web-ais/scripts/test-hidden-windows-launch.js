@@ -57,7 +57,9 @@ assert.ok(
 for (const [name, source] of userLauncherSources) {
   assert.match(source, /AIS_LAUNCHER_VALIDATE_ONLY/u, name);
   if (name === "root start") {
-    assert.match(source, /start "" \/b "%AIS_LAUNCHER_PS%"[^\r\n]+-WindowStyle Hidden/u);
+    assert.match(source, /^"%AIS_LAUNCHER_PS%"[^\r\n]+-WindowStyle Hidden[^\r\n]+Start-Process [^\r\n]+-WindowStyle Hidden[^\r\n]+-EncodedCommand/mu);
+    const body = source.replace(/\r?\n/g, "\r\n").split(/^# AIS_STANDALONE_POWERSHELL\r?$/m)[1];
+    assert.ok(Buffer.from(body, "utf16le").toString("base64").length < 32000, "Encoded launcher exceeds Windows command line budget");
     assert.doesNotMatch(source, /\bpause\b/iu);
     assert.match(source, /Get-AuthenticodeSignature/u);
     continue;

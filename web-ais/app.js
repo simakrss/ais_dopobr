@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.724",
-    releasedAt: "2026-12-23"
+    version: "1.7.725",
+    releasedAt: "2026-12-28"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.725",
+      releasedAt: "2026-12-28",
+      changes: ["«ЗАПУСТИТЬ АИС.bat» открывает уже установленную локальную АИС. Если она не найдена, новая установка начинается только после вашего подтверждения."]
+    },
     {
       version: "1.7.724",
       releasedAt: "2026-12-23",
