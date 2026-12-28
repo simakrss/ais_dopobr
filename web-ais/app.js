@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.725",
+    version: "1.7.726",
     releasedAt: "2026-12-28"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.726",
+      releasedAt: "2026-12-28",
+      changes: ["Внизу меню закреплены ссылки на сайт и учебный портал. В локальной АИС администраторы и менеджеры могут открыть «Мои PDF» в облачной версии."]
+    },
     {
       version: "1.7.725",
       releasedAt: "2026-12-28",
@@ -15982,6 +15987,21 @@ MAX - https://bizvmax.ru/zifra_plus
     });
   }
 
+  function renderSidebarLinks() {
+    const arrow = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 18 18 6M6 6h12v12"/></svg>';
+    return `
+      <div class="ais-site-footer">
+        <a class="nav-item ais-site-link" href="https://edu-plus.ru/" target="_blank" rel="noopener noreferrer" title="Открыть сайт в новой вкладке">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg>
+          <span>edu-plus.ru</span>${arrow}
+        </a>
+        <a class="nav-item ais-site-link" href="https://portal.edu-plus.ru/" target="_blank" rel="noopener noreferrer" title="Открыть портал дистанционного обучения в новой вкладке">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M1 9l11-5 11 5-11 5zM5 11v6q7 5 14 0v-6M22 10v7"/></svg>
+          <span>portal.edu-plus.ru</span>${arrow}
+        </a>
+      </div>`;
+  }
+
   function render() {
     if (settingsDraftApplyInProgress) {
       return;
@@ -16033,8 +16053,9 @@ MAX - https://bizvmax.ru/zifra_plus
               <span>${item.label}</span>
             </button>
           `).join("")}
-          ${pdfInboxAvailable() ? '<button class="nav-item" data-open-pdf-inbox type="button"><span class="nav-icon" aria-hidden="true">↓</span><span>Мои PDF</span></button>' : ""}
+          ${renderPdfInboxNav()}
         </nav>
+        ${renderSidebarLinks()}
       </aside>
       <main class="main">
         <header class="topbar">
@@ -33469,8 +33490,25 @@ MAX - https://bizvmax.ru/zifra_plus
   }
 
   function pdfInboxAvailable() {
-    return window.location.protocol === "https:" && !isDatabaseDemoMode()
-      && ["admin", "manager"].includes(getCurrentAuthUser().role);
+    return window.location.protocol === "https:" && canAccessPdfInbox();
+  }
+
+  function canAccessPdfInbox() {
+    return !isDatabaseDemoMode() && ["admin", "manager"].includes(getCurrentAuthUser().role);
+  }
+
+  function renderPdfInboxNav() {
+    if (!canAccessPdfInbox()) return "";
+    const label = '<span class="nav-icon" aria-hidden="true">↓</span><span>Мои PDF</span>';
+    if (pdfInboxAvailable()) return `<button class="nav-item" data-open-pdf-inbox type="button">${label}</button>`;
+    // PDF jobs are hosted in the cloud. Never forward local credentials or document identifiers.
+    return `<a class="nav-item ais-cloud-pdf" href="https://edu-plus.ru/lms/#my-pdf" target="_blank" rel="noopener noreferrer" title="Открыть «Мои PDF» в облачной АИС">${label}<span aria-hidden="true">↗</span></a>`;
+  }
+
+  function openRequestedPdfInbox() {
+    if (window.location.hash !== "#my-pdf" || !pdfInboxAvailable()) return;
+    window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
+    showPdfInbox();
   }
 
   function showPdfInbox() {
@@ -49295,6 +49333,7 @@ MAX - https://bizvmax.ru/zifra_plus
     initializeRecordFormSnapshot(document.querySelector("form[data-action='change-password']"));
 
     document.querySelectorAll("[data-open-pdf-inbox]").forEach(button => button.addEventListener("click", showPdfInbox));
+    openRequestedPdfInbox();
     document.querySelector("[data-action='open-profile']")?.addEventListener("click", () => {
       if (state.view === "settings" && !applySettingsEditorDrafts()) return;
       state.profileOpen = true;

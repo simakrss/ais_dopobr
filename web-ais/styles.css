@@ -2730,9 +2730,32 @@ body.sidebar-collapsed .sidebar {
   padding: 12px 10px;
   position: sticky;
   top: 0;
+  display: flex;
+  flex-direction: column;
   height: 100vh;
+  height: 100dvh;
   overflow-y: auto;
 }
+
+.sidebar > .brand { flex: none; }
+.sidebar > .nav-list { overflow-y: auto; min-height: 0; }
+.ais-site-footer {
+  margin-top: auto;
+  padding-top: 8px;
+  flex: none;
+  border-top: 1px solid #ffffff25;
+}
+
+.sidebar .ais-site-link,
+.sidebar .ais-cloud-pdf {
+  grid-template-columns: 24px 1fr 16px;
+  text-decoration: none;
+  cursor: pointer;
+  color: #eaf5f0;
+}
+
+.ais-site-link svg { color: #a1dfca; justify-self: center; }
+.sidebar a.nav-item:focus-visible { outline: 2px solid #a1dfca; outline-offset: -2px; }
 
 .brand {
   display: flex;
