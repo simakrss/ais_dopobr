@@ -35,6 +35,13 @@ assert.match(bulkDeleteSource, /trashItems = selectedRecords\.map/u);
 assert.match(bulkDeleteSource, /Массовое перемещение в корзину/u);
 assert.doesNotMatch(bulkDeleteSource, /deleteStoredPhoto/u);
 
+const preview = functionBlock("showDeletedRecord", "renderRecycleBin");
+assert.match(appSource, /data-view-deleted=/);
+assert.match(preview, /renderFields\(item\.record\)/);
+assert.match(preview, /isAuditSensitiveField\(key\)/);
+assert.match(preview, /escapeHtml\(String\(value\)\)/);
+assert.doesNotMatch(preview, /restoreRecycleBinItem|permanentlyDeleteRecycleBinItem|fetch\(|<input|<textarea/);
+
 const restoreSource = functionBlock("restoreRecycleBinItem", "permanentlyDeleteRecycleBinItem");
 assert.match(restoreSource, /\/api\/trash\/restore/u);
 assert.match(restoreSource, /baseRevision: sharedStateRevision/u);

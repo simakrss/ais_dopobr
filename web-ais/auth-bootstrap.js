@@ -1,5 +1,5 @@
 (() => {
-  const AUTH_BUILD = "20261228-sidebar-links";
+  const AUTH_BUILD = "20261228-pdf-trash";
   const MAX_PARTNER_PROGRAM_DESCRIPTION_HTML_LENGTH = 30000;
   const DEFAULT_PARTNER_PROGRAM_DESCRIPTION_HTML = `
     <h2>Партнерская программа учебного центра Цифровизация Плюс</h2>
@@ -602,7 +602,7 @@
             <p class="auth-error" data-partner-registration-error role="alert" aria-live="assertive" hidden></p>
             <div class="partner-registration-actions">
               <button class="primary-button auth-submit" type="submit"><span>Отправить анкету</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M14 7l5 5-5 5"/></svg></button>
-              <button class="icon-button form-cancel-button" data-auth-return-login type="button" title="Отмена" aria-label="Отмена">×</button>
+              <button class="icon-button form-cancel-button" data-auth-return-login type="button" title="Отмена" aria-label="Отмена"><span class="ais-cross">×</span></button>
             </div>
           </form>
         </section>

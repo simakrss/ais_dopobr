@@ -47,7 +47,7 @@
       help.setAttribute("aria-labelledby", "pwa-install-title");
       help.innerHTML = `
         <header><h2 id="pwa-install-title">АИС как приложение</h2>
-          <button type="button" class="icon-button" data-pwa-close aria-label="Закрыть" title="Закрыть">×</button></header>
+          <button type="button" class="icon-button" data-pwa-close aria-label="Закрыть" title="Закрыть"><span class="ais-cross">×</span></button></header>
         <p>Значок АИС появится на устройстве. Система будет открываться в отдельном окне.</p>
         <ol data-pwa-steps></ol>
         <p class="pwa-install-note">Для работы нужен доступ к серверу и вход в систему. Установка не заменяет локальную службу АИС и не создаёт офлайн-копию базы.</p>

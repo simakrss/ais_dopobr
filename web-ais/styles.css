@@ -2746,8 +2746,7 @@ body.sidebar-collapsed .sidebar {
   border-top: 1px solid #ffffff25;
 }
 
-.sidebar .ais-site-link,
-.sidebar .ais-cloud-pdf {
+.sidebar .ais-site-link {
   grid-template-columns: 24px 1fr 16px;
   text-decoration: none;
   cursor: pointer;
@@ -32363,7 +32362,7 @@ button.partner-kpi-card:hover {
 }
 
 .recycle-bin-actions-column {
-  min-width: 290px;
+  min-width: 370px;
 }
 
 .recycle-bin-actions {
@@ -33047,3 +33046,47 @@ dialog.pdf-inbox::backdrop {
 }
 .mail-task progress { width: 100%; height: 7px; accent-color: var(--teal); }
 .modal-head .mail-minimize { flex: 0 0 auto; margin-left: auto; font-size: 12px; padding: 4px 7px; }
+
+/* A geometric cross has no font baseline or asymmetric glyph bearings. */
+button:has(> .ais-cross:only-child):not([hidden]), button[data-close-local-update]:not([hidden]) {
+  display: inline-flex;
+  align-items: center !important;
+  justify-content: center !important;
+  padding: 0 !important;
+  text-indent: 0;
+  gap: 0;
+}
+.ais-cross, button[data-close-local-update]::before {
+  display: inline-block;
+  flex: 0 0 14px;
+  width: 14px;
+  height: 14px;
+  font-size: 0;
+  background: currentColor;
+  pointer-events: none;
+  clip-path: polygon(8% 16%,16% 8%,50% 42%,84% 8%,92% 16%,58% 50%,92% 84%,84% 92%,50% 58%,16% 92%,8% 84%,42% 50%);
+}
+button[data-close-local-update] { font-size: 0 !important; }
+button[data-close-local-update]::before { content: ""; }
+dialog.deleted-record {
+  width: min(740px, calc(100vw - 24px));
+  max-height: 88dvh;
+  padding: 0;
+  border: 0;
+  overflow-wrap: anywhere;
+  color: var(--text);
+}
+dialog.deleted-record[open] { display: flex; flex-direction: column; }
+dialog.deleted-record::backdrop { background: rgba(17, 24, 39, .48); }
+.deleted-record .modal-head { align-items: flex-start; }
+.deleted-record .modal-head > div { max-height: 20vh; overflow: auto; }
+.deleted-record .icon-button { flex: none; }
+.deleted-content { overflow: auto; padding: 0 16px 14px; }
+.deleted-content > p { font-size: 13px; color: var(--muted); }
+.deleted-fields { margin: 0; }
+.deleted-fields > div { display: grid; grid-template-columns: minmax(100px, 30%) 1fr; gap: 6px 12px; padding: 8px 0; border-top: 1px solid #dfe7e4; }
+.deleted-fields dt { font-size: 13px; color: var(--muted); }
+.deleted-fields dd { margin: 0; white-space: pre-wrap; min-width: 0; }
+.deleted-fields > div:has(dl), .deleted-fields .deleted-fields > div:has(dl) { grid-template-columns: 1fr; }
+.deleted-fields dl { padding-left: 10px; border-left: 2px solid #dfe7e4; }
+@media (max-width: 540px) { .deleted-fields > div { grid-template-columns: 1fr; gap: 3px; } }

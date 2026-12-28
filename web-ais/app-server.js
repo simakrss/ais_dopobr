@@ -37820,9 +37820,148 @@ function sendDeferredDocument(res, error) {
     ...documentRelayDiagnostics(error) });
 }
 
-async function handleContractDocument(req, res, authUser) {
+// Local jobs are scoped to one installation. Only the original session can
+// resume a generation (its headers can contain a live preview token).
+const localPdfJobs = new Map();
+const localPdfRoot = path.join(STORAGE_ROOT, "local-pdf-inbox");
+const localPdfTtl = 72 * 3600;
+const pdfNow = () => Math.floor(Date.now() / 1000);
+let localPdfInit, localPdfWorking = false;
+
+async function cleanLocalPdfs() {
+  for (const [id, job] of localPdfJobs) {
+    if (job.expiresAt > pdfNow() || job.run || job.state === "running") continue;
+    await fs.rm(path.join(localPdfRoot, id + ".bin"), { force: true });
+    await fs.rm(path.join(localPdfRoot, id + ".json"), { force: true });
+    localPdfJobs.delete(id);
+  }
+}
+
+async function initLocalPdfs() {
+  await fs.mkdir(localPdfRoot, {recursive:true, mode:0o700});
+  for (const file of await fs.readdir(localPdfRoot)) {
+    if (!/^[a-f0-9]{64}\.json$/.test(file)) continue;
+    const job = await fs.readFile(path.join(localPdfRoot,file),"utf8").then(JSON.parse).catch(() => null);
+    if (!job || job.id + ".json" !== file || !Number.isFinite(job.expiresAt)) continue;
+    if (["waiting","running"].includes(job.state)) job.state = "interrupted";
+    localPdfJobs.set(job.id, job);
+  }
+  await cleanLocalPdfs();
+  setInterval(() => cleanLocalPdfs().catch(() => {}), 3600000).unref();
+}
+
+async function saveLocalPdfJob(job) {
+  const {run, ...metadata} = job;
+  const file = path.join(localPdfRoot, job.id + ".json");
+  await fs.writeFile(file + ".tmp", JSON.stringify(metadata), {mode:0o600});
+  await fs.rename(file + ".tmp", file);
+}
+
+async function drainLocalPdfs() {
+  if (localPdfWorking) return;
+  localPdfWorking = true;
   try {
-    const body = await readJsonBody(req);
+    for (;;) {
+      const job = [...localPdfJobs.values()].find(j => j.state === "waiting" && j.run);
+      if (!job) break;
+      job.state = "running";
+      try {
+        const response = await job.run();
+        const pdf = response.headers["Content-Type"] === "application/pdf" && Buffer.isBuffer(response.bytes);
+        if (response.status === 200) {
+          await fs.writeFile(path.join(localPdfRoot,job.id + ".bin"), response.bytes, {mode:0o600});
+          job.headers = response.headers;
+          const name = response.headers["Content-Disposition"]?.split("UTF-8''")[1];
+          if (pdf && name) job.name = decodeURIComponent(name);
+          job.expiresAt = pdfNow() + localPdfTtl;
+        } else {
+          job.error = JSON.parse(response.bytes).error;
+        }
+        // Preserve the existing DOCX fallback only for the generating session.
+        job.state = pdf && response.status === 200 ? "ready" : "failed";
+      } catch { job.state = "failed"; }
+      delete job.run;
+      await saveLocalPdfJob(job).catch(() => { console.error("Не удалось сохранить статус PDF."); });
+    }
+  } finally { localPdfWorking = false; }
+}
+
+async function localPdfRequest(req, res, user, route) {
+  if (!["admin","manager"].includes(user.role) || isDatabaseDemoModeEnabled() || !generatedDocumentPreviewOwner(user)) {
+    return sendError(res,403,"Нет доступа к документам.");
+  }
+  localPdfInit ??= initLocalPdfs().catch(error => { localPdfInit = null; throw error; });
+  await localPdfInit;
+  const owner = crypto.createHash("sha256").update(String(user.id || user.login)).digest("hex");
+  const session = generatedDocumentPreviewOwner(user);
+  const items = [...localPdfJobs.values()].filter(j => j.expiresAt > pdfNow());
+  const pending = items.filter(j => ["running","waiting"].includes(j.state));
+  const position = job => Math.max(1,pending.indexOf(job)+1);
+  const missing = () => sendError(res,404,"Документ не найден или срок хранения истёк.");
+  if (route.startsWith("/api/contracts/pdf-jobs")) {
+    if (route === "/api/contracts/pdf-jobs" && req.method === "GET") {
+      return sendJson(res,200,{items:items.filter(j => j.owner === owner)
+        .sort((a,b) => b.createdAt-a.createdAt).map(j => ({
+          id:j.id,name:j.name,preview:j.preview,createdAt:j.createdAt,expiresAt:j.expiresAt,state:j.state,position:position(j)
+        }))});
+    }
+    const job = localPdfJobs.get(route.match(/^\/api\/contracts\/pdf-jobs\/([a-f0-9]{64})$/)?.[1]);
+    if (!job || job.owner !== owner || job.expiresAt <= pdfNow()) return missing();
+    if (req.method === "DELETE" && req.headers["x-requested-with"] === "AIS-Web") {
+      if (job.state !== "waiting") return sendError(res,409,"Документ уже обрабатывается.");
+      job.state = "cancelled";
+      delete job.run;
+      await saveLocalPdfJob(job);
+      return sendJson(res,200,{ok:true});
+    }
+    if (req.method !== "GET" || job.state !== "ready") return missing();
+    return sendFile(res,200,await fs.readFile(path.join(localPdfRoot,job.id+".bin")),job.name,"application/pdf");
+  }
+  const generation = req.headers["x-document-generation-id"];
+  const key = req.headers["x-ais-local-pdf"];
+  if (!/^[\da-f-]{36}$/.test(key) || !/^[\w-]{16,100}$/.test(generation || "")) return missing();
+  const id = crypto.createHash("sha256").update([session,generation,key].join(":")).digest("hex");
+  const body = await readJsonBody(req);
+  let job = localPdfJobs.get(id);
+  if (!job && route.endsWith("/student-document")) {
+    if (!body.previewOnly && normalizeGeneratedDocumentFormat(body.outputFormat) !== "pdf") {
+      return runCancellableDocumentRequest(req,res,user,() => handleContractDocument(req,res,user,body));
+    }
+    if ([...localPdfJobs.values()].filter(j => ["running","waiting"].includes(j.state)).length >= 16) {
+      return sendError(res,429,"Очередь заполнена. Повторите позже.");
+    }
+    const headers = {"x-document-generation-id":generation,"x-ais-document-backend":req.headers["x-ais-document-backend"]};
+    job = {id,owner,createdAt:pdfNow(),expiresAt:pdfNow()+localPdfTtl,state:"waiting",
+      name:safeDocumentFileName(body.fileName || "Документ","pdf"),preview:!!body.previewOnly};
+    localPdfJobs.set(id,job);
+    try { await saveLocalPdfJob(job); }
+    catch (error) { localPdfJobs.delete(id); throw error; }
+    if (job.state === "waiting") job.run = async () => {
+      const input = {headers};
+      const response = {
+        writeHead(status, fields) { this.status=status; this.headers=fields; this.headersSent=true; },
+        end(bytes) { this.bytes=bytes; }
+      };
+      await runCancellableDocumentRequest(input,response,user,() => handleContractDocument(input,response,user,body));
+      return response;
+    };
+    pending.push(job);
+    void drainLocalPdfs();
+  }
+  if (!job || job.expiresAt <= pdfNow()) return missing();
+  if (["waiting","running"].includes(job.state)) {
+    return sendJson(res,202,{state:"waiting",background:true,processing:job.state==="running",position:position(job)},
+      {"X-AIS-Document-Queue":"waiting","Retry-After":"2"});
+  }
+  if (!job.headers) return sendError(res,409,job.error || "Обработка остановлена. Проверьте раздел «Мои PDF».");
+  const bytes = await fs.readFile(path.join(localPdfRoot,id+".bin"));
+  res.writeHead(200,job.headers);
+  res.end(bytes);
+}
+
+async function handleContractDocument(req, res, authUser, queuedBody) {
+  try {
+    const body = queuedBody ?? await readJsonBody(req);
     throwIfDocumentGenerationCancelled();
     const generationDateValues = documentWorkflow.getGenerationDateValues();
     if (body.previewOnly) await assertGeneratedDocumentPreviewRequestAllowed(authUser);
@@ -42570,6 +42709,13 @@ async function route(req, res) {
     await handleFrdoExport(req, res);
     return;
   }
+  if (requestUrl.pathname.startsWith("/api/contracts/pdf-jobs") ||
+      (req.method === "POST" && req.headers["x-ais-local-pdf"] &&
+       ["/api/contracts/student-document","/api/contracts/student-document-queue"].includes(requestUrl.pathname))) {
+    try { await localPdfRequest(req,res,authUser,requestUrl.pathname); }
+    catch { sendError(res,503,"Не удалось обработать запрос. Проверьте раздел «Мои PDF»."); }
+    return;
+  }
   if (req.method === "POST" && req.url === "/api/contracts/student-document") {
     await runCancellableDocumentRequest(req, res, authUser, () => handleContractDocument(req, res, authUser));
     return;
@@ -42621,6 +42767,10 @@ if (isMainThread && require.main === module) {
       .then(() => startLocalMySqlHostMigration())
       .then(() => {
         startOcrRuntimePreparation(true);
+        if (!isHostedDocumentRelayClient() && process.env.AIS_CLOUD_CLIENT !== "1") {
+          localPdfInit = initLocalPdfs().catch(error => { localPdfInit = null; throw error; });
+          localPdfInit.catch(() => console.error("Не удалось открыть хранилище локальных PDF."));
+        }
         startSharedApplicationStateMirror();
         startAutomaticContractExpirationScheduler();
         startTrainingEndNotificationScheduler();
@@ -42634,7 +42784,8 @@ if (isMainThread && require.main === module) {
           if (pathname === "/api/local-update/runtime") {
             if (!requestHasConfiguredGatewaySecret(req)) {sendError(res,404,"Not found");return;}
             const jobs=[...studentImportJobs.values(),...studentExportJobs.values(),...studentDocumentRecognitionJobs.values()]
-              .filter(job=>["running","queued","pending"].includes(job.status)).length;
+              .filter(job=>["running","queued","pending"].includes(job.status)).length
+              + Number(localPdfWorking || [...localPdfJobs.values()].some(job => job.state === "waiting"));
             sendJson(res,200,{activeRequests:localUpdateActiveRequests,jobs:jobs+Number(catalogSync.busy())+Number(Boolean(localMySqlHostMigrationPromise))+Number(Boolean(documentRelayWorker?.status().busy))+Number(Boolean(trainingEndNotificationJobPromise))+Number(Boolean(automaticContractExpirationCheckPromise))+Number(Boolean(sharedStateMirrorRefreshPromise))+Number(Boolean(sharedStateOfflineSyncPromise)),relay:documentRelayWorker?.status() || null,version:localUpdate.version(SERVER_CODE_ROOT)});return;
           }
           if (!["/api/health","/local-update-client.js"].includes(pathname) && localUpdate.BLOCKING.has(localUpdate.readStatus(SERVER_CODE_ROOT).phase)) {

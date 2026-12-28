@@ -762,7 +762,7 @@
       label: part, path: parts.slice(0, index + 1).join("/")
     }))];
     return `<div class="student-webdav-browser-backdrop partner-modal-backdrop" data-documents-backdrop><section class="student-webdav-browser-dialog partner-documents-modal" role="dialog" aria-modal="true" aria-label="Документы партнёра">
-      <header class="student-webdav-browser-head"><div><h2>Документы партнёра</h2><p>Облачная папка на Яндекс‑Диске</p></div><button class="icon-button" data-action="close-documents" type="button" title="Закрыть" aria-label="Закрыть">×</button></header>
+      <header class="student-webdav-browser-head"><div><h2>Документы партнёра</h2><p>Облачная папка на Яндекс‑Диске</p></div><button class="icon-button" data-action="close-documents" type="button" title="Закрыть" aria-label="Закрыть"><span class="ais-cross">×</span></button></header>
       <div class="student-webdav-browser-toolbar partner-documents-toolbar">
         <nav class="student-webdav-browser-path">${crumbs.map((crumb, index) => `<button data-action="open-document-folder" data-path="${escapeAttr(crumb.path)}" type="button" ${index === crumbs.length - 1 ? 'aria-current="page" disabled' : ""}>${escapeHtml(crumb.label)}</button>`).join("")}</nav>
         <div class="partner-documents-view-switch" role="group" aria-label="Режим отображения">

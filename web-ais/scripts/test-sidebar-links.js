@@ -28,8 +28,12 @@ const links = ctx.renderSidebarLinks();
 for (const host of ["edu-plus.ru", "portal.edu-plus.ru"]) {
   assert.ok(links.includes('href="https://' + host + '/" target="_blank" rel="noopener noreferrer"'));
 }
-assert.match(ctx.renderPdfInboxNav(), /href="https:\/\/edu-plus\.ru\/lms\/#my-pdf"/);
+assert.match(ctx.renderPdfInboxNav(), /data-open-pdf-inbox/);
+assert.doesNotMatch(ctx.renderPdfInboxNav(), /href=|target=/);
 ctx.openRequestedPdfInbox();
+assert.equal(opened, 1);
+opened = 0;
+location.hash = "#my-pdf";
 location.protocol = "https:";
 ctx.getCurrentAuthUser = () => ({ role: "student" });
 assert.equal(ctx.renderPdfInboxNav(), "");

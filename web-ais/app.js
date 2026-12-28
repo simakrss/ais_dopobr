@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.726",
+    version: "1.7.727",
     releasedAt: "2026-12-28"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.727",
+      releasedAt: "2026-12-28",
+      changes: ["«Мои PDF» в локальной АИС открывают очередь этого сервера. В корзине можно просмотреть удалённую запись без восстановления. Крестики в окнах выровнены по центру."]
+    },
     {
       version: "1.7.726",
       releasedAt: "2026-12-28",
@@ -13165,7 +13170,7 @@ MAX - https://bizvmax.ru/zifra_plus
       </div>
       <div class="record-lock-notice-actions">
         ${options.actionLabel ? `<button class="primary-button" data-record-lock-notice-action type="button">${escapeHtml(options.actionLabel)}</button>` : ""}
-        <button class="icon-button" data-record-lock-notice-close type="button" title="Закрыть" aria-label="Закрыть уведомление">×</button>
+        <button class="icon-button" data-record-lock-notice-close type="button" title="Закрыть" aria-label="Закрыть уведомление"><span class="ais-cross">×</span></button>
       </div>
     `;
     document.body.appendChild(notice);
@@ -14901,7 +14906,7 @@ MAX - https://bizvmax.ru/zifra_plus
           </div>
           <footer class="modal-actions">
             <button class="danger-button" type="submit">Выключить деморежим</button>
-            <button class="icon-button form-cancel-button" data-action="cancel-database-demo-mode-disable" type="button" title="Отмена" aria-label="Отмена">×</button>
+            <button class="icon-button form-cancel-button" data-action="cancel-database-demo-mode-disable" type="button" title="Отмена" aria-label="Отмена"><span class="ais-cross">×</span></button>
           </footer>
         </form>
       </section>
@@ -16044,7 +16049,7 @@ MAX - https://bizvmax.ru/zifra_plus
             <strong>Допобразование</strong>
             <span>${escapeHtml(state.data.meta.organization)}</span>
           </div>
-          <button class="sidebar-close" data-action="collapse-sidebar" type="button" title="Закрыть панель">×</button>
+          <button class="sidebar-close" data-action="collapse-sidebar" type="button" title="Закрыть панель"><span class="ais-cross">×</span></button>
         </div>
         <nav class="nav-list">
           ${orderedNavItems.map((item) => `
@@ -17065,7 +17070,7 @@ MAX - https://bizvmax.ru/zifra_plus
               <h2>Рентабельность по образовательным программам</h2>
               <small>Общие расходы не учитываются · ширину столбцов можно менять перетаскиванием границ</small>
             </div>
-            <button class="icon-button" data-action="close-statistics-profitability-details" type="button" title="Закрыть" aria-label="Закрыть">×</button>
+            <button class="icon-button" data-action="close-statistics-profitability-details" type="button" title="Закрыть" aria-label="Закрыть"><span class="ais-cross">×</span></button>
           </header>
           <div class="finance-details-content">
             <div class="finance-details-summary" role="status">
@@ -18524,7 +18529,7 @@ MAX - https://bizvmax.ru/zifra_plus
                   <tr data-advertising-exclusion-row data-exclusion-index="${index}">
                     <td>${isAdminUser() ? `<input data-exclusion-field="key" value="${escapeAttr(row.key || "")}" placeholder="name@example.ru или @example.ru">` : escapeHtml(row.key || "")}</td>
                     <td>${isAdminUser() ? `<input data-exclusion-field="note" value="${escapeAttr(row.note || "")}" placeholder="Причина исключения">` : escapeHtml(row.note || "—")}</td>
-                    ${isAdminUser() ? '<td><button class="icon-button danger" data-action="delete-advertising-exclusion" type="button" title="Удалить исключение" aria-label="Удалить исключение">×</button></td>' : ""}
+                    ${isAdminUser() ? '<td><button class="icon-button danger" data-action="delete-advertising-exclusion" type="button" title="Удалить исключение" aria-label="Удалить исключение"><span class="ais-cross">×</span></button></td>' : ""}
                   </tr>
                 `).join("") || '<tr><td colspan="3"><div class="empty-state compact">Исключения ещё не загружены.</div></td></tr>'}
               </tbody>
@@ -20931,7 +20936,7 @@ MAX - https://bizvmax.ru/zifra_plus
     backdrop.className = "modal-backdrop attestation-tasks-backdrop";
     backdrop.dataset.attestationTasks = "";
     backdrop.innerHTML = `<section class="modal attestation-tasks-dialog" role="dialog" aria-modal="true" aria-labelledby="attestationTasksTitle">
-      <header class="modal-head"><div><p class="eyebrow">Формирование документов и контроль подписания</p><h2 id="attestationTasksTitle">Ведомости и протоколы</h2></div><button class="icon-button" data-task-close type="button" title="Закрыть">×</button></header>
+      <header class="modal-head"><div><p class="eyebrow">Формирование документов и контроль подписания</p><h2 id="attestationTasksTitle">Ведомости и протоколы</h2></div><button class="icon-button" data-task-close type="button" title="Закрыть"><span class="ais-cross">×</span></button></header>
       <div class="attestation-tasks-toolbar"><label class="checkbox-line"><input type="checkbox" data-task-send checked>Отправить протоколы председателям комиссий</label><label class="checkbox-line"><input type="checkbox" data-task-preview-each>Просматривать каждый документ перед сохранением</label><button class="ghost-button" data-task-refresh type="button">Обновить список</button></div>
       <p class="muted">Только по выданным документам об образовании: ведомости — КПК и ППП, протоколы к формированию — ППП. Также показаны сформированные, но ещё не подписанные протоколы. Отметку «Подписан» можно установить в карточке слушателя. Председателям отправляются только протоколы; просмотр ничего не сохраняет и не отправляет.</p>
       <div class="attestation-task-table-scroll"><table class="data-table attestation-task-table"><thead><tr><th><label title="Выбрать всех слушателей"><input type="checkbox" data-task-all aria-label="Все слушатели"></label></th><th>Слушатель / программа</th><th>Ведомость экзаменов</th><th>Протокол</th><th>Председатель / Email</th></tr></thead><tbody data-task-rows></tbody></table></div>
@@ -21155,7 +21160,7 @@ MAX - https://bizvmax.ru/zifra_plus
     const backdrop = document.createElement("div"), session = { rows: [], busy: false, running: false, comments: new Map() };
     backdrop.className = "modal-backdrop attestation-tasks-backdrop";
     backdrop.dataset.enrollmentReview = "";
-    backdrop.innerHTML = `<section class="modal enrollment-review-dialog" role="dialog" aria-modal="true" aria-labelledby="enrollmentReviewTitle"><header class="modal-head"><div><p class="eyebrow">Зачисление</p><h2 id="enrollmentReviewTitle">Документы на проверке</h2></div><button class="icon-button" type="button" data-review-close aria-label="Закрыть">×</button></header><div class="attestation-tasks-toolbar"><span data-review-count></span><button class="ghost-button" type="button" data-review-refresh>Обновить список</button></div><div class="attestation-task-table-scroll"><table class="data-table enrollment-review-table"><thead><tr><th>Слушатель / программа</th><th>Отправлено на проверку</th><th>Документы</th><th>Решение и комментарий слушателю</th></tr></thead><tbody></tbody></table></div><progress data-review-progress aria-label="Сохранение решения" hidden></progress><p data-review-notice role="status" aria-live="polite"></p></section>`;
+    backdrop.innerHTML = `<section class="modal enrollment-review-dialog" role="dialog" aria-modal="true" aria-labelledby="enrollmentReviewTitle"><header class="modal-head"><div><p class="eyebrow">Зачисление</p><h2 id="enrollmentReviewTitle">Документы на проверке</h2></div><button class="icon-button" type="button" data-review-close aria-label="Закрыть"><span class="ais-cross">×</span></button></header><div class="attestation-tasks-toolbar"><span data-review-count></span><button class="ghost-button" type="button" data-review-refresh>Обновить список</button></div><div class="attestation-task-table-scroll"><table class="data-table enrollment-review-table"><thead><tr><th>Слушатель / программа</th><th>Отправлено на проверку</th><th>Документы</th><th>Решение и комментарий слушателю</th></tr></thead><tbody></tbody></table></div><progress data-review-progress aria-label="Сохранение решения" hidden></progress><p data-review-notice role="status" aria-live="polite"></p></section>`;
     const notice = text => { backdrop.querySelector("[data-review-notice]").textContent = text; };
     const setBusy = value => {
       session.busy = value;
@@ -21318,7 +21323,7 @@ MAX - https://bizvmax.ru/zifra_plus
       const timestamp = parseTableSortDate(value);
       return timestamp === null ? "—" : new Date(timestamp).toLocaleDateString("ru-RU", { timeZone: "UTC" });
     };
-    dialog.innerHTML = `<header><div><h2 id="general-expense-accounting-title">Общие затраты — не закрыты в бухгалтерии</h2><p>Не закрыто: ${rows.length}. Просрочено: ${rows.filter(row => row.overdue).length}. Срок — 75 дней от поля «Дата» расхода.</p></div><button class="icon-button" type="button" data-close aria-label="Закрыть">×</button></header>
+    dialog.innerHTML = `<header><div><h2 id="general-expense-accounting-title">Общие затраты — не закрыты в бухгалтерии</h2><p>Не закрыто: ${rows.length}. Просрочено: ${rows.filter(row => row.overdue).length}. Срок — 75 дней от поля «Дата» расхода.</p></div><button class="icon-button" type="button" data-close aria-label="Закрыть"><span class="ais-cross">×</span></button></header>
       <div class="general-expense-accounting-table-scroll"><table class="data-table"><thead><tr><th>Контрагент</th><th>Дата расхода</th><th>Номер в расходах</th><th>Сумма</th><th>Закрыть до</th><th>Срок</th></tr></thead><tbody>${rows.map(({ record, dueDate, remainingDays, overdue }) => `<tr class="${overdue ? "is-overdue" : ""}"><td><button class="table-edit-link" type="button" data-expense-accounting-card="${escapeAttr(record.id)}">${escapeHtml(record.counterparty || "Без контрагента")}</button></td><td>${dateText(record.date)}</td><td>${escapeHtml(record.bkExpenseNo)}</td><td>${money(record.amount)}</td><td>${dateText(dueDate)}</td><td>${remainingDays === null ? "Дата не указана" : overdue ? `Просрочено: ${-remainingDays} дн.` : remainingDays === 0 ? "Закрыть сегодня" : `Осталось: ${remainingDays} дн.`}</td></tr>`).join("") || '<tr><td colspan="6">Все расходы закрыты в бухгалтерии.</td></tr>'}</tbody></table></div><p data-error role="alert" hidden></p>`;
     dialog.querySelector("[data-close]").onclick = () => dialog.close();
     dialog.addEventListener("close", () => { dialog.remove(); document.querySelector("[data-action='open-general-expense-accounting']")?.focus(); });
@@ -21776,7 +21781,7 @@ MAX - https://bizvmax.ru/zifra_plus
               <h2>Поступления и затраты</h2>
               <small>${escapeHtml(metricLabel)}</small>
             </div>
-            <button class="icon-button" data-action="close-finance-details" type="button" title="Закрыть" aria-label="Закрыть">×</button>
+            <button class="icon-button" data-action="close-finance-details" type="button" title="Закрыть" aria-label="Закрыть"><span class="ais-cross">×</span></button>
           </header>
           <div class="finance-details-content">
             <div class="finance-details-tabs" role="tablist" aria-label="Раздел финансов">
@@ -22460,7 +22465,7 @@ MAX - https://bizvmax.ru/zifra_plus
         <span>Файл выгрузки сформирован. Портал ФРДО не открылся автоматически.
           <a href="${portalUrl}" target="_blank" rel="noopener noreferrer">Открыть ФРДО ↗</a>
         </span>
-        <button class="icon-button" type="button" aria-label="Закрыть уведомление" title="Закрыть">×</button>
+        <button class="icon-button" type="button" aria-label="Закрыть уведомление" title="Закрыть"><span class="ais-cross">×</span></button>
       `;
       notice.querySelector("button")?.addEventListener("click", () => notice.remove());
       document.body.appendChild(notice);
@@ -22920,6 +22925,46 @@ MAX - https://bizvmax.ru/zifra_plus
     return String(deletedBy.name || deletedBy.login || item.deletedBy || "Неизвестно").trim() || "Неизвестно";
   }
 
+  function showDeletedRecord(id) {
+    const item = state.data.collections.recycleBin?.find(row => String(row.id) === id);
+    if (!item?.record) return;
+    const fields = item.configId === "students" ? studentAllFields : configs[item.configId]?.fields || [];
+    const labels = new Map(fields.map(field => [field.key, field.label]));
+    labels.set("id", "Идентификатор");
+    const renderFields = (record, depth = 0) => {
+      if (depth > 10) return "…";
+      const entries = Object.entries(record).filter(([, value]) => value != null && value !== ""
+        && !(Array.isArray(value) && !value.length));
+      return entries.length ? '<dl class="deleted-fields">' + entries.map(([key, value]) => {
+        const label = Array.isArray(record) ? "№ " + (Number(key) + 1) : labels.get(key) || key;
+        let content;
+        if (isAuditSensitiveField(key) || isAuditSensitiveField(label) || /^data:/i.test(typeof value === "string" ? value : "")) content = "[скрыто]";
+        else if (typeof value === "object") content = renderFields(value, depth + 1);
+        else if (typeof value === "boolean") content = value ? "Да" : "Нет";
+        else content = escapeHtml(String(value));
+        return `<div><dt>${escapeHtml(label)}</dt><dd>${content}</dd></div>`;
+      }).join("") + "</dl>" : "Нет заполненных полей";
+    };
+    const dialog = document.createElement("dialog");
+    dialog.className = "modal deleted-record";
+    dialog.setAttribute("aria-labelledby","deletedRecordTitle");
+    const expenses = item.related?.globalDirectExpenses;
+    dialog.innerHTML = `
+      <header class="modal-head"><div><p class="eyebrow">${escapeHtml(getRecycleBinItemTypeLabel(item))} · Только просмотр</p>
+        <h2 id="deletedRecordTitle">${escapeHtml(getRecycleBinItemLabel(item))}</h2></div>
+        <button type="button" class="icon-button" aria-label="Закрыть"><span class="ais-cross">×</span></button></header>
+      <section class="deleted-content">
+        <p>Удалено ${escapeHtml(formatDateTimeRu(item.deletedAt) || "—")} · ${escapeHtml(getRecycleBinDeletedByLabel(item))}</p>
+        ${renderFields(item.record)}
+        ${expenses?.length ? "<h3>Связанные прямые затраты</h3>" + renderFields(expenses) : ""}
+      </section>
+      <footer class="modal-actions"><button type="button" class="ghost-button">Закрыть</button></footer>`;
+    dialog.querySelectorAll("button").forEach(button => button.onclick = () => dialog.close());
+    dialog.addEventListener("close", () => dialog.remove(), {once:true});
+    document.body.append(dialog);
+    dialog.showModal();
+  }
+
   function renderRecycleBin() {
     const rows = [...(state.data.collections.recycleBin || [])]
       .sort((left, right) => String(right.deletedAt || "").localeCompare(String(left.deletedAt || "")));
@@ -22955,6 +23000,7 @@ MAX - https://bizvmax.ru/zifra_plus
                     <td>${escapeHtml(getRecycleBinDeletedByLabel(item))}</td>
                     <td>
                       <div class="recycle-bin-actions">
+                        <button class="ghost-button compact-button" type="button" data-view-deleted="${escapeAttr(item.id)}">Просмотр</button>
                         <button
                           class="ghost-button compact-button"
                           data-action="restore-recycle-bin-item"
@@ -23777,7 +23823,7 @@ MAX - https://bizvmax.ru/zifra_plus
     backdrop.innerHTML = `<section class="modal custom-record-email-dialog student-program-promo-dialog" role="dialog" aria-modal="true" aria-labelledby="applicationDialogueTitle">
       <header class="modal-head custom-record-email-head"><div><h2 id="applicationDialogueTitle">Сообщение для диалога</h2><p>${escapeHtml(row.name || "")}</p>
         <div data-dialogue-amount role="status" hidden></div></div>
-        <button type="button" class="icon-button" data-dialogue-close aria-label="Закрыть">×</button></header>
+        <button type="button" class="icon-button" data-dialogue-close aria-label="Закрыть"><span class="ais-cross">×</span></button></header>
       <div class="custom-record-email-body">
         <label class="custom-record-email-message-field">Текст сообщения<textarea rows="10"></textarea></label>
       </div>
@@ -24876,7 +24922,7 @@ MAX - https://bizvmax.ru/zifra_plus
                 <p class="eyebrow">Слушатели и заявки</p>
                 <h2>Импорт слушателей</h2>
               </div>
-              <button class="icon-button" data-action="close-student-applications-import" type="button" title="Закрыть" aria-label="Закрыть">×</button>
+              <button class="icon-button" data-action="close-student-applications-import" type="button" title="Закрыть" aria-label="Закрыть"><span class="ais-cross">×</span></button>
             </header>
 
             <div class="student-applications-import-body">
@@ -27241,7 +27287,7 @@ MAX - https://bizvmax.ru/zifra_plus
         <div class="table-options-panel ${isStudentApplicationsImport ? "student-applications-table-options-panel" : ""}" role="dialog" aria-label="Опции таблицы">
           <div class="table-options-head">
             <strong>Опции таблицы</strong>
-            <button class="icon-button" data-action="close-table-options" type="button" title="Закрыть">×</button>
+            <button class="icon-button" data-action="close-table-options" type="button" title="Закрыть"><span class="ais-cross">×</span></button>
           </div>
           ${configId === "students" ? `<label class="ghost-button table-option-command table-option-toggle"><input type="checkbox" data-action="set-student-groups-visible" ${state.tableSettings.students?.showGroups !== false ? "checked" : ""}><span>Показывать группы</span></label>` : ""}
           ${canCopyStudentContacts ? `<button class="ghost-button table-option-command" data-action="copy-selected-student-contacts" data-config="${configId}" type="button" title="Выделите строки галочками. Копируются ФИО, телефон, email, организация и должность в формате карточки слушателя." ${selectedContactCount ? "" : "disabled"}>Копировать контакты</button>` : ""}
@@ -27847,7 +27893,7 @@ MAX - https://bizvmax.ru/zifra_plus
         ${items.length ? items.map((value) => `
           <span class="chip dictionary-value-chip" draggable="true" data-dict="${escapeAttr(dict)}" data-value="${escapeAttr(value)}" title="Перетащите, чтобы изменить порядок">
             ${escapeHtml(value)}
-            <button data-action="dict-remove" data-dict="${escapeAttr(dict)}" data-value="${escapeAttr(value)}" type="button">×</button>
+            <button data-action="dict-remove" data-dict="${escapeAttr(dict)}" data-value="${escapeAttr(value)}" type="button"><span class="ais-cross">×</span></button>
           </span>
         `).join("") : `<span class="lookup-empty">Значений пока нет</span>`}
       </div>
@@ -28200,7 +28246,7 @@ MAX - https://bizvmax.ru/zifra_plus
             <p class="eyebrow">Настройки → Комиссии</p>
             <h2 id="programCommissionSettingDialogTitle">${create ? "Новое множество комиссий" : escapeHtml(draft.name || "Множество без названия")}</h2>
           </div>
-          <button class="icon-button" data-action="close-program-commission-set-dialog" type="button" title="Закрыть" aria-label="Закрыть">×</button>
+          <button class="icon-button" data-action="close-program-commission-set-dialog" type="button" title="Закрыть" aria-label="Закрыть"><span class="ais-cross">×</span></button>
         </header>
         <form data-action="save-program-commission-set-dialog">
           <div class="program-commission-setting-dialog-body">
@@ -30486,7 +30532,7 @@ MAX - https://bizvmax.ru/zifra_plus
               <p class="eyebrow">Конструктор документов</p>
               <h2>Добавить источник</h2>
             </div>
-            <button class="icon-button" data-action="close-document-template-link-dialog" type="button" title="Закрыть">×</button>
+            <button class="icon-button" data-action="close-document-template-link-dialog" type="button" title="Закрыть"><span class="ais-cross">×</span></button>
           </header>
           <form class="document-link-form" data-action="submit-document-template-link">
             <label>
@@ -30495,7 +30541,7 @@ MAX - https://bizvmax.ru/zifra_plus
             </label>
             <footer class="modal-actions">
               <button class="primary-button" type="submit">Добавить</button>
-              <button class="icon-button form-cancel-button" data-action="close-document-template-link-dialog" type="button" title="Отмена" aria-label="Отмена">×</button>
+              <button class="icon-button form-cancel-button" data-action="close-document-template-link-dialog" type="button" title="Отмена" aria-label="Отмена"><span class="ais-cross">×</span></button>
             </footer>
           </form>
         </section>
@@ -30566,7 +30612,7 @@ MAX - https://bizvmax.ru/zifra_plus
                   <span>Обновить данные</span>
                 </button>
                 <button class="primary-button" form="documentTemplateSettingsForm" type="submit">Сохранить</button>
-                <button class="icon-button form-cancel-button" data-action="close-document-template-settings" type="button" title="Отмена" aria-label="Отмена">×</button>
+                <button class="icon-button form-cancel-button" data-action="close-document-template-settings" type="button" title="Отмена" aria-label="Отмена"><span class="ais-cross">×</span></button>
               </div>
             </div>
           </header>
@@ -30833,7 +30879,7 @@ MAX - https://bizvmax.ru/zifra_plus
         if (!availableTokens.has(part)) {
           return globalThis.window?.AISFieldHtmlLinks?.renderLinks(part) || escapeHtml(part);
         }
-        return `<span class="document-save-folder-token" contenteditable="false" data-template-token="${escapeAttr(part)}" data-document-save-folder-token><span>${escapeHtml(part)}</span><button data-action="remove-document-save-folder-token" type="button" title="Удалить поле" aria-label="Удалить поле ${escapeAttr(part)}">×</button></span>`;
+        return `<span class="document-save-folder-token" contenteditable="false" data-template-token="${escapeAttr(part)}" data-document-save-folder-token><span>${escapeHtml(part)}</span><button data-action="remove-document-save-folder-token" type="button" title="Удалить поле" aria-label="Удалить поле ${escapeAttr(part)}"><span class="ais-cross">×</span></button></span>`;
       })
       .join("");
   }
@@ -31550,7 +31596,7 @@ MAX - https://bizvmax.ru/zifra_plus
                 </svg>
                 <span>Скачать CSV</span>
               </button>
-              <button class="icon-button" data-action="close-student-audit-log" type="button" title="Закрыть" aria-label="Закрыть">×</button>
+              <button class="icon-button" data-action="close-student-audit-log" type="button" title="Закрыть" aria-label="Закрыть"><span class="ais-cross">×</span></button>
             </div>
           </header>
           <div class="student-audit-content">
@@ -32377,7 +32423,7 @@ MAX - https://bizvmax.ru/zifra_plus
           </div>
           <div class="admin-mailbox-card-actions">
             <button class="ghost-button compact-button" data-action="test-document-mailbox" type="button">Проверить</button>
-            <button class="icon-button" data-action="remove-document-mailbox" type="button" title="Удалить ящик" aria-label="Удалить ящик">×</button>
+            <button class="icon-button" data-action="remove-document-mailbox" type="button" title="Удалить ящик" aria-label="Удалить ящик"><span class="ais-cross">×</span></button>
           </div>
         </div>
         <div class="admin-email-settings-grid">
@@ -33490,19 +33536,13 @@ MAX - https://bizvmax.ru/zifra_plus
   }
 
   function pdfInboxAvailable() {
-    return window.location.protocol === "https:" && canAccessPdfInbox();
-  }
-
-  function canAccessPdfInbox() {
     return !isDatabaseDemoMode() && ["admin", "manager"].includes(getCurrentAuthUser().role);
   }
 
   function renderPdfInboxNav() {
-    if (!canAccessPdfInbox()) return "";
+    if (!pdfInboxAvailable()) return "";
     const label = '<span class="nav-icon" aria-hidden="true">↓</span><span>Мои PDF</span>';
-    if (pdfInboxAvailable()) return `<button class="nav-item" data-open-pdf-inbox type="button">${label}</button>`;
-    // PDF jobs are hosted in the cloud. Never forward local credentials or document identifiers.
-    return `<a class="nav-item ais-cloud-pdf" href="https://edu-plus.ru/lms/#my-pdf" target="_blank" rel="noopener noreferrer" title="Открыть «Мои PDF» в облачной АИС">${label}<span aria-hidden="true">↗</span></a>`;
+    return `<button class="nav-item" data-open-pdf-inbox type="button">${label}</button>`;
   }
 
   function openRequestedPdfInbox() {
@@ -33520,7 +33560,7 @@ MAX - https://bizvmax.ru/zifra_plus
     dialog.innerHTML = `
       <header class="modal-head">
         <h2 id="pdfInboxTitle">Мои PDF</h2>
-        <button class="icon-button" data-pdf-close type="button" aria-label="Закрыть">×</button>
+        <button class="icon-button" data-pdf-close type="button" aria-label="Закрыть"><span class="ais-cross">×</span></button>
       </header>
       <p class="pdf-inbox-hint">Готовые файлы доступны 72 часа. Вкладку можно закрыть. Предпросмотр не подтверждает сохранение или отправку письма.</p>
       <div class="pdf-inbox-message" role="status" aria-live="polite">Загрузка…</div>
@@ -33593,7 +33633,7 @@ MAX - https://bizvmax.ru/zifra_plus
       try {
         const {items} = await request(base, "GET");
         if (!dialog.open) return;
-        message.textContent = items.length ? "" : "Пока нет документов. Здесь появятся PDF, отправленные в очередь на сайте.";
+        message.textContent = items.length ? "" : "Пока нет документов. Здесь появятся PDF, отправленные в очередь в этой АИС.";
         list.replaceChildren(...items.map(row));
         if (items.some(item => ["waiting", "running"].includes(item.state))) timer = window.setTimeout(update, 12000);
       } catch (error) {
@@ -33619,7 +33659,7 @@ MAX - https://bizvmax.ru/zifra_plus
               <p class="eyebrow">Учётная запись</p>
               <h2>Личный кабинет</h2>
             </div>
-            <button class="icon-button" data-action="close-profile" type="button" title="Закрыть" aria-label="Закрыть">×</button>
+            <button class="icon-button" data-action="close-profile" type="button" title="Закрыть" aria-label="Закрыть"><span class="ais-cross">×</span></button>
           </header>
           <div class="account-profile-content">
             <section class="account-profile-summary">
@@ -33692,7 +33732,7 @@ MAX - https://bizvmax.ru/zifra_plus
               <p class="eyebrow">О программе</p>
               <h2 id="release-history-title">История изменений</h2>
             </div>
-            <button class="icon-button" data-action="close-release-history" type="button" title="Закрыть" aria-label="Закрыть">×</button>
+            <button class="icon-button" data-action="close-release-history" type="button" title="Закрыть" aria-label="Закрыть"><span class="ais-cross">×</span></button>
           </header>
           <div class="release-history-content">
             <ol class="release-history-list">
@@ -34009,7 +34049,7 @@ MAX - https://bizvmax.ru/zifra_plus
               <p class="eyebrow">${escapeHtml(result.eyebrow || "Операция с базой")}</p>
               <h2 id="database-operation-result-title">${escapeHtml(result.title || "Результат операции")}</h2>
             </div>
-            <button class="icon-button" data-action="close-database-operation-result" type="button" title="Закрыть" aria-label="Закрыть">×</button>
+            <button class="icon-button" data-action="close-database-operation-result" type="button" title="Закрыть" aria-label="Закрыть"><span class="ais-cross">×</span></button>
           </header>
           <div class="database-operation-result-content">
             <div class="database-operation-result-summary">
@@ -34346,7 +34386,7 @@ MAX - https://bizvmax.ru/zifra_plus
               <h2 id="student-database-operation-history-title">История операций</h2>
               <p>${entries.length} из ${allEntries.length} ${pluralizeRu(allEntries.length, "операция", "операции", "операций")}</p>
             </div>
-            <button class="icon-button" data-action="close-student-database-operation-history" type="button" title="Закрыть" aria-label="Закрыть">×</button>
+            <button class="icon-button" data-action="close-student-database-operation-history" type="button" title="Закрыть" aria-label="Закрыть"><span class="ais-cross">×</span></button>
           </header>
           <div class="student-database-operation-history-content">
             <form class="student-database-operation-history-filters" data-action="filter-student-database-operation-history">
@@ -34529,7 +34569,7 @@ MAX - https://bizvmax.ru/zifra_plus
     const filters = state.authUsersFilters;
     const select = (key, label, options) => `<label><span>${label}</span><select data-auth-users-filter="${key}" aria-label="${label}"><option value="">Все</option>${options.map(([value, text]) => `<option value="${value}" ${filters[key] === value ? "selected" : ""}>${text}</option>`).join("")}</select></label>`;
     return `<div class="auth-users-toolbar">
-      <label class="auth-users-search"><span>Поиск сотрудников</span><span class="auth-users-search-control"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6"></circle><path d="m15 15 6 6"></path></svg><input type="search" data-auth-users-filter="query" value="${escapeAttr(filters.query)}" placeholder="ФИО, логин, Email, телефон" aria-label="Поиск сотрудников"><button type="button" data-action="clear-auth-users-search" title="Очистить поиск" aria-label="Очистить поиск" ${filters.query ? "" : "hidden"}>×</button></span></label>
+      <label class="auth-users-search"><span>Поиск сотрудников</span><span class="auth-users-search-control"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6"></circle><path d="m15 15 6 6"></path></svg><input type="search" data-auth-users-filter="query" value="${escapeAttr(filters.query)}" placeholder="ФИО, логин, Email, телефон" aria-label="Поиск сотрудников"><button type="button" data-action="clear-auth-users-search" title="Очистить поиск" aria-label="Очистить поиск" ${filters.query ? "" : "hidden"}><span class="ais-cross">×</span></button></span></label>
       ${select("role", "Роль", [["partner", "Сотрудник / партнёр"], ["manager", "Менеджер"], ["admin", "Администратор"]])}
       ${select("status", "Статус", [["active", "Активен"], ["blocked", "Заблокирован"]])}
       ${select("source", "Источник", [["employee", "Карточка сотрудника"], ["manual", "Ручная запись"]])}
@@ -34568,7 +34608,7 @@ MAX - https://bizvmax.ru/zifra_plus
     if (!user) return "";
     return `<div class="modal-backdrop auth-user-editor-backdrop" data-action="close-auth-user-editor">
       <section class="modal auth-user-editor-modal" role="dialog" aria-modal="true" aria-label="Параметры пользователя">
-        <header class="modal-head"><h2>${user.id ? "Параметры пользователя" : "Новый пользователь"}</h2><button class="icon-button" data-action="close-auth-user-editor" type="button" aria-label="Закрыть" ${state.authUserSaving ? "disabled" : ""}>×</button></header>
+        <header class="modal-head"><h2>${user.id ? "Параметры пользователя" : "Новый пользователь"}</h2><button class="icon-button" data-action="close-auth-user-editor" type="button" aria-label="Закрыть" ${state.authUserSaving ? "disabled" : ""}><span class="ais-cross">×</span></button></header>
         <div class="auth-user-editor-body">${state.authUsersError ? `<p class="user-management-message is-error" role="alert">${escapeHtml(state.authUsersError)}</p>` : ""}${renderAuthUserEditor(user)}</div>
       </section></div>`;
   }
@@ -34673,7 +34713,7 @@ MAX - https://bizvmax.ru/zifra_plus
             </div>
             <div class="modal-head-actions">
               <button class="primary-button" data-action="create-auth-user" type="button">Добавить пользователя</button>
-              <button class="icon-button" data-action="close-user-management" type="button" title="Закрыть" aria-label="Закрыть">×</button>
+              <button class="icon-button" data-action="close-user-management" type="button" title="Закрыть" aria-label="Закрыть"><span class="ais-cross">×</span></button>
             </div>
           </header>
           ${renderAuthUserManagementContent()}
@@ -35020,7 +35060,7 @@ MAX - https://bizvmax.ru/zifra_plus
               </div>
               <div class="modal-head-actions">
                 <button class="primary-button" type="submit">Сохранить</button>
-                <button class="icon-button form-cancel-button" data-action="close-modal" type="button" title="Отмена" aria-label="Отмена">×</button>
+                <button class="icon-button form-cancel-button" data-action="close-modal" type="button" title="Отмена" aria-label="Отмена"><span class="ais-cross">×</span></button>
               </div>
             </header>
             <div class="form-grid">
@@ -36091,7 +36131,7 @@ MAX - https://bizvmax.ru/zifra_plus
             title="Сбросить фильтры"
             aria-label="Сбросить фильтры"
             ${employeePaymentFiltersAreActive(filters) ? "" : "disabled"}
-          >×</button>
+          ><span class="ais-cross">×</span></button>
         </div>
       `;
     }
@@ -36917,7 +36957,7 @@ MAX - https://bizvmax.ru/zifra_plus
           <section class="modal employee-expense-editor" role="dialog" aria-modal="true" aria-labelledby="employee-expense-editor-title">
             <header class="modal-head">
               <div><h2 id="employee-expense-editor-title">Запись оплаты не найдена</h2></div>
-              <button class="icon-button" data-action="close-employee-expense-editor" type="button" title="Закрыть" aria-label="Закрыть">×</button>
+              <button class="icon-button" data-action="close-employee-expense-editor" type="button" title="Закрыть" aria-label="Закрыть"><span class="ais-cross">×</span></button>
             </header>
             <div class="employee-expense-editor-missing">Запись была удалена или перенесена.</div>
           </section>
@@ -36937,7 +36977,7 @@ MAX - https://bizvmax.ru/zifra_plus
                 <h2 id="employee-expense-editor-title">Редактирование записи оплаты</h2>
                 <p>${escapeHtml(description)}</p>
               </div>
-              <button class="icon-button" data-action="close-employee-expense-editor" type="button" title="Закрыть" aria-label="Закрыть">×</button>
+              <button class="icon-button" data-action="close-employee-expense-editor" type="button" title="Закрыть" aria-label="Закрыть"><span class="ais-cross">×</span></button>
             </header>
             <div class="form-grid employee-expense-editor-grid employee-payment-editor-grid">
               ${renderEmployeePaymentEditorFields(context)}
@@ -36952,7 +36992,7 @@ MAX - https://bizvmax.ru/zifra_plus
             ` : ""}
             <footer class="modal-actions employee-expense-editor-actions">
               <button class="primary-button" type="submit">Сохранить оплату</button>
-              <button class="icon-button form-cancel-button" data-action="close-employee-expense-editor" type="button" title="Отмена" aria-label="Отмена">×</button>
+              <button class="icon-button form-cancel-button" data-action="close-employee-expense-editor" type="button" title="Отмена" aria-label="Отмена"><span class="ais-cross">×</span></button>
             </footer>
           </form>
         </section>
@@ -37086,7 +37126,7 @@ MAX - https://bizvmax.ru/zifra_plus
                   ` : ""}
                   <button class="primary-button" type="submit">Сохранить</button>
                   ${renderCardWindowControls()}
-                  <button class="icon-button form-cancel-button" data-action="close-modal" type="button" title="Отмена" aria-label="Отмена">×</button>
+                  <button class="icon-button form-cancel-button" data-action="close-modal" type="button" title="Отмена" aria-label="Отмена"><span class="ais-cross">×</span></button>
                 </div>
                 <div class="student-card-secondary-actions">
                   <div class="card-header-context-actions">
@@ -37257,7 +37297,7 @@ MAX - https://bizvmax.ru/zifra_plus
               </div>
               <div class="modal-head-actions">
                 <button class="primary-button" type="submit">Сохранить</button>
-                <button class="icon-button form-cancel-button" data-action="close-modal" type="button" title="Отмена" aria-label="Отмена">×</button>
+                <button class="icon-button form-cancel-button" data-action="close-modal" type="button" title="Отмена" aria-label="Отмена"><span class="ais-cross">×</span></button>
               </div>
             </header>
             <div class="form-grid">
@@ -37495,7 +37535,7 @@ MAX - https://bizvmax.ru/zifra_plus
     dialog.className = "modal program-site-dialog";
     dialog.dataset.programSiteDialog = "";
     dialog.setAttribute("aria-label", "Добавить вариант на лендинг");
-    dialog.innerHTML = `<header class="modal-head"><h2>Добавить вариант на лендинг</h2><button class="icon-button" type="button" data-variant-close aria-label="Закрыть">×</button></header>
+    dialog.innerHTML = `<header class="modal-head"><h2>Добавить вариант на лендинг</h2><button class="icon-button" type="button" data-variant-close aria-label="Закрыть"><span class="ais-cross">×</span></button></header>
       <div class="program-site-body"><div data-variant-preview></div>
       <p class="muted">Будет создан и опубликован отдельный товар. На лендинг добавятся новый ценовой блок, учебный план и изображения всех страниц документа об образовании. Прежние варианты, образцы, название страницы, описание и отзывы сохранятся.</p>
       <div class="program-site-progress" data-site-progress hidden><progress aria-label="Добавление варианта"></progress><span role="status" aria-live="polite" data-site-progress-label></span><time data-site-progress-time>0:00</time></div>
@@ -37571,7 +37611,7 @@ MAX - https://bizvmax.ru/zifra_plus
     dialog.className = "modal program-site-dialog";
     dialog.dataset.programSiteDialog = "";
     dialog.setAttribute("aria-label", "Видимость вариантов на лендинге");
-    dialog.innerHTML = `<header class="modal-head"><h2>Видимость вариантов</h2><button class="icon-button" type="button" data-visibility-close aria-label="Закрыть">×</button></header>
+    dialog.innerHTML = `<header class="modal-head"><h2>Видимость вариантов</h2><button class="icon-button" type="button" data-visibility-close aria-label="Закрыть"><span class="ais-cross">×</span></button></header>
       <div class="program-site-body"><label>Вариант / товар<select data-visibility-product disabled></select></label>
       <label class="program-site-review"><input type="checkbox" data-visibility-visible disabled><span>Показывать вариант на лендинге</span></label>
       <p class="muted">Скрывается ценовой блок; у добавленного варианта также скрываются связанные учебный план и образцы документов. Данные сохраняются. Товар в интернет-магазине не удаляется и не изменяется. Вернуть вариант можно этой же галочкой.</p>
@@ -37874,7 +37914,7 @@ MAX - https://bizvmax.ru/zifra_plus
     dialog.className = "modal program-site-dialog";
     dialog.dataset.programPriceReminder = "";
     dialog.setAttribute("aria-label", "После изменения цен");
-    dialog.innerHTML = `<header class="modal-head"><h2>Цены обновлены</h2><button class="icon-button" type="button" aria-label="Закрыть">×</button></header>
+    dialog.innerHTML = `<header class="modal-head"><h2>Цены обновлены</h2><button class="icon-button" type="button" aria-label="Закрыть"><span class="ais-cross">×</span></button></header>
       <div class="program-site-body"><p>Изменены цены программ: ${count}.</p><p><strong>Необходимо обновить приказ о наборе и коммерческие предложения.</strong></p><p class="muted">Эти документы автоматически не изменялись.</p><div class="program-site-actions"><button class="primary-button" type="button">Понятно</button></div></div>`;
     const close = () => { dialog.close(); dialog.remove(); };
     dialog.querySelectorAll("button").forEach(button => button.addEventListener("click", close));
@@ -37891,7 +37931,7 @@ MAX - https://bizvmax.ru/zifra_plus
     dialog.className = "modal program-site-dialog program-site-bulk-dialog";
     dialog.dataset.programSiteDialog = "";
     dialog.setAttribute("aria-label", "Групповое обновление программ на сайтах");
-    dialog.innerHTML = `<header class="modal-head"><h2>Обновить программы на сайтах</h2><button class="icon-button" data-bulk-close type="button" aria-label="Закрыть">×</button></header>
+    dialog.innerHTML = `<header class="modal-head"><h2>Обновить программы на сайтах</h2><button class="icon-button" data-bulk-close type="button" aria-label="Закрыть"><span class="ais-cross">×</span></button></header>
       <div class="program-site-body"><div class="program-site-bulk-settings">
       <label>Программы<select data-bulk-scope><option value="all">Все программы АИС (${records.length})</option><option value="selected" ${selectedIds.size ? "" : "disabled"}>Выбранные в таблице (${selectedIds.size})</option></select></label>
       <label>Вид программы<select data-bulk-type><option value="">Все виды</option>${["ПРО","ДОП","КПК","ППП"].map(type => `<option>${type}</option>`).join("")}</select></label>
@@ -38070,7 +38110,7 @@ MAX - https://bizvmax.ru/zifra_plus
     dialog.className = "modal program-site-dialog program-site-sync-dialog";
     dialog.dataset.programSiteDialog = "";
     dialog.setAttribute("aria-label", "Синхронизация программы с сайтами");
-    dialog.innerHTML = `<header class="modal-head"><h2>Синхронизация с сайтами</h2><button type="button" class="icon-button" data-sync-close aria-label="Закрыть">×</button></header>
+    dialog.innerHTML = `<header class="modal-head"><h2>Синхронизация с сайтами</h2><button type="button" class="icon-button" data-sync-close aria-label="Закрыть"><span class="ais-cross">×</span></button></header>
       <div class="program-site-body">${progressMarkup}${webinar ? `<div class="form-grid program-site-fields program-site-sync-webinar"><label><span>Дата вебинара</span><input data-sync-date type="date" value="${escapeAttr(card.elements.webinarDate?.value ?? program.webinarDate ?? "")}"></label><label><span>Время (Москва)</span><input data-sync-time type="time" value="${escapeAttr(card.elements.webinarTime?.value ?? program.webinarTime ?? "")}"></label><div class="program-site-sync-jazz"><label><span>Ссылка подключения — из отчёта по оценкам</span><input data-sync-jazz type="url" value="${escapeAttr(card.elements.gradeReportUrl?.value ?? program.gradeReportUrl ?? "")}" placeholder="https://salutejazz.ru/calls/…" title="Из поля «Ссылка на отчет по оценкам». Правка сохраняется в это же поле; пустая ссылка не меняет подключение на сайте."></label><a href="https://salutejazz.ru/calls" target="_blank" rel="noopener noreferrer" class="ghost-button compact-button" title="Создать ссылку SberJazz">Создать ↗</a></div></div>` : ""}${renderProgramSiteImagePicker()}<div data-sync-catalog-progress>${progressMarkup}</div><button type="button" class="ghost-button" data-sync-catalog-retry hidden>Повторить загрузку изображений</button><div data-sync-preview></div><p role="status" aria-live="polite" data-sync-status></p>
       <div class="program-site-actions"><button class="primary-button" type="button" data-sync-apply disabled>Обновить сайт и магазин</button><button class="ghost-button" type="button" data-sync-refresh>Обновить проверку</button></div></div>`;
     document.body.appendChild(dialog);
@@ -38365,7 +38405,7 @@ MAX - https://bizvmax.ru/zifra_plus
     dialog.dataset.programSiteDialog = "";
     dialog.setAttribute("aria-label", "Создать программу на сайте");
     dialog.innerHTML = `
-      <header class="modal-head"><div><p class="eyebrow">Генератор ${escapeHtml(type)}</p><h2>Создать на сайте</h2></div><button class="icon-button" type="button" data-site-close aria-label="Закрыть">×</button></header>
+      <header class="modal-head"><div><p class="eyebrow">Генератор ${escapeHtml(type)}</p><h2>Создать на сайте</h2></div><button class="icon-button" type="button" data-site-close aria-label="Закрыть"><span class="ais-cross">×</span></button></header>
       <div class="program-site-body">
         <p><strong>${escapeHtml(program.name)}</strong></p>
         <p class="muted">Подготовьте черновики → проверьте в WordPress → опубликуйте. ${type === "ПРО" ? "Ссылку SberJazz укажите в параметрах ниже." : "SberJazz не требуется."} ${bilingual ? "Образцы сертификатов RU/EN" : type === "КПК" ? "Образцы удостоверения и всех страниц приложения" : "Образцы диплома и всех страниц приложения"} создаются автоматически по соответствующему шаблону конструктора документов. Отзывы и фотографии из прототипа сохраняются.</p>
@@ -38662,7 +38702,7 @@ MAX - https://bizvmax.ru/zifra_plus
                   ` : ""}
                   <div class="program-card-save-actions">
                     <button class="primary-button" type="submit">${state.modal?.duplicateLandingMode === "new" ? "Сохранить и создать лендинг" : "Сохранить"}</button>
-                    <button class="icon-button form-cancel-button" data-action="close-modal" type="button" title="Отмена" aria-label="Отмена">×</button>
+                    <button class="icon-button form-cancel-button" data-action="close-modal" type="button" title="Отмена" aria-label="Отмена"><span class="ais-cross">×</span></button>
                   </div>
                 </div>
                 <div class="student-card-nav program-card-nav" aria-label="Переход между карточками программ">
@@ -39665,7 +39705,7 @@ MAX - https://bizvmax.ru/zifra_plus
     const dialog = document.createElement("dialog"); dialog.className = "modal student-access-dialog";
     dialog.setAttribute("aria-labelledby", "student-access-title");
     const href = window.AIS_AUTH_API.appUrl(`?student-cabinet=${encodeURIComponent(record.id)}`);
-    dialog.innerHTML = `<header class="modal-head"><h2 id="student-access-title">Кабинет слушателя</h2><button class="icon-button" type="button" data-close aria-label="Закрыть">×</button></header>
+    dialog.innerHTML = `<header class="modal-head"><h2 id="student-access-title">Кабинет слушателя</h2><button class="icon-button" type="button" data-close aria-label="Закрыть"><span class="ais-cross">×</span></button></header>
       <div class="form-grid student-form-grid student-access-body"><p class="muted student-access-status">${escapeHtml(record.enrollmentReviewStatus || "Заполняется")}</p>
       <a class="primary-button" data-open-student-cabinet href="${escapeAttr(href)}" target="_blank" rel="noopener noreferrer">Открыть личный кабинет ↗</a>
       <label><span>Логин</span><input readonly value="${escapeAttr(record.studentPortalLogin || record.login || "")}"></label>
@@ -39683,7 +39723,7 @@ MAX - https://bizvmax.ru/zifra_plus
     const dialog = document.createElement("dialog"); dialog.className = "modal student-access-dialog student-access-email-dialog";
     dialog.dataset.mailStudent = String(studentId);
     dialog.setAttribute("aria-labelledby", "student-access-email-title");
-    dialog.innerHTML = `<header class="modal-head"><div><p class="eyebrow">Личный кабинет слушателя</p><h2 id="student-access-email-title">Письмо с данными доступа</h2></div><button type="button" class="icon-button" data-access-email-close aria-label="Закрыть">×</button></header>
+    dialog.innerHTML = `<header class="modal-head"><div><p class="eyebrow">Личный кабинет слушателя</p><h2 id="student-access-email-title">Письмо с данными доступа</h2></div><button type="button" class="icon-button" data-access-email-close aria-label="Закрыть"><span class="ais-cross">×</span></button></header>
       <div class="form-grid student-form-grid student-access-body"><label><span>Получатель</span><input readonly data-access-email-to></label><label><span>Тема письма</span><input data-access-email-subject maxlength="200" disabled></label>
       <iframe data-access-email-frame title="Предварительный просмотр письма с доступом" sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer"></iframe></div>
       <footer class="modal-actions"><div class="student-access-email-status" role="status" aria-live="polite"><span class="auth-spinner" data-access-email-busy hidden aria-hidden="true"></span><span data-access-email-status></span></div>
@@ -39838,7 +39878,7 @@ MAX - https://bizvmax.ru/zifra_plus
     if (scans.length > 1) {
       const dialog = document.createElement("dialog");
       dialog.className = "modal student-award-download-dialog";
-      dialog.innerHTML = `<header class="modal-head"><h2>Скачать скан документа</h2><button type="button" class="icon-button" data-close title="Закрыть" aria-label="Закрыть">×</button></header>
+      dialog.innerHTML = `<header class="modal-head"><h2>Скачать скан документа</h2><button type="button" class="icon-button" data-close title="Закрыть" aria-label="Закрыть"><span class="ais-cross">×</span></button></header>
         <form class="form-grid" method="dialog"><label>Скан документа<select name="file">${scans.map((entry, index) => `<option value="${escapeAttr(entry.id)}">${escapeHtml(`Скан ${index + 1} · ${entry.uploadedAt ? new Date(entry.uploadedAt).toLocaleString("ru-RU") : "Дата не указана"} · ${String(entry.name).split(".").at(-1).toUpperCase()}`)}</option>`).join("")}</select></label>
         <footer class="modal-actions"><button class="primary-button" value="download">Скачать</button></footer></form>`;
       dialog.querySelector("[data-close]").onclick = () => dialog.close();
@@ -39899,7 +39939,7 @@ MAX - https://bizvmax.ru/zifra_plus
                   </button>
                   <button class="primary-button" type="submit">Сохранить</button>
                   ${renderCardWindowControls()}
-                  <button class="icon-button form-cancel-button" data-action="close-modal" type="button" title="Отмена" aria-label="Отмена">×</button>
+                  <button class="icon-button form-cancel-button" data-action="close-modal" type="button" title="Отмена" aria-label="Отмена"><span class="ais-cross">×</span></button>
                 </div>
                 <div class="student-card-secondary-actions">
                   <div class="card-header-context-actions">
@@ -41921,7 +41961,7 @@ MAX - https://bizvmax.ru/zifra_plus
               </svg>
             </button>
             <button class="primary-button" data-action="apply-event-editor" type="button">Применить</button>
-            <button class="icon-button form-cancel-button" data-action="close-event-editor" type="button" title="Отмена" aria-label="Отмена">×</button>
+            <button class="icon-button form-cancel-button" data-action="close-event-editor" type="button" title="Отмена" aria-label="Отмена"><span class="ais-cross">×</span></button>
           </div>
         </div>
       </section>
@@ -42162,7 +42202,7 @@ MAX - https://bizvmax.ru/zifra_plus
             <p class="eyebrow">Перечень событий</p>
             <h2 id="student-event-insert-title">Добавить событие ${escapeHtml(context.entityLabel)}</h2>
           </div>
-          <button class="icon-button" data-action="close-student-event-insert" type="button" title="Закрыть" aria-label="Закрыть">×</button>
+          <button class="icon-button" data-action="close-student-event-insert" type="button" title="Закрыть" aria-label="Закрыть"><span class="ais-cross">×</span></button>
         </header>
         <form class="student-event-insert-form" data-student-event-insert-form>
           <div class="student-event-insert-tabs" role="tablist" aria-label="Способ добавления события">
@@ -42211,7 +42251,7 @@ MAX - https://bizvmax.ru/zifra_plus
           </label>
           <footer class="modal-actions student-event-insert-actions">
             <button class="primary-button" type="submit">Добавить</button>
-            <button class="icon-button form-cancel-button" data-action="close-student-event-insert" type="button" title="Отмена" aria-label="Отмена">×</button>
+            <button class="icon-button form-cancel-button" data-action="close-student-event-insert" type="button" title="Отмена" aria-label="Отмена"><span class="ais-cross">×</span></button>
           </footer>
         </form>
       </section>
@@ -42724,7 +42764,7 @@ MAX - https://bizvmax.ru/zifra_plus
               <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 13l4 4L19 7"></path></svg>
               <span>Применить</span>
             </button>
-            <button class="icon-button form-cancel-button discount-cancel-button" data-action="close-discount-picker" type="button" title="Отмена" aria-label="Отмена">×</button>
+            <button class="icon-button form-cancel-button discount-cancel-button" data-action="close-discount-picker" type="button" title="Отмена" aria-label="Отмена"><span class="ais-cross">×</span></button>
           </footer>
         </section>
       </div>
@@ -44791,7 +44831,7 @@ MAX - https://bizvmax.ru/zifra_plus
           <section class="modal student-expense-editor" role="dialog" aria-modal="true" aria-labelledby="student-expense-editor-title">
             <header class="modal-head">
               <div><h2 id="student-expense-editor-title">Запись расхода не найдена</h2></div>
-              <button class="icon-button" data-action="close-student-expense-editor" type="button" title="Закрыть" aria-label="Закрыть">×</button>
+              <button class="icon-button" data-action="close-student-expense-editor" type="button" title="Закрыть" aria-label="Закрыть"><span class="ais-cross">×</span></button>
             </header>
             <div class="student-expense-editor-missing">Строка была удалена или перемещена.</div>
           </section>
@@ -44814,7 +44854,7 @@ MAX - https://bizvmax.ru/zifra_plus
                 <h2 id="student-expense-editor-title">Редактирование расхода</h2>
                 <p>${escapeHtml(draft.name || "Слушатель")} · строка № ${rowNumber}</p>
               </div>
-              <button class="icon-button" data-action="close-student-expense-editor" type="button" title="Закрыть" aria-label="Закрыть">×</button>
+              <button class="icon-button" data-action="close-student-expense-editor" type="button" title="Закрыть" aria-label="Закрыть"><span class="ais-cross">×</span></button>
             </header>
             <div class="form-grid student-expense-editor-grid">
               <label data-field-key="studentExpenseEditorDate">
@@ -44853,7 +44893,7 @@ MAX - https://bizvmax.ru/zifra_plus
             </div>
             <footer class="modal-actions student-expense-editor-actions">
               <button class="primary-button" type="submit">Сохранить расход</button>
-              <button class="icon-button form-cancel-button" data-action="close-student-expense-editor" type="button" title="Отмена" aria-label="Отмена">×</button>
+              <button class="icon-button form-cancel-button" data-action="close-student-expense-editor" type="button" title="Отмена" aria-label="Отмена"><span class="ais-cross">×</span></button>
             </footer>
           </form>
         </section>
@@ -45960,12 +46000,12 @@ MAX - https://bizvmax.ru/zifra_plus
     backdrop.className = "modal-backdrop custom-record-email-backdrop student-program-promo-backdrop";
     backdrop.dataset.studentProgramPromoDialog = "";
     backdrop.innerHTML = `<section class="modal custom-record-email-dialog student-program-promo-dialog" role="dialog" aria-modal="true" aria-labelledby="studentProgramPromoTitle">
-      <header class="modal-head custom-record-email-head"><div><p class="eyebrow">Программа</p><h2 id="studentProgramPromoTitle">Промосообщение</h2><p>${escapeHtml(program.name || "")}</p></div><button class="icon-button" type="button" data-promo-close aria-label="Закрыть">×</button></header>
+      <header class="modal-head custom-record-email-head"><div><p class="eyebrow">Программа</p><h2 id="studentProgramPromoTitle">Промосообщение</h2><p>${escapeHtml(program.name || "")}</p></div><button class="icon-button" type="button" data-promo-close aria-label="Закрыть"><span class="ais-cross">×</span></button></header>
       <form class="custom-record-email-form"><div class="custom-record-email-body">
         ${borrowed ? `<p class="muted" data-promo-source>Текст из программы «${escapeHtml(promo.source.name)}» (${promo.length} ч). Перед копированием проверьте условия. Сохранение изменит только выбранную программу.</p>` : ""}
         ${renderProgramPromoMessageEditor({ key: field, label: field === "promoMessage1" ? "Промосообщение 1" : "Промосообщение 2 (первое пустое)" }, borrowed ? { [field]: promo.text } : program)}
         <p class="muted">«Сохранить в программе» обновляет это промосообщение для всех слушателей программы. Копирование не сохраняет изменения.${canSave ? "" : " Сохранение программы недоступно; можно отредактировать и скопировать текст."}</p>
-      </div><footer class="custom-record-email-footer"><span data-promo-status role="status" aria-live="polite"></span><button class="ghost-button" type="button" data-promo-copy>Копировать</button><button class="primary-button" type="submit" ${canSave ? "" : "disabled"}>Сохранить в программе</button><button class="icon-button" type="button" data-promo-close aria-label="Закрыть">×</button></footer></form>
+      </div><footer class="custom-record-email-footer"><span data-promo-status role="status" aria-live="polite"></span><button class="ghost-button" type="button" data-promo-copy>Копировать</button><button class="primary-button" type="submit" ${canSave ? "" : "disabled"}>Сохранить в программе</button><button class="icon-button" type="button" data-promo-close aria-label="Закрыть"><span class="ais-cross">×</span></button></footer></form>
     </section>`;
     const form = backdrop.querySelector("form");
     const editor = backdrop.querySelector("[data-program-promo-editor]");
@@ -46380,7 +46420,7 @@ MAX - https://bizvmax.ru/zifra_plus
     backdrop.dataset.webinarMessageComposer = "";
     backdrop.dataset.webinarMessageAudience = audience;
     backdrop.innerHTML = `<section class="modal custom-record-email-dialog webinar-message-dialog" role="dialog" aria-modal="true" aria-labelledby="webinarMessageTitle">
-      <header class="modal-head custom-record-email-head"><div><p class="eyebrow">Вебинар · ПРО</p><h2 id="webinarMessageTitle">${audience === "teacher" ? "Напоминание преподавателю" : "Напоминание слушателям"}</h2><p>${escapeHtml(context.program.name)}</p></div><button class="icon-button" type="button" data-webinar-close aria-label="Закрыть">×</button></header>
+      <header class="modal-head custom-record-email-head"><div><p class="eyebrow">Вебинар · ПРО</p><h2 id="webinarMessageTitle">${audience === "teacher" ? "Напоминание преподавателю" : "Напоминание слушателям"}</h2><p>${escapeHtml(context.program.name)}</p></div><button class="icon-button" type="button" data-webinar-close aria-label="Закрыть"><span class="ais-cross">×</span></button></header>
       <form class="custom-record-email-form"><div class="custom-record-email-body">
         ${audience === "teacher" ? `<label>Преподаватель<select name="teacherId" required><option value="">Выберите сотрудника</option>${teachers.map((teacher) => `<option value="${escapeAttr(teacher.id)}" ${suggested.length === 1 && suggested[0].id === teacher.id ? "selected" : ""}>${escapeHtml(teacher.name)} — ${escapeHtml(teacher.email || "Email не указан")}${suggested.includes(teacher) ? " · автор программы" : ""}</option>`).join("")}</select></label>` : ""}
         ${fromImport ? `<label class="webinar-recipient-choice"><input type="checkbox" name="includeEnrolled" checked>Включить слушателей со статусом «На зачисление»</label>` : ""}
@@ -46396,7 +46436,7 @@ MAX - https://bizvmax.ru/zifra_plus
         <p class="muted" id="webinarReceiptHint">Только для этой отправки. Уведомление о доставке зависит от поддержки почтового сервера, а о прочтении — от почтовой программы и согласия получателя.</p>
         <p class="muted">Проверьте текст и получателей. Письма отправляются отдельно через системную почту с паузой 3,5 секунды и фиксируются в журнале действий. Можно свернуть окно. Не закрывайте вкладку до завершения.</p>
         <div data-webinar-send-results></div>
-      </div><footer class="custom-record-email-footer webinar-message-footer"><span data-webinar-send-status role="status" aria-live="polite"></span><button class="ghost-button" type="button" data-webinar-refresh>Обновить предпросмотр</button><button class="ghost-button" type="button" data-webinar-stop hidden>Остановить</button><button class="primary-button" type="submit">Отправить</button><button class="icon-button" type="button" data-webinar-close aria-label="Закрыть">×</button></footer></form>
+      </div><footer class="custom-record-email-footer webinar-message-footer"><span data-webinar-send-status role="status" aria-live="polite"></span><button class="ghost-button" type="button" data-webinar-refresh>Обновить предпросмотр</button><button class="ghost-button" type="button" data-webinar-stop hidden>Остановить</button><button class="primary-button" type="submit">Отправить</button><button class="icon-button" type="button" data-webinar-close aria-label="Закрыть"><span class="ais-cross">×</span></button></footer></form>
     </section>`;
     const form = backdrop.querySelector("form");
     const sendButton = form.querySelector("[type='submit']");
@@ -46755,7 +46795,7 @@ MAX - https://bizvmax.ru/zifra_plus
     item.className = "mail-task";
     item.innerHTML = `<button class="ghost-button" type="button" data-mail-restore>
       <strong></strong><span role="status"></span><progress max="1"></progress>
-    </button><button class="icon-button" type="button" aria-label="Скрыть уведомление" hidden>×</button>`;
+    </button><button class="icon-button" type="button" aria-label="Скрыть уведомление" hidden><span class="ais-cross">×</span></button>`;
     item.querySelector("strong").textContent = title;
     const restore = item.querySelector("[data-mail-restore]");
     const dismiss = item.lastElementChild;
@@ -47075,7 +47115,7 @@ MAX - https://bizvmax.ru/zifra_plus
             <h2 id="customRecordEmailTitle">Новое письмо ${escapeHtml(context.personLabel)}</h2>
             <p>${escapeHtml(context.entityName || context.email)}</p>
           </div>
-          <button class="icon-button" data-action="close-custom-record-email" type="button" title="Закрыть" aria-label="Закрыть">×</button>
+          <button class="icon-button" data-action="close-custom-record-email" type="button" title="Закрыть" aria-label="Закрыть"><span class="ais-cross">×</span></button>
         </header>
         <form class="custom-record-email-form" data-action="send-custom-record-email">
           <div class="custom-record-email-body">
@@ -47115,7 +47155,7 @@ MAX - https://bizvmax.ru/zifra_plus
               ${renderCommunicationActionIcon("mail")}
               <span>Отправить</span>
             </button>
-            <button class="icon-button form-cancel-button" data-action="close-custom-record-email" type="button" title="Отмена" aria-label="Отмена">×</button>
+            <button class="icon-button form-cancel-button" data-action="close-custom-record-email" type="button" title="Отмена" aria-label="Отмена"><span class="ais-cross">×</span></button>
           </footer>
         </form>
       </section>
@@ -47144,7 +47184,7 @@ MAX - https://bizvmax.ru/zifra_plus
                 <strong title="${escapeAttr(file.name)}">${escapeHtml(file.name)}</strong>
                 <small>${escapeHtml(formatBytes(file.size))}</small>
               </span>
-              <button class="icon-button" data-action="remove-custom-record-email-file" data-file-key="${escapeAttr(getCustomRecordEmailFileKey(file))}" type="button" title="Убрать вложение" aria-label="${escapeAttr(`Убрать вложение ${file.name}`)}">×</button>
+              <button class="icon-button" data-action="remove-custom-record-email-file" data-file-key="${escapeAttr(getCustomRecordEmailFileKey(file))}" type="button" title="Убрать вложение" aria-label="${escapeAttr(`Убрать вложение ${file.name}`)}"><span class="ais-cross">×</span></button>
             </li>
           `).join("")
         : "<li class=\"is-empty\">Вложения не выбраны</li>";
@@ -50414,6 +50454,9 @@ MAX - https://bizvmax.ru/zifra_plus
       button.addEventListener("click", () => deleteRecord(button.dataset.config, button.dataset.id));
     });
 
+    document.querySelectorAll("[data-view-deleted]").forEach(button => {
+      button.addEventListener("click", () => showDeletedRecord(button.dataset.viewDeleted));
+    });
     document.querySelectorAll("[data-action='restore-recycle-bin-item']").forEach((button) => {
       button.addEventListener("click", () => restoreRecycleBinItem(
         button.dataset.recycleBinId,
@@ -53669,7 +53712,7 @@ MAX - https://bizvmax.ru/zifra_plus
             <h2 id="partnerImportTitle">Импорт заявок партнёров</h2>
             <p>Выберите заявку для заполнения карточки. Проверьте данные перед сохранением договора.</p>
           </div>
-          <button type="button" class="icon-button" data-partner-close aria-label="Закрыть">×</button>
+          <button type="button" class="icon-button" data-partner-close aria-label="Закрыть"><span class="ais-cross">×</span></button>
         </header>
         <div class="contract-student-picker-body">
           <div class="partner-import-source">
@@ -53859,7 +53902,7 @@ MAX - https://bizvmax.ru/zifra_plus
             <h2>Добавить из базы слушателей</h2>
             <p>Выберите слушателя — его личные данные, контакты, реквизиты документов, доступ СДО и фото будут перенесены в текущую карточку.</p>
           </div>
-          <button class="icon-button" data-action="close-contract-student-picker" type="button" aria-label="Закрыть">×</button>
+          <button class="icon-button" data-action="close-contract-student-picker" type="button" aria-label="Закрыть"><span class="ais-cross">×</span></button>
         </header>
         <div class="contract-student-picker-body">
           <label class="contract-student-picker-search">
@@ -53870,7 +53913,7 @@ MAX - https://bizvmax.ru/zifra_plus
           <div class="contract-student-picker-results" data-contract-student-results role="listbox" aria-label="Слушатели"></div>
         </div>
         <footer class="modal-actions">
-          <button class="icon-button form-cancel-button" data-action="close-contract-student-picker" type="button" title="Отмена" aria-label="Отмена">×</button>
+          <button class="icon-button form-cancel-button" data-action="close-contract-student-picker" type="button" title="Отмена" aria-label="Отмена"><span class="ais-cross">×</span></button>
         </footer>
       </section>
     `;
@@ -53980,7 +54023,7 @@ MAX - https://bizvmax.ru/zifra_plus
       <section class="modal unsaved-changes-dialog" role="alertdialog" aria-modal="true" aria-labelledby="recordDuplicateTitle" aria-describedby="recordDuplicateMessage">
         <header class="modal-head">
           <div><p class="eyebrow">Подтверждение действия</p><h2 id="recordDuplicateTitle">${escapeHtml(options.title || "Дублировать карточку?")}</h2></div>
-          <button class="icon-button" data-action="close-record-duplication" type="button" title="Отмена" aria-label="Отмена">×</button>
+          <button class="icon-button" data-action="close-record-duplication" type="button" title="Отмена" aria-label="Отмена"><span class="ais-cross">×</span></button>
         </header>
         <p id="recordDuplicateMessage" class="unsaved-changes-dialog-message">${escapeHtml(options.message || "Создать копию текущей карточки?")}</p>
         ${options.programLandingChoice ? `<div class="record-duplicate-options">
@@ -54073,7 +54116,7 @@ MAX - https://bizvmax.ru/zifra_plus
         <footer class="modal-actions unsaved-changes-dialog-actions">
           <button class="primary-button" data-action="save-unsaved-changes" type="button">Сохранить</button>
           <button class="ghost-button" data-action="discard-unsaved-changes" type="button">${escapeHtml(options.discardLabel || "Не сохранять")}</button>
-          <button class="icon-button form-cancel-button" data-action="cancel-unsaved-changes" type="button" title="Отмена" aria-label="Отмена">×</button>
+          <button class="icon-button form-cancel-button" data-action="cancel-unsaved-changes" type="button" title="Отмена" aria-label="Отмена"><span class="ais-cross">×</span></button>
         </footer>
       </section>
     `;
@@ -54705,7 +54748,7 @@ MAX - https://bizvmax.ru/zifra_plus
     const isNumber = binding.kind === "number";
     dialog.innerHTML = `
       <section class="modal card-field-formula-dialog" role="dialog" aria-modal="true" aria-label="Редактирование формулы: ${escapeAttr(binding.label)}">
-        <header class="modal-head"><div><p class="eyebrow">${isNumber ? "Конструктор формул данных" : isWebinar ? "Сообщения вебинаров (ПРО)" : "Шаблоны типовых сообщений"}</p><h2>${escapeHtml(binding.label)}</h2></div><button type="button" class="icon-button" data-close-card-formula aria-label="Закрыть">×</button></header>
+        <header class="modal-head"><div><p class="eyebrow">${isNumber ? "Конструктор формул данных" : isWebinar ? "Сообщения вебинаров (ПРО)" : "Шаблоны типовых сообщений"}</p><h2>${escapeHtml(binding.label)}</h2></div><button type="button" class="icon-button" data-close-card-formula aria-label="Закрыть"><span class="ais-cross">×</span></button></header>
         <div class="card-field-formula-body">
           <p class="muted">${isWebinar ? "Шаблон общий для всех вебинаров. После сохранения текущее поле письма пересчитается, его ручной текст будет заменён. Выбор получателей и другое поле письма сохранятся." : "Формула общая для всех карточек. После сохранения текущее поле пересчитается, его ручной текст будет заменён. Остальные введённые данные останутся в карточке."}</p>
           ${isNumber ? renderDataFormulaDictionary(state.data.dictionaries.dataFormulas) : `
@@ -54832,7 +54875,7 @@ MAX - https://bizvmax.ru/zifra_plus
             <h2>Настройки системы</h2>
             <p>Редактирование справочника из карточки</p>
           </div>
-          <button class="icon-button" data-action="close-settings-list-dialog" type="button" title="Закрыть" aria-label="Закрыть">×</button>
+          <button class="icon-button" data-action="close-settings-list-dialog" type="button" title="Закрыть" aria-label="Закрыть"><span class="ais-cross">×</span></button>
         </header>
         <div class="settings-list-dialog-body" data-settings-list-dialog-body></div>
       </section>
@@ -56134,7 +56177,7 @@ MAX - https://bizvmax.ru/zifra_plus
             <p class="eyebrow">Оплата</p>
             <h2>${create ? "Новая константа" : escapeHtml(`[${currentSetting.marker}]`)}</h2>
           </div>
-          <button class="icon-button" data-action="close-payment-constant-dialog" type="button" title="Закрыть" aria-label="Закрыть">×</button>
+          <button class="icon-button" data-action="close-payment-constant-dialog" type="button" title="Закрыть" aria-label="Закрыть"><span class="ais-cross">×</span></button>
         </header>
         <form data-action="save-payment-constant-dialog">
           <div class="payment-constant-dialog-fields">
@@ -56160,7 +56203,7 @@ MAX - https://bizvmax.ru/zifra_plus
           </div>
           <footer class="modal-actions">
             <button class="primary-button" type="submit">${create ? "Создать" : "Сохранить"}</button>
-            <button class="icon-button form-cancel-button" data-action="close-payment-constant-dialog" type="button" title="Отмена" aria-label="Отмена">×</button>
+            <button class="icon-button form-cancel-button" data-action="close-payment-constant-dialog" type="button" title="Отмена" aria-label="Отмена"><span class="ais-cross">×</span></button>
           </footer>
         </form>
       </section>
@@ -57817,7 +57860,7 @@ MAX - https://bizvmax.ru/zifra_plus
               <h2>Выбор области фото</h2>
               <p>${escapeHtml(options.fileName || `Изображение ${personLabel}`)}</p>
             </div>
-            <button class="icon-button" data-action="close-student-photo-editor" type="button" title="Закрыть" aria-label="Закрыть">×</button>
+            <button class="icon-button" data-action="close-student-photo-editor" type="button" title="Закрыть" aria-label="Закрыть"><span class="ais-cross">×</span></button>
           </header>
           <div class="student-photo-crop-editor-toolbar">
             <div class="student-photo-crop-editor-modes" role="group" aria-label="Режим редактора">
@@ -57856,7 +57899,7 @@ MAX - https://bizvmax.ru/zifra_plus
           </div>
           <footer class="modal-actions">
             <button class="primary-button" data-action="use-student-photo-crop" type="button" disabled>Использовать выделение</button>
-            <button class="icon-button form-cancel-button" data-action="close-student-photo-editor" type="button" title="Отмена" aria-label="Отмена">×</button>
+            <button class="icon-button form-cancel-button" data-action="close-student-photo-editor" type="button" title="Отмена" aria-label="Отмена"><span class="ais-cross">×</span></button>
           </footer>
         </section>
       `;
@@ -58294,14 +58337,14 @@ MAX - https://bizvmax.ru/zifra_plus
             <h2>Выбор фото ${escapeHtml(personLabel)}</h2>
             <p>${escapeHtml(message || "В папке документов нет подходящих изображений или PDF.")}</p>
           </div>
-          <button class="icon-button" data-action="close-person-photo-device-fallback" type="button" title="Закрыть" aria-label="Закрыть">×</button>
+          <button class="icon-button" data-action="close-person-photo-device-fallback" type="button" title="Закрыть" aria-label="Закрыть"><span class="ais-cross">×</span></button>
         </header>
         <div class="modal-body">
           <p>Выберите фотографию на этом устройстве. После выбора откроется окно кадрирования.</p>
         </div>
         <footer class="modal-actions">
           <button class="primary-button" data-action="choose-person-photo-device" type="button">Выбрать файл на устройстве</button>
-          <button class="icon-button form-cancel-button" data-action="close-person-photo-device-fallback" type="button" title="Отмена" aria-label="Отмена">×</button>
+          <button class="icon-button form-cancel-button" data-action="close-person-photo-device-fallback" type="button" title="Отмена" aria-label="Отмена"><span class="ais-cross">×</span></button>
         </footer>
       </section>
     `;
@@ -58960,7 +59003,7 @@ MAX - https://bizvmax.ru/zifra_plus
       <section class="student-mailbox-dialog" role="dialog" aria-modal="true" aria-labelledby="studentMailboxTitle">
         <header class="student-mailbox-head">
           <div><h2 id="studentMailboxTitle">Письма: ${escapeHtml(studentName || personLabel)}</h2><p>Отметьте текст письма и только те вложения, которые нужно сохранить в папку «Документы».</p></div>
-          <button class="icon-button" data-action="close-student-mailbox" type="button" title="Закрыть" aria-label="Закрыть">×</button>
+          <button class="icon-button" data-action="close-student-mailbox" type="button" title="Закрыть" aria-label="Закрыть"><span class="ais-cross">×</span></button>
         </header>
         <form class="student-mailbox-filters" data-student-mailbox-filters>
           <label><span>Почтовый ящик</span><select name="mailboxId">${mailboxes.map((mailbox) => `<option value="${escapeAttr(mailbox.id)}" ${mailbox.id === preferredMailbox.id ? "selected" : ""}>${escapeHtml(getStudentMailboxOptionLabel(mailbox))}</option>`).join("")}</select></label>
@@ -58987,7 +59030,7 @@ MAX - https://bizvmax.ru/zifra_plus
         <div class="student-mailbox-list" data-student-mailbox-list></div>
         <footer class="student-mailbox-footer">
           <button class="primary-button student-mailbox-import-button" data-action="import-student-mailbox" type="button" disabled><span data-student-mailbox-import-label>Загрузить выбранные</span></button>
-          <button class="icon-button form-cancel-button" data-action="close-student-mailbox" type="button" title="Отмена" aria-label="Отмена">×</button>
+          <button class="icon-button form-cancel-button" data-action="close-student-mailbox" type="button" title="Отмена" aria-label="Отмена"><span class="ais-cross">×</span></button>
         </footer>
       </section>
     `;
@@ -59320,7 +59363,7 @@ MAX - https://bizvmax.ru/zifra_plus
             <h2 id="studentWebDavBrowserTitle">${escapeHtml(dialogTitle)}</h2>
             <p>Яндекс-Диск · WebDAV</p>
           </div>
-          <button class="icon-button" type="button" data-action="close-student-webdav-browser" title="Закрыть" aria-label="Закрыть">×</button>
+          <button class="icon-button" type="button" data-action="close-student-webdav-browser" title="Закрыть" aria-label="Закрыть"><span class="ais-cross">×</span></button>
         </header>
         <div class="student-webdav-browser-toolbar">
           <button class="ghost-button" type="button" data-action="student-webdav-up" title="На уровень выше" aria-label="На уровень выше">←</button>
@@ -60798,7 +60841,7 @@ MAX - https://bizvmax.ru/zifra_plus
               ? "Паспорт, ИНН, СНИЛС и фото сотрудника"
               : "Паспорт, ИНН, СНИЛС, документ об образовании и фото слушателя"}</p>
           </div>
-          <button class="icon-button" data-action="close-student-document-recognition" type="button" title="Закрыть" aria-label="Закрыть">×</button>
+          <button class="icon-button" data-action="close-student-document-recognition" type="button" title="Закрыть" aria-label="Закрыть"><span class="ais-cross">×</span></button>
         </header>
         <div class="student-document-recognition-progress" data-ocr-progress-panel>
           <div class="student-document-recognition-progress-head">
@@ -63422,7 +63465,7 @@ MAX - https://bizvmax.ru/zifra_plus
               <span>Документ: <span data-ocr-crop-file-name>${escapeHtml(file.relativeName || file.fileName || "Документ")}</span></span>
             </p>
           </div>
-          <button class="icon-button" data-action="close-student-photo-cropper" type="button" title="Закрыть" aria-label="Закрыть">×</button>
+          <button class="icon-button" data-action="close-student-photo-cropper" type="button" title="Закрыть" aria-label="Закрыть"><span class="ais-cross">×</span></button>
         </header>
         <div class="student-document-photo-cropper-toolbar">
           <div class="student-document-photo-cropper-document-navigation">
@@ -63476,7 +63519,7 @@ MAX - https://bizvmax.ru/zifra_plus
             <button class="ghost-button" data-action="choose-student-photo-file" type="button">Выбрать файл на устройстве</button>
           ` : ""}
           <button class="primary-button" data-action="use-student-photo-crop" type="button" disabled>${escapeHtml(options.useLabel || "Использовать выделение")}</button>
-          <button class="icon-button form-cancel-button" data-action="close-student-photo-cropper" type="button" title="Отмена" aria-label="Отмена">×</button>
+          <button class="icon-button form-cancel-button" data-action="close-student-photo-cropper" type="button" title="Отмена" aria-label="Отмена"><span class="ais-cross">×</span></button>
         </footer>
       </section>
     `;
@@ -64302,7 +64345,7 @@ MAX - https://bizvmax.ru/zifra_plus
               <h2>Выберите документы для распознавания</h2>
               <p>${escapeHtml(sourceLabel)} · найдены изображения, PDF и текстовые документы</p>
             </div>
-            <button class="icon-button" data-action="cancel-student-document-recognition-selection" type="button" title="Закрыть" aria-label="Закрыть">×</button>
+            <button class="icon-button" data-action="cancel-student-document-recognition-selection" type="button" title="Закрыть" aria-label="Закрыть"><span class="ais-cross">×</span></button>
           </header>
           <div class="student-document-recognition-selection-body">
             <div class="student-document-recognition-selection-summary">
@@ -64336,7 +64379,7 @@ MAX - https://bizvmax.ru/zifra_plus
             <button class="primary-button" data-action="confirm-student-document-recognition-selection" type="submit">
               Распознать выбранные (<span data-ocr-file-submit-count>${availableFiles.length}</span>)
             </button>
-            <button class="icon-button form-cancel-button" data-action="cancel-student-document-recognition-selection" type="button" title="Отмена" aria-label="Отмена">×</button>
+            <button class="icon-button form-cancel-button" data-action="cancel-student-document-recognition-selection" type="button" title="Отмена" aria-label="Отмена"><span class="ais-cross">×</span></button>
           </footer>
         </form>
       `;
@@ -65218,7 +65261,7 @@ MAX - https://bizvmax.ru/zifra_plus
       <section class="modal student-bulk-result-dialog" role="dialog" aria-modal="true" aria-labelledby="student-bulk-result-title">
         <header class="modal-head">
           <div><p class="eyebrow">Групповые операции</p><h2 id="student-bulk-result-title">Результат выполнения</h2></div>
-          <button class="icon-button" data-action="close-student-bulk-result" type="button" title="Закрыть" aria-label="Закрыть">×</button>
+          <button class="icon-button" data-action="close-student-bulk-result" type="button" title="Закрыть" aria-label="Закрыть"><span class="ais-cross">×</span></button>
         </header>
         <div class="student-bulk-result-summary">
           <span class="is-success">Выполнено действий: <strong>${Number(result.success || 0)}</strong></span>
@@ -66243,7 +66286,7 @@ MAX - https://bizvmax.ru/zifra_plus
       <form class="modal student-bulk-operations-dialog">
         <header class="modal-head">
           <div><p class="eyebrow">Выбрано слушателей: ${records.length}</p><h2>Групповые операции</h2></div>
-          <button class="icon-button" data-action="close-student-bulk-operations" type="button" title="Закрыть" aria-label="Закрыть">×</button>
+          <button class="icon-button" data-action="close-student-bulk-operations" type="button" title="Закрыть" aria-label="Закрыть"><span class="ais-cross">×</span></button>
         </header>
         <div class="student-bulk-operation-grid">
           <div class="student-bulk-operation-plan" data-student-bulk-operation-plan></div>
@@ -66255,7 +66298,7 @@ MAX - https://bizvmax.ru/zifra_plus
                 <div>
                   <button class="icon-button" data-action="move-student-bulk-operation-up" type="button" title="Переместить выше" aria-label="Переместить операцию выше">↑</button>
                   <button class="icon-button" data-action="move-student-bulk-operation-down" type="button" title="Переместить ниже" aria-label="Переместить операцию ниже">↓</button>
-                  <button class="icon-button danger" data-action="remove-student-bulk-operation" type="button" title="Удалить операцию" aria-label="Удалить операцию">×</button>
+                  <button class="icon-button danger" data-action="remove-student-bulk-operation" type="button" title="Удалить операцию" aria-label="Удалить операцию"><span class="ais-cross">×</span></button>
                 </div>
               </header>
               <label><span>Операция</span><select name="operation">
@@ -66335,7 +66378,7 @@ MAX - https://bizvmax.ru/zifra_plus
         </div>
         <footer class="modal-actions">
           <button class="primary-button" type="submit">Выполнить 1 операцию</button>
-          <button class="icon-button form-cancel-button" data-action="close-student-bulk-operations" type="button" title="Отмена" aria-label="Отмена">×</button>
+          <button class="icon-button form-cancel-button" data-action="close-student-bulk-operations" type="button" title="Отмена" aria-label="Отмена"><span class="ais-cross">×</span></button>
         </footer>
       </form>
     `;
@@ -66812,7 +66855,7 @@ MAX - https://bizvmax.ru/zifra_plus
       <label><span>Папка</span><input data-output-folder value="${escapeAttr(target.saveFolderTemplate)}" placeholder="Та же, что основная" autocomplete="off"></label>
       <label><span>Имя файла</span><input data-output-name value="${escapeAttr(target.fileNameTemplate)}" placeholder="Название копии" autocomplete="off"></label>
       <label><span>Формат</span><select data-output-format><option value="pdf" ${target.generationFormat === "pdf" ? "selected" : ""}>PDF</option><option value="docx" ${target.generationFormat === "docx" ? "selected" : ""}>DOCX</option></select></label>
-      <button class="ghost-button danger-text-button" data-remove-document-output type="button" title="Удалить дополнительное сохранение" aria-label="Удалить дополнительное сохранение">×</button>
+      <button class="ghost-button danger-text-button" data-remove-document-output type="button" title="Удалить дополнительное сохранение" aria-label="Удалить дополнительное сохранение"><span class="ais-cross">×</span></button>
     </div>`;
   }
 
@@ -67834,7 +67877,7 @@ MAX - https://bizvmax.ru/zifra_plus
     removeButton.dataset.action = "remove-document-save-folder-token";
     removeButton.title = "Удалить поле";
     removeButton.setAttribute("aria-label", `Удалить поле ${token}`);
-    removeButton.textContent = "×";
+    removeButton.innerHTML = '<span class="ais-cross">×</span>';
     block.append(label, removeButton);
     return block;
   }
@@ -68638,7 +68681,7 @@ MAX - https://bizvmax.ru/zifra_plus
             <p class="eyebrow">Константы</p>
             <h2>${escapeHtml(`[${normalizedName}]`)}</h2>
           </div>
-          <button class="icon-button" data-action="close-document-email-template-value" type="button" title="Закрыть" aria-label="Закрыть">×</button>
+          <button class="icon-button" data-action="close-document-email-template-value" type="button" title="Закрыть" aria-label="Закрыть"><span class="ais-cross">×</span></button>
         </header>
         <form data-action="save-document-email-template-value">
           <label class="document-email-template-value-field">
@@ -68656,7 +68699,7 @@ MAX - https://bizvmax.ru/zifra_plus
           </label>
           <footer class="modal-actions">
             <button class="primary-button" type="submit">Сохранить</button>
-            <button class="icon-button form-cancel-button" data-action="close-document-email-template-value" type="button" title="Отмена" aria-label="Отмена">×</button>
+            <button class="icon-button form-cancel-button" data-action="close-document-email-template-value" type="button" title="Отмена" aria-label="Отмена"><span class="ais-cross">×</span></button>
           </footer>
         </form>
       </section>
@@ -69532,7 +69575,7 @@ MAX - https://bizvmax.ru/zifra_plus
       <form class="communication-template-field-dialog">
         <header>
           <strong>${field ? "Редактирование поля" : "Новое поле"}</strong>
-          <button data-action="close-communication-template-field-dialog" type="button" title="Закрыть" aria-label="Закрыть">×</button>
+          <button data-action="close-communication-template-field-dialog" type="button" title="Закрыть" aria-label="Закрыть"><span class="ais-cross">×</span></button>
         </header>
         <label>
           <span>Название поля</span>
@@ -69564,7 +69607,7 @@ MAX - https://bizvmax.ru/zifra_plus
         </section>
         <footer>
           <button class="primary-button" type="submit">${field ? "Сохранить" : "Добавить"}</button>
-          <button class="icon-button form-cancel-button" data-action="close-communication-template-field-dialog" type="button" title="Отмена" aria-label="Отмена">×</button>
+          <button class="icon-button form-cancel-button" data-action="close-communication-template-field-dialog" type="button" title="Отмена" aria-label="Отмена"><span class="ais-cross">×</span></button>
         </footer>
       </form>
     `;
@@ -72876,7 +72919,7 @@ MAX - https://bizvmax.ru/zifra_plus
               <h2 id="studentDatabaseConflictsTitle">${escapeHtml(dialogTitle)}</h2>
               <p>${escapeHtml(dialogDescription)}</p>
             </div>
-            <button class="icon-button" type="button" data-action="cancel-sync-conflicts" aria-label="Закрыть">×</button>
+            <button class="icon-button" type="button" data-action="cancel-sync-conflicts" aria-label="Закрыть"><span class="ais-cross">×</span></button>
           </header>
           <div class="student-database-conflicts-tools">
             <button class="ghost-button" type="button" data-conflict-bulk="web-selected">Web для отмеченных</button>
@@ -72940,7 +72983,7 @@ MAX - https://bizvmax.ru/zifra_plus
           <footer class="modal-actions student-database-conflicts-actions">
             <span data-conflict-summary>Не выбрано: ${conflicts.length}</span>
             <button class="primary-button" type="button" data-action="continue-sync-conflicts" disabled>Продолжить синхронизацию</button>
-            <button class="icon-button form-cancel-button" type="button" data-action="cancel-sync-conflicts" title="Отменить синхронизацию" aria-label="Отменить синхронизацию">×</button>
+            <button class="icon-button form-cancel-button" type="button" data-action="cancel-sync-conflicts" title="Отменить синхронизацию" aria-label="Отменить синхронизацию"><span class="ais-cross">×</span></button>
           </footer>
         </section>
       `;
@@ -76076,7 +76119,7 @@ MAX - https://bizvmax.ru/zifra_plus
     form.addEventListener("submit", event => event.preventDefault());
     form.querySelector(".modal-head").innerHTML = `
       <div class="program-modal-title"><p class="eyebrow">Просмотр программы</p><h2>${escapeHtml(program.name)}</h2></div>
-      <button class="icon-button form-cancel-button" type="button" data-close-program-view aria-label="Закрыть" title="Закрыть">×</button>`;
+      <button class="icon-button form-cancel-button" type="button" data-close-program-view aria-label="Закрыть" title="Закрыть"><span class="ais-cross">×</span></button>`;
     form.querySelectorAll("input, textarea").forEach(control => {
       if (["checkbox", "radio", "file", "range", "color"].includes(control.type)) control.disabled = true;
       else control.readOnly = true;
@@ -76707,7 +76750,7 @@ MAX - https://bizvmax.ru/zifra_plus
             <p class="eyebrow">${escapeHtml(title)}</p>
             <h2 id="student-document-data-check-title">Проверка данных</h2>
           </div>
-          <button class="icon-button" data-action="close-student-document-data-check" type="button" title="Закрыть" aria-label="Закрыть">×</button>
+          <button class="icon-button" data-action="close-student-document-data-check" type="button" title="Закрыть" aria-label="Закрыть"><span class="ais-cross">×</span></button>
         </header>
         <div class="student-document-data-check-body ${missing.length ? "has-missing-fields" : "is-complete"}">
           ${missing.length ? `
@@ -77037,7 +77080,8 @@ MAX - https://bizvmax.ru/zifra_plus
     readResponse = null
   ) {
     if (options.headers?.["X-Document-Generation-Id"] && !options.headers["X-AIS-Document-Queue"]
-        && window.location?.protocol === "https:" && String(url).startsWith(window.location.origin + "/")
+        && (window.location?.protocol === "https:" || (window.location?.protocol === "http:" && pdfInboxAvailable()))
+        && String(url).startsWith(window.location.origin + "/")
         && /\/api\/contracts\/student-document(?:-preview\/finalize)?$/u.test(url)) {
       return fetchQueuedDocument(url, options, timeoutMs, timeoutMessage, readResponse);
     }
@@ -77078,6 +77122,9 @@ MAX - https://bizvmax.ru/zifra_plus
     const pollUrl = url.replace(/\/student-document(?:-preview\/finalize)?$/u, "/student-document-queue");
     const signal = options.signal;
     if (url.endsWith("/student-document")) headers["X-AIS-PDF-Background"] = "1";
+    if (window.location.protocol === "http:" && url.endsWith("/student-document")) {
+      headers["X-AIS-Local-PDF"] = crypto.randomUUID?.() || rusenderUuid();
+    }
     let polling = false, background = false, missedPolls = 0, lastTicket;
     for (;;) {
       signal?.throwIfAborted();
@@ -77171,7 +77218,7 @@ MAX - https://bizvmax.ru/zifra_plus
   }
 
   function beginDocumentGeneration(title, options = {}) {
-    const taskId = `document-${crypto.randomUUID()}-${++documentGenerationTaskSequence}`;
+    const taskId = `document-${crypto.randomUUID?.() || rusenderUuid()}-${++documentGenerationTaskSequence}`;
     const normalizedTitle = String(title || "Документ").trim() || "Документ";
     const controller = new AbortController();
     const cancelFromParent = () => controller.abort();
@@ -77263,7 +77310,7 @@ MAX - https://bizvmax.ru/zifra_plus
     notice.setAttribute("aria-live", "polite");
     notice.innerHTML = `
       <span>${escapeHtml(message)}</span>
-      <button class="icon-button" type="button" aria-label="Закрыть уведомление" title="Закрыть">×</button>
+      <button class="icon-button" type="button" aria-label="Закрыть уведомление" title="Закрыть"><span class="ais-cross">×</span></button>
     `;
     document.body.appendChild(notice);
     const close = () => notice.remove();
@@ -77809,7 +77856,7 @@ MAX - https://bizvmax.ru/zifra_plus
               <h2 id="generated-document-preview-title" data-generated-document-preview-heading>${previewAvailable ? "Предварительный просмотр" : "Документ готов"}</h2>
               <div class="generated-document-preview-countdown" data-preview-countdown hidden></div>
             </div>
-            <button class="icon-button" data-action="cancel-generated-document-preview" type="button" title="Закрыть" aria-label="Закрыть">×</button>
+            <button class="icon-button" data-action="cancel-generated-document-preview" type="button" title="Закрыть" aria-label="Закрыть"><span class="ais-cross">×</span></button>
           </header>
           <div class="generated-document-preview-summary${programPreview ? " program-document-preview-summary" : ""}">
             ${programPreview ? `
@@ -77834,7 +77881,7 @@ MAX - https://bizvmax.ru/zifra_plus
               <button class="ghost-button" data-action="refresh-generated-document-editor" type="button" hidden disabled>Обновить сессию</button>
               <button class="primary-button" data-action="save-generated-document-editor" type="button" hidden disabled>Сохранить изменения</button>
               <button class="primary-button" data-action="confirm-generated-document-preview" type="button">${options.bulkCount ? (emailDescription ? "Проверить письмо" : "Сформировать для всех") : "Продолжить"}</button>
-              <button class="icon-button form-cancel-button" data-action="cancel-generated-document-editor-or-preview" type="button" title="Отменить формирование документа" aria-label="Отменить формирование документа">×</button>
+              <button class="icon-button form-cancel-button" data-action="cancel-generated-document-editor-or-preview" type="button" title="Отменить формирование документа" aria-label="Отменить формирование документа"><span class="ais-cross">×</span></button>
             </div>
           </footer>
         </section>
@@ -77930,7 +77977,7 @@ MAX - https://bizvmax.ru/zifra_plus
           saveButton.removeAttribute("aria-busy");
         }
         if (cancelButton) {
-          cancelButton.textContent = "×";
+          cancelButton.innerHTML = '<span class="ais-cross">×</span>';
           cancelButton.title = "Отменить формирование документа";
           cancelButton.setAttribute("aria-label", "Отменить формирование документа");
           cancelButton.classList.add("icon-button", "form-cancel-button");
@@ -78578,7 +78625,7 @@ MAX - https://bizvmax.ru/zifra_plus
               <h2 id="generated-document-email-preview-title">Предварительный просмотр письма</h2>
               <div class="generated-document-preview-countdown" data-preview-countdown hidden></div>
             </div>
-            <button class="icon-button" data-action="cancel-generated-document-email-preview" type="button" title="Закрыть" aria-label="Закрыть">×</button>
+            <button class="icon-button" data-action="cancel-generated-document-email-preview" type="button" title="Закрыть" aria-label="Закрыть"><span class="ais-cross">×</span></button>
           </header>
           <div class="generated-document-email-summary${programPreview ? " program-email-preview-summary" : ""}">
             ${programPreview ? `
@@ -78632,7 +78679,7 @@ MAX - https://bizvmax.ru/zifra_plus
             <button class="primary-button" data-action="apply-generated-document-email" type="button" hidden>Применить изменения</button>
             ${options.bulkCount ? '<button class="ghost-button" data-action="cancel-generated-document-email-preview" type="button">Отменить рассылку</button>' : '<button class="ghost-button" data-action="skip-generated-document-email-preview" type="button" title="Продолжить сохранение документа без отправки письма">Пропустить</button>'}
             <button class="primary-button" data-action="confirm-generated-document-email-preview" type="button">${options.bulkCount ? "Отправить всем" : "Продолжить"}</button>
-            <button class="icon-button form-cancel-button" data-action="cancel-generated-document-email-preview" type="button" title="Отмена" aria-label="Отмена">×</button>
+            <button class="icon-button form-cancel-button" data-action="cancel-generated-document-email-preview" type="button" title="Отмена" aria-label="Отмена"><span class="ais-cross">×</span></button>
           </footer>
         </section>
       `;
@@ -79527,7 +79574,7 @@ MAX - https://bizvmax.ru/zifra_plus
             <p class="eyebrow">Приказ об отчислении</p>
             <h2 id="student-expulsion-education-document-title">Не заполнены данные для выдачи документа</h2>
           </div>
-          <button class="icon-button" data-action="cancel-student-expulsion-education-document" type="button" title="Отмена" aria-label="Отмена">×</button>
+          <button class="icon-button" data-action="cancel-student-expulsion-education-document" type="button" title="Отмена" aria-label="Отмена"><span class="ais-cross">×</span></button>
         </header>
         <div id="student-expulsion-education-document-description" class="student-document-data-check-body has-missing-fields">
           <p>Для слушателя <strong>${escapeHtml(studentName)}</strong> не заполнены обязательные реквизиты документа об образовании:</p>
@@ -80361,7 +80408,7 @@ MAX - https://bizvmax.ru/zifra_plus
               <p class="eyebrow">${escapeHtml(eyebrow)}</p>
               <h2>Сформировать документ</h2>
             </div>
-            <button class="icon-button" data-action="close-student-document-choice" type="button" title="Закрыть" aria-label="Закрыть">×</button>
+            <button class="icon-button" data-action="close-student-document-choice" type="button" title="Закрыть" aria-label="Закрыть"><span class="ais-cross">×</span></button>
           </header>
           <div class="student-document-choice-body">
             <label>
@@ -80378,7 +80425,7 @@ MAX - https://bizvmax.ru/zifra_plus
           </div>
           <footer class="modal-actions">
             <button class="primary-button" type="submit">Сформировать</button>
-            <button class="icon-button form-cancel-button" data-action="close-student-document-choice" type="button" title="Отмена" aria-label="Отмена">×</button>
+            <button class="icon-button form-cancel-button" data-action="close-student-document-choice" type="button" title="Отмена" aria-label="Отмена"><span class="ais-cross">×</span></button>
           </footer>
         </form>
       `;
