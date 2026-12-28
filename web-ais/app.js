@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.727",
+    version: "1.7.728",
     releasedAt: "2026-12-28"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.728",
+      releasedAt: "2026-12-28",
+      changes: ["«Мои PDF» объединяет задания сайта и локальной АИС. Готовые PDF и подтверждённые версии документов доступны в обоих интерфейсах в течение 72 часов."]
+    },
     {
       version: "1.7.727",
       releasedAt: "2026-12-28",
@@ -33631,14 +33636,17 @@ MAX - https://bizvmax.ru/zifra_plus
       refresh.disabled = true;
       window.clearTimeout(timer);
       try {
-        const {items} = await request(base, "GET");
+        const {items, offline, syncing} = await request(base, "GET");
         if (!dialog.open) return;
-        message.textContent = items.length ? "" : "Пока нет документов. Здесь появятся PDF, отправленные в очередь в этой АИС.";
+        message.textContent = offline ? "Общая очередь недоступна. Показаны локальные документы. Подключение повторится автоматически."
+          : syncing ? "Передаём документы в общую очередь. Локальные файлы уже можно скачать."
+          : items.length ? "" : "Пока нет документов. Здесь появятся ваши PDF из локальной АИС и с сайта.";
         list.replaceChildren(...items.map(row));
-        if (items.some(item => ["waiting", "running"].includes(item.state))) timer = window.setTimeout(update, 12000);
+        timer = window.setTimeout(update, offline || syncing || items.some(item => ["waiting", "running"].includes(item.state)) ? 12000 : 30000);
       } catch (error) {
         list.replaceChildren();
         message.textContent = error.message;
+        if (dialog.open) timer = window.setTimeout(update, 30000);
       } finally { pending = false; refresh.disabled = false; }
     }
     dialog.querySelectorAll("[data-pdf-close]").forEach(b => b.addEventListener("click", () => dialog.close()));

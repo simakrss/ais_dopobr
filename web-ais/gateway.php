@@ -4476,6 +4476,86 @@ function gateway_pdf_runtime(): void
     require_once dirname(__DIR__, 2) . '/lms-runtime/app/background-pdf.php';
 }
 
+// Machine endpoint, separate from the browser session. Resolve the current
+// site account and permissions here. A client cannot supply an inbox owner.
+function gateway_shared_pdf_user(array $meta): array
+{
+    $key = $meta['principalKey'] ?? '';
+    if (!is_string($key) || !preg_match('/^[a-f0-9]{64}$/D', $key)
+        || ($meta['stateKey'] ?? '') !== gateway_shared_state_key()) {
+        throw new RuntimeException('Неверный профиль.',403);
+    }
+    $matches = [];
+    foreach (ais_auth_load_users() as $candidate) {
+        if (($candidate['status'] ?? '') !== 'active' || ($candidate['role'] ?? '') === 'student') continue;
+        if (gateway_shared_auth_role_identity($candidate)['key'] !== $key) continue;
+        if ((string)($candidate['employeeId'] ?? '') !== ($meta['employeeId'] ?? '')) continue;
+        $matches[] = $candidate;
+    }
+    if (count($matches) !== 1) throw new RuntimeException('Профиль не найден.',403);
+    $user = gateway_resolve_shared_auth_user(ais_auth_public_user($matches[0]));
+    if (!in_array($user['role'],['admin','manager'],true) || $user['role'] !== ($meta['role'] ?? '')) {
+        throw new RuntimeException('Раздел недоступен.',403);
+    }
+    if (($user['authSource'] ?? '') === 'employee') {
+        $contracts = gateway_shared_state_read_collection(gateway_record_locks_pdo(),'contracts');
+        $directory = gateway_build_employee_auth_directory($contracts);
+        $employees = array_column($directory['employees'],null,'id');
+        if (($employees[$user['employeeId']]['access']['status'] ?? '') !== 'active') {
+            throw new RuntimeException('Доступ отключён.',403);
+        }
+    }
+    return $user;
+}
+
+function gateway_shared_pdf_http(string $path, string $method, string $body): void
+{
+    if ($path !== '/api/auth/shared-pdf') return;
+    $settings = gateway_tunnel_settings();
+    $headers = gateway_request_headers();
+    if (!$settings || $method !== 'POST' || !hash_equals($settings['secret'], (string)($headers['x-ais-gateway-token'] ?? ''))) {
+        gateway_fail(404,'Not found');
+    }
+    if (gateway_database_demo_mode_enabled()) gateway_database_demo_mode_fail();
+    session_write_close();
+    try {
+        $meta = json_decode((string)base64_decode($headers['x-ais-pdf-meta'] ?? '',true),true,8,JSON_THROW_ON_ERROR);
+        $user = gateway_shared_pdf_user($meta);
+        gateway_pdf_runtime();
+        $inbox = gateway_pdf_inbox();
+        $inbox->bindLocalAccount($user,$meta['principalKey'],(string)($meta['account'] ?? ''));
+        header('Cache-Control: no-store, private');
+        $action = $meta['action'] ?? '';
+        if ($action === 'list') gateway_json(200,['items'=>$inbox->items($user)]);
+        if ($action === 'publish') gateway_json(200,['item'=>$inbox->publishLocal($user,$meta['item'],$body)]);
+        $id = (string)($meta['id'] ?? '');
+        if (!preg_match('/^[a-f0-9]{64}$/D',$id)) gateway_fail(400,'Некорректный номер.');
+        if ($action === 'download') gateway_send_node_response($inbox->download($user,$id));
+        if ($action === 'cancel') {
+            $inbox->cancelWaiting($user,$id);
+            gateway_json(200,['ok'=>true]);
+        }
+        gateway_fail(400,'Некорректный запрос.');
+    } catch (Throwable $e) {
+        gateway_fail(in_array($e->getCode(),[400,403,404,409,429],true) ? $e->getCode() : 503,'Общая очередь PDF недоступна.');
+    }
+}
+
+function gateway_archive_final_pdf(string $path, array $response, array $user): void
+{
+    if ($path !== '/api/contracts/student-document-preview/finalize' || ($response['status'] ?? 0) !== 200
+        || !str_starts_with((string)($response['body'] ?? ''),'%PDF-')) return;
+    try {
+        gateway_pdf_runtime();
+        $name = rawurldecode(gateway_response_header($response,'X-Generated-Document-File-Name'));
+        gateway_pdf_inbox()->publishLocal($user, ['id'=>bin2hex(random_bytes(32)), 'state'=>'ready',
+            'name'=>$name ?: 'Документ.pdf', 'createdAt'=>time(), 'expiresAt'=>time()+259200], $response['body']);
+    } catch (Throwable $error) {
+        // A completed save must never be repeated just because archiving failed.
+        error_log('AIS: failed to archive finalized PDF');
+    }
+}
+
 function gateway_pdf_http(string $path, string $method, array $user, array $headers, string $body): void
 {
     $jobs = '/api/contracts/pdf-jobs';
@@ -4603,6 +4683,7 @@ try {
         }
         gateway_serve_protected_data($requestPath);
     }
+    gateway_shared_pdf_http($requestPath, $method, $body);
     gateway_handle_shared_auth_role_proxy($method, $requestPath, $body);
     if (str_starts_with($requestPath, '/api/auth/')) {
         if (in_array($requestPath, [
@@ -4832,6 +4913,7 @@ try {
                 'tunnel'
             );
             $response['headers']['X-AIS-Processing'] = 'local-tunnel';
+            gateway_archive_final_pdf($path,$response,$currentUser);
             gateway_send_node_response($response);
         } catch (GatewayTunnelUnavailableException $tunnelError) {
             if (!$documentTunnelRoute || $previewRequestToken !== '') {
@@ -4957,6 +5039,7 @@ try {
         $serverHeaders['x-ais-document-backend'] = 'server';
     }
     $response = gateway_run_document_operation($documentTunnelRoute, fn() => gateway_run_node($url, $method, $serverHeaders, $body));
+    gateway_archive_final_pdf($path,$response,$currentUser);
     gateway_track_document_preview_affinity(
         $method,
         $path,

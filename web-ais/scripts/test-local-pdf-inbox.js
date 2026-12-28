@@ -40,6 +40,42 @@ async function run() {
     return res;
   }
   try {
+    // Test the production HTTP client against an isolated site fixture.
+    const account = {...user,status:"active",login:"test",authSessionKey:"node:active"};
+    const other = "d".repeat(64), remote = new Map([[other,{id:other,state:"ready"}]]);
+    let offline=false, uploads=0;
+    Object.assign(ctx,{
+      URL,AbortSignal,SHARED_STATE_MYSQL_KEY:"main",process:{env:{AIS_GATEWAY_SHARED_SECRET:"t".repeat(48)}},
+      sharedAuthRoleIdentity:()=>({key:"e".repeat(64)}),
+      loadAuthUsers:async()=>[account],resolveSharedAuthUser:async user=>user,
+      async fetch(url,options){
+        if(offline) throw Error("offline");
+        assert.equal(url.href,"https://edu-plus.ru/lms/api/auth/shared-pdf");
+        assert.equal(options.redirect,"error");
+        const meta=JSON.parse(Buffer.from(options.headers["X-AIS-PDF-Meta"],"base64"));
+        assert.equal(meta.role,"manager");
+        assert(!JSON.stringify(meta).includes("node:active"));
+        if(meta.action==="list") return Response.json({items:[...remote.values()]});
+        if(meta.action==="download") return new Response(pdf,{headers:{"Content-Type":"application/pdf"}});
+        if(meta.action==="cancel"){remote.delete(meta.id);return Response.json({ok:true});}
+        assert.equal(meta.action,"publish");
+        assert.deepEqual(options.body,pdf);
+        uploads++;remote.set(meta.item.id,meta.item);return Response.json({item:meta.item});
+      }
+    });
+    assert.deepEqual((await request(list+"/"+other,"GET",account)).body,pdf);
+    remote.get(other).state="waiting";
+    assert.equal((await request(list+"/"+other,"DELETE",account)).status,200);
+    offline=true;
+    await ctx.archiveFinalLocalPdf(account,{bytes:pdf,fileName:"a.pdf",outputFormat:"pdf"});
+    assert.equal((await request(list,"GET",account)).body.offline,true);
+    offline=false;
+    await ctx.retryLocalPdfs();
+    await ctx.retryLocalPdfs();
+    assert.equal(uploads,1);
+    assert.equal((await request(list,"GET",account)).body.items.length,1);
+    await vm.runInNewContext("for (const job of localPdfJobs.values()) job.expiresAt = 0; cleanLocalPdfs()",ctx);
+    ctx=server();
     assert.equal((await request(list,"GET",{...user,role:"student"})).status,403);
     assert.equal((await request(doc,"POST")).status,202);
     await request(doc,"POST");

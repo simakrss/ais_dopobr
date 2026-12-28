@@ -90,7 +90,7 @@ final class AisPdfInbox
             $jobs = json_decode($before, true, 16, JSON_THROW_ON_ERROR);
             $now = time();
             foreach ($jobs as $id => $job) {
-                if ($job['until'] <= $now && $job['state'] !== 'running') unset($jobs[$id]);
+                if ($job['until'] <= $now && ($job['state'] !== 'running' || !empty($job['external']))) unset($jobs[$id]);
             }
             $result = $change($jobs, $now);
             $next = json_encode($jobs, JSON_THROW_ON_ERROR);
@@ -161,6 +161,59 @@ final class AisPdfInbox
                 'digest' => $digest, 'name' => $name, 'preview' => $preview, 'created' => $now,
                 'until' => $now + self::WAIT_SECONDS, 'state' => 'waiting', 'bytes' => strlen($body)];
             return self::item($jobs, $id);
+        });
+    }
+
+    // Machine and website installations issue different internal user IDs.
+    // Pin the pair so a reassigned login does not inherit the previous inbox.
+    public function bindLocalAccount(array $user, string $principal, string $local): void
+    {
+        self::owner($user);
+        if (!preg_match('/^[a-f0-9]{64}$/D',$principal) || !preg_match('/^[a-f0-9]{64}$/D',$local)) {
+            throw new RuntimeException('Не указан профиль.',403);
+        }
+        $pair = hash('sha256',json_encode([$local,$user['id'],$user['createdAt'] ?? ''],JSON_THROW_ON_ERROR));
+        $this->locked(function () use ($principal,$pair) {
+            $file = 'binding-' . $principal . '.bin';
+            if (!is_file($this->dir . '/' . $file)) $this->store($file,$pair);
+            elseif (!hash_equals($this->read($file),$pair)) throw new RuntimeException('Профиль изменён.',403);
+        });
+    }
+
+    // Local renderers own their input and any side effects. These entries are
+    // visible in the same index, but the web worker must never render them.
+    public function publishLocal(array $user, array $row, string $pdf = ''): array
+    {
+        $owner = self::owner($user);
+        $id = (string)($row['id'] ?? '');
+        $state = $row['state'] ?? '';
+        if (!preg_match('/^[a-f0-9]{64}$/D', $id)
+            || !in_array($state, ['waiting','running','cancelled','failed','interrupted','ready'], true)
+            || !is_string($row['name'] ?? null)) throw new RuntimeException('Некорректное задание.', 400);
+        return $this->locked(function (&$jobs, $now) use ($owner,$id,$state,$pdf,$row) {
+            $old = $jobs[$id] ?? null;
+            if ($old) {
+                if (empty($old['external']) || $old['owner'] !== $owner) throw new RuntimeException('Недоступно.',403);
+                if (in_array($old['state'], ['ready','cancelled','failed'], true)
+                    || ($old['state'] === 'running' && $state === 'waiting')) return self::item($jobs,$id);
+            } elseif (count($jobs) >= 1024) throw new RuntimeException('Очередь заполнена.',429);
+            $until = min((int)($row['expiresAt'] ?? 0), $now + self::KEEP_SECONDS);
+            if ($until <= $now) throw new RuntimeException('Истёк срок хранения.', 409);
+            $bytes = 0;
+            if ($state === 'ready') {
+                if (!str_starts_with($pdf,'%PDF-') || !str_contains(substr($pdf,-1024),'%%EOF')) {
+                    throw new RuntimeException('Некорректный PDF.',400);
+                }
+                $bytes = strlen($pdf);
+                if (array_sum(array_column($jobs,'bytes')) + $bytes > self::MAX_BYTES) {
+                    throw new RuntimeException('Хранилище заполнено.',429);
+                }
+                $this->store($id . '.pdf', $pdf);
+            }
+            $jobs[$id] = ['external'=>true, 'owner'=>$owner, 'name'=>self::name($row['name']),
+                'preview'=>!empty($row['preview']), 'state'=>$state, 'created'=>min($now,(int)($row['createdAt'] ?? $now)),
+                'until'=>$until, 'bytes'=>$bytes, 'session'=>'', 'headers'=>[]];
+            return self::item($jobs,$id);
         });
     }
 
@@ -325,6 +378,7 @@ final class AisPdfInbox
         try {
             $next = $this->locked(static function (&$jobs, $now) use ($only) {
                 foreach ($jobs as $id => &$job) {
+                    if (!empty($job['external'])) continue;
                     if ($job['state'] === 'running') {
                         // This process owns the exclusive lock. The old owner
                         // disappeared without confirming a save. Never replay it.
@@ -357,6 +411,7 @@ final class AisPdfInbox
                 $jobs[$id]['state'] = 'running';
                 if ($batchContinues) {
                     foreach ($jobs as $candidate) {
+                        if (!empty($candidate['external'])) continue;
                         if ($candidate['state'] !== 'waiting') continue;
                         $hasNext = ($candidate['retryAt'] ?? 0) <= $now;
                         break;

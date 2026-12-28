@@ -37769,6 +37769,7 @@ async function handleGeneratedDocumentPreviewFinalize(req, res, authUser) {
       return;
     }
     await sendGeneratedDocumentResponse(res, preview, body);
+    await archiveFinalLocalPdf(authUser,preview).catch(() => console.error("Не удалось сохранить итоговый PDF в очереди."));
     if (typeof res.once === "function") {
       const completedPreview = preview;
       preview = null;
@@ -37847,14 +37848,117 @@ async function initLocalPdfs() {
     localPdfJobs.set(job.id, job);
   }
   await cleanLocalPdfs();
+  void retryLocalPdfs();
+  setInterval(retryLocalPdfs,60000).unref();
   setInterval(() => cleanLocalPdfs().catch(() => {}), 3600000).unref();
 }
 
-async function saveLocalPdfJob(job) {
-  const {run, ...metadata} = job;
-  const file = path.join(localPdfRoot, job.id + ".json");
-  await fs.writeFile(file + ".tmp", JSON.stringify(metadata), {mode:0o600});
-  await fs.rename(file + ".tmp", file);
+const localPdfWrites = new WeakMap();
+function saveLocalPdfJob(job) {
+  const previous = localPdfWrites.get(job) || Promise.resolve();
+  const write = previous.catch(() => {}).then(async () => {
+    const {run, ...metadata} = job;
+    const file = path.join(localPdfRoot, job.id + ".json");
+    await fs.writeFile(file + ".tmp", JSON.stringify(metadata), {mode:0o600});
+    await fs.rename(file + ".tmp", file);
+  });
+  localPdfWrites.set(job,write);
+  return write;
+}
+
+function localPdfOwner(user) {
+  return crypto.createHash("sha256").update(String(user.id || user.login)).digest("hex");
+}
+
+function pdfIdentity(user, sessionRequired = true) {
+  if (!user.login || user.status !== "active" || !["admin","manager"].includes(user.role)
+      || (sessionRequired && !String(user.authSessionKey || "").startsWith("node:"))) return null;
+  const account = crypto.createHash("sha256").update(JSON.stringify([user.id,user.createdAt || ""])).digest("hex");
+  return {account,principalKey:sharedAuthRoleIdentity(user).key,employeeId:String(user.employeeId || ""),role:user.role};
+}
+
+async function sharedPdf(identity, action, fields = {}, payload) {
+  if (!identity || isDatabaseDemoModeEnabled()) throw new Error("Нет общего профиля.");
+  const secret = String(process.env.AIS_GATEWAY_SHARED_SECRET || "").trim();
+  const base = new URL(String(process.env.AIS_PUBLIC_APP_URL || "https://edu-plus.ru/lms").replace(/\/+$/u,"") + "/");
+  if (base.protocol !== "https:" || base.username || base.password || secret.length < 32) throw new Error("Нет подключения.");
+  const meta = {stateKey:SHARED_STATE_MYSQL_KEY,...identity,action,...fields};
+  const response = await fetch(new URL("api/auth/shared-pdf",base),{
+    method:"POST",redirect:"error",cache:"no-store",signal:AbortSignal.timeout(payload || action === "download" ? 60000 : 6000),
+    headers:{"Content-Type":"application/octet-stream","X-AIS-Gateway-Token":secret,
+      "X-AIS-PDF-Meta":Buffer.from(JSON.stringify(meta)).toString("base64")},
+    body:payload || ""
+  });
+  if (!response.ok) throw Object.assign(new Error("Общая очередь PDF недоступна."),{status:response.status});
+  if (action !== "download") return response.json();
+  if (!response.headers.get("content-type")?.startsWith("application/pdf")) throw new Error("Ожидался PDF.");
+  const bytes = Buffer.from(await response.arrayBuffer());
+  if (bytes.subarray(0,5).toString() !== "%PDF-") throw new Error("Неверный формат файла.");
+  const file = response.headers.get("content-disposition")?.split("UTF-8''")[1];
+  return {bytes,name:safeDocumentFileName(file ? decodeURIComponent(file) : "Документ","pdf")};
+}
+
+const localPdfTransfers = new WeakMap();
+function publishLocalPdf(job) {
+  if (!job.identity || job.synced === job.state) return Promise.resolve();
+  const previous = localPdfTransfers.get(job) || Promise.resolve();
+  const transfer = previous.then(async () => {
+    if (job.synced === job.state || job.expiresAt <= pdfNow()) return;
+    const {id,state,name,preview,createdAt,expiresAt} = job;
+    const bytes = state === "ready" ? await fs.readFile(path.join(localPdfRoot,id+".bin")) : null;
+    const {item} = await sharedPdf(job.identity,"publish",{item:{id,state,name,preview,createdAt,expiresAt}},bytes);
+    if (item?.id !== id) return;
+    if (item.state === "waiting" && job.state === "running") job.synced = "waiting";
+    if (item.state === "cancelled" && ["waiting","running"].includes(job.state)) {
+      job.state = "cancelled";
+      delete job.run;
+    }
+    if (job.state === item.state) {
+      job.synced = item.state;
+      await saveLocalPdfJob(job);
+    }
+  }).catch(() => { /* Keep the local file and retry without repeating generation. */ });
+  localPdfTransfers.set(job,transfer);
+  return transfer;
+}
+
+let retryingLocalPdfs = false;
+async function retryLocalPdfs() {
+  if (retryingLocalPdfs) return;
+  retryingLocalPdfs = true;
+  try {
+    const pending = [...localPdfJobs.values()].filter(job => job.synced !== job.state
+      && !["waiting","running"].includes(job.state) && job.expiresAt > pdfNow());
+    if (!pending.length) return;
+    const users = await loadAuthUsers();
+    for (const job of pending) {
+      const account = users.find(user => localPdfOwner(user) === job.owner && user.status === "active");
+      if (!account) continue;
+      const user = await resolveSharedAuthUser(account);
+      const identity = pdfIdentity(user,false);
+      if (!identity || (job.identity && (job.identity.principalKey !== identity.principalKey ||
+          job.identity.account !== identity.account || job.identity.role !== identity.role))) continue;
+      job.identity = identity;
+      await publishLocalPdf(job);
+    }
+  } catch { /* No transfer until the account can be verified. */ }
+  finally { retryingLocalPdfs = false; }
+}
+
+async function archiveFinalLocalPdf(user, preview) {
+  const identity = pdfIdentity(user);
+  if (!identity || preview.outputFormat !== "pdf" || isDatabaseDemoModeEnabled()) return;
+  const bytes = Buffer.from(preview.bytes || []);
+  if (bytes.subarray(0,5).toString() !== "%PDF-") return;
+  localPdfInit ??= initLocalPdfs().catch(error => { localPdfInit = null; throw error; });
+  await localPdfInit;
+  const job = {id:crypto.randomBytes(32).toString("hex"),owner:localPdfOwner(user),identity,
+    state:"ready",name:safeDocumentFileName(preview.fileName,"pdf"),preview:false,
+    createdAt:pdfNow(),expiresAt:pdfNow()+localPdfTtl};
+  await fs.writeFile(path.join(localPdfRoot,job.id+".bin"),bytes,{mode:0o600});
+  await saveLocalPdfJob(job);
+  localPdfJobs.set(job.id,job);
+  void publishLocalPdf(job);
 }
 
 async function drainLocalPdfs() {
@@ -37866,6 +37970,15 @@ async function drainLocalPdfs() {
       if (!job) break;
       job.state = "running";
       try {
+        await publishLocalPdf(job);
+        if (job.state === "cancelled") continue;
+        // A shared waiting job might have been cancelled from the website
+        // while offline. Do not start its save until the claim is acknowledged.
+        if (job.synced === "waiting") {
+          job.state = "waiting";
+          setTimeout(drainLocalPdfs,12000).unref();
+          break;
+        }
         const response = await job.run();
         const pdf = response.headers["Content-Type"] === "application/pdf" && Buffer.isBuffer(response.bytes);
         if (response.status === 200) {
@@ -37882,6 +37995,7 @@ async function drainLocalPdfs() {
       } catch { job.state = "failed"; }
       delete job.run;
       await saveLocalPdfJob(job).catch(() => { console.error("Не удалось сохранить статус PDF."); });
+      void publishLocalPdf(job);
     }
   } finally { localPdfWorking = false; }
 }
@@ -37892,7 +38006,8 @@ async function localPdfRequest(req, res, user, route) {
   }
   localPdfInit ??= initLocalPdfs().catch(error => { localPdfInit = null; throw error; });
   await localPdfInit;
-  const owner = crypto.createHash("sha256").update(String(user.id || user.login)).digest("hex");
+  const owner = localPdfOwner(user);
+  const identity = pdfIdentity(user);
   const session = generatedDocumentPreviewOwner(user);
   const items = [...localPdfJobs.values()].filter(j => j.expiresAt > pdfNow());
   const pending = items.filter(j => ["running","waiting"].includes(j.state));
@@ -37900,18 +38015,52 @@ async function localPdfRequest(req, res, user, route) {
   const missing = () => sendError(res,404,"Документ не найден или срок хранения истёк.");
   if (route.startsWith("/api/contracts/pdf-jobs")) {
     if (route === "/api/contracts/pdf-jobs" && req.method === "GET") {
-      return sendJson(res,200,{items:items.filter(j => j.owner === owner)
-        .sort((a,b) => b.createdAt-a.createdAt).map(j => ({
-          id:j.id,name:j.name,preview:j.preview,createdAt:j.createdAt,expiresAt:j.expiresAt,state:j.state,position:position(j)
-        }))});
+      const merged = new Map();
+      let offline = false, syncing = false;
+      try {
+        const remote = await sharedPdf(identity,"list");
+        for (const item of remote.items) merged.set(item.id,item);
+      } catch { offline = true; }
+      for (const j of items.filter(item => item.owner === owner)) {
+        const remote = merged.get(j.id);
+        if (remote?.state === "cancelled" && j.state === "waiting") {
+          j.state = j.synced = "cancelled";
+          delete j.run;
+          await saveLocalPdfJob(j);
+        }
+        if (remote?.state === j.state) continue;
+        if (!offline && j.synced !== j.state) syncing = true;
+        merged.set(j.id,{id:j.id,name:j.name,preview:j.preview,createdAt:j.createdAt,
+          expiresAt:j.expiresAt,state:j.state,position:position(j)});
+      }
+      return sendJson(res,200,{offline,syncing,items:[...merged.values()].sort((a,b) => b.createdAt-a.createdAt)});
     }
-    const job = localPdfJobs.get(route.match(/^\/api\/contracts\/pdf-jobs\/([a-f0-9]{64})$/)?.[1]);
-    if (!job || job.owner !== owner || job.expiresAt <= pdfNow()) return missing();
+    const requestedId = route.match(/^\/api\/contracts\/pdf-jobs\/([a-f0-9]{64})$/)?.[1];
+    if (!requestedId) return missing();
+    const job = localPdfJobs.get(requestedId);
+    if (!job) {
+      try {
+        if (req.method === "GET") {
+          const file = await sharedPdf(identity,"download",{id:requestedId});
+          return sendFile(res,200,file.bytes,file.name,"application/pdf");
+        }
+        if (req.method === "DELETE" && req.headers["x-requested-with"] === "AIS-Web") {
+          await sharedPdf(identity,"cancel",{id:requestedId});
+          return sendJson(res,200,{ok:true});
+        }
+      } catch (error) {
+        if (error.status === 409) return sendError(res,409,"Задание уже обрабатывается. Обновите список.");
+        if (identity && ![403,404].includes(error.status)) return sendError(res,503,"Не удалось связаться с общей очередью PDF.");
+      }
+      return missing();
+    }
+    if (job.owner !== owner || job.expiresAt <= pdfNow()) return missing();
     if (req.method === "DELETE" && req.headers["x-requested-with"] === "AIS-Web") {
       if (job.state !== "waiting") return sendError(res,409,"Документ уже обрабатывается.");
       job.state = "cancelled";
       delete job.run;
       await saveLocalPdfJob(job);
+      await publishLocalPdf(job);
       return sendJson(res,200,{ok:true});
     }
     if (req.method !== "GET" || job.state !== "ready") return missing();
@@ -37931,7 +38080,7 @@ async function localPdfRequest(req, res, user, route) {
       return sendError(res,429,"Очередь заполнена. Повторите позже.");
     }
     const headers = {"x-document-generation-id":generation,"x-ais-document-backend":req.headers["x-ais-document-backend"]};
-    job = {id,owner,createdAt:pdfNow(),expiresAt:pdfNow()+localPdfTtl,state:"waiting",
+    job = {id,owner,identity,createdAt:pdfNow(),expiresAt:pdfNow()+localPdfTtl,state:"waiting",
       name:safeDocumentFileName(body.fileName || "Документ","pdf"),preview:!!body.previewOnly};
     localPdfJobs.set(id,job);
     try { await saveLocalPdfJob(job); }
@@ -37946,6 +38095,7 @@ async function localPdfRequest(req, res, user, route) {
       return response;
     };
     pending.push(job);
+    if (localPdfWorking) void publishLocalPdf(job);
     void drainLocalPdfs();
   }
   if (!job || job.expiresAt <= pdfNow()) return missing();

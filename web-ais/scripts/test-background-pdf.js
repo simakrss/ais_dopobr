@@ -21,6 +21,11 @@ function check($ok){ if(!$ok) throw new LogicException('fixture check failed'); 
 $result=[];
 try {
  switch ($mode) {
+ case 'bind':
+    $q->bindLocalAccount($user,hash('sha256','principal'),hash('sha256',$id));$result=true;break;
+ case 'local':
+    $result=$q->publishLocal($user,['id'=>$id,'name'=>'Общий.pdf','createdAt'=>time(),
+      'expiresAt'=>time()+259200,'state'=>$session],$body);break;
  case 'submit': $result=$q->submit($user,$session,$id,$body); break;
  case 'poll': $result=$q->resume($user,$session,$id); break;
  case 'waiting':
@@ -67,11 +72,34 @@ try {
 const data=fs.mkdtempSync(path.join(os.tmpdir(),"ais-bg-"));
 const id="document-9928-20261217",user="one",session="before";
 const sample=JSON.stringify({fileName:"Тестовый файл.docx",fieldValues:{fixture:"not-in-plaintext"},previewOnly:true});
-function call(mode,key=id,uid=user,sid=session,input="") {
+const call=(...args)=>callAt(data,...args);
+function callAt(data,mode,key=id,uid=user,sid=session,input="") {
  const ret=spawnSync(process.env.PHP_BINARY||"php",["-r",fixture,data,mode,uid,sid,key],{input,cwd:root,maxBuffer:16000000,windowsHide:true});
  assert.equal(ret.status,0,String(ret.stderr));return JSON.parse(ret.stdout);
 }
+function sharedTests(call){
+ const shared="a".repeat(64),cancelled="b".repeat(64);
+ assert.equal(call("bind","account"),true);
+ assert.equal(call("bind","changed").fault,403);
+ assert.equal(call("bind","account","new-user").fault,403);
+ assert.equal(call("local",shared,user,"waiting").state,"waiting");
+ assert.equal(call("local",shared,user,"running").state,"running");
+ assert.equal(call("local",cancelled,user,"waiting").state,"waiting");
+ call("cancel",cancelled);
+ assert.equal(call("local",cancelled,user,"running").state,"cancelled");
+ assert.equal(call("render",id,user,session,"bad").rendered,false);
+ assert.equal(call("local",shared,user,"ready","bad").fault,400);
+ const bytes="%PDF-1.4\nlocal\n%%EOF";
+ assert.equal(call("local",shared,user,"ready",bytes).state,"ready");
+ assert.equal(call("local",shared,user,"running").state,"ready");
+ assert.equal(call("local",shared,"other","ready",bytes).fault,403);
+ assert.equal(call("get",shared,"other").fault,404);
+ assert.equal(Buffer.from(call("get",shared).body,"base64").toString(),bytes);
+ assert.equal(call("list").filter(item=>item.id===shared).length,1);
+}
 function tests(){
+ const other=fs.mkdtempSync(path.join(data,"shared-"));
+ sharedTests((...args)=>callAt(other,...args));
  const submit=(key=id,uid=user)=>call("submit",key,uid,session,sample);
  const first=submit(),second=submit(id+"2","two");
  assert.equal(first.position,1);assert.equal(second.position,2);assert.deepEqual(submit(),first);
