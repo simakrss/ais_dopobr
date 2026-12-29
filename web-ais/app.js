@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.728",
-    releasedAt: "2026-12-28"
+    version: "1.7.729",
+    releasedAt: "2026-12-29"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.729",
+      releasedAt: "2026-12-29",
+      changes: ["На телефоне кнопка загрузки из почты помещается в карточке, а кнопка загрузки выбранных файлов остаётся видна при прокрутке писем. Документы об образовании, их макеты и сканы с телефона сохраняются на Яндекс Диск."]
+    },
     {
       version: "1.7.728",
       releasedAt: "2026-12-28",
@@ -39807,12 +39812,20 @@ MAX - https://bizvmax.ru/zifra_plus
     document.body.append(dialog); dialog.showModal(); load();
   }
 
+  function isMobileDocumentDevice() {
+    // A server-side folder can be reachable through the tunnel even on a phone.
+    // Resizing a desktop window alone must not change its storage destination.
+    return window.navigator?.userAgentData?.mobile === true
+      || window.matchMedia?.("(pointer: coarse)")?.matches === true
+      || /Android|iPhone|iPad|iPod/i.test(window.navigator?.userAgent || "");
+  }
+
   async function saveStudentAwardFile(recordId, file, kind = "scan", format = "") {
     const record = state.data.collections.students.find(item => item.id === recordId);
     if (!studentCabinetProgramAllowed(record)) throw Error("Документы в кабинете слушателя сохраняются только для программ КПК, ППП и ДОП.");
     if (file.size > 20 * 1024 * 1024) throw Error("Максимальный размер — 20 МБ.");
     const base64 = await new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result).split(",")[1]); reader.onerror = () => reject(Error("Не удалось прочитать файл.")); reader.readAsDataURL(file); });
-    const preferLocal = getOpenDocumentsLocally();
+    const preferLocal = getOpenDocumentsLocally() && !isMobileDocumentDevice();
     const capabilities = preferLocal ? await probeLocalDocumentServices() : null;
     const storage = preferLocal && (kind === "scan" || capabilities?.localDocumentsAvailable) ? "local" : "yandex";
     if (storage === "local" && !capabilities?.localDocumentsAvailable) {
@@ -59013,7 +59026,9 @@ MAX - https://bizvmax.ru/zifra_plus
           <div><h2 id="studentMailboxTitle">Письма: ${escapeHtml(studentName || personLabel)}</h2><p>Отметьте текст письма и только те вложения, которые нужно сохранить в папку «Документы».</p></div>
           <button class="icon-button" data-action="close-student-mailbox" type="button" title="Закрыть" aria-label="Закрыть"><span class="ais-cross">×</span></button>
         </header>
-        <form class="student-mailbox-filters" data-student-mailbox-filters>
+        <div class="student-mailbox-body">
+        <button type="button" class="ghost-button student-mailbox-filter-toggle" aria-expanded="${!studentEmail}" aria-controls="studentMailboxFilters">Поиск и фильтры</button>
+        <form id="studentMailboxFilters" class="student-mailbox-filters" data-student-mailbox-filters>
           <label><span>Почтовый ящик</span><select name="mailboxId">${mailboxes.map((mailbox) => `<option value="${escapeAttr(mailbox.id)}" ${mailbox.id === preferredMailbox.id ? "selected" : ""}>${escapeHtml(getStudentMailboxOptionLabel(mailbox))}</option>`).join("")}</select></label>
           <label><span>Email ${escapeHtml(personLabel)}</span><input name="email" type="email" value="${escapeAttr(studentEmail)}" placeholder="email@example.ru"></label>
           <label><span>С</span><input name="dateFrom" type="date" value="${studentMailboxDateOffset(-180)}"></label>
@@ -59036,6 +59051,7 @@ MAX - https://bizvmax.ru/zifra_plus
           </div>
         </div>
         <div class="student-mailbox-list" data-student-mailbox-list></div>
+        </div>
         <footer class="student-mailbox-footer">
           <button class="primary-button student-mailbox-import-button" data-action="import-student-mailbox" type="button" disabled><span data-student-mailbox-import-label>Загрузить выбранные</span></button>
           <button class="icon-button form-cancel-button" data-action="close-student-mailbox" type="button" title="Отмена" aria-label="Отмена"><span class="ais-cross">×</span></button>
@@ -59044,6 +59060,10 @@ MAX - https://bizvmax.ru/zifra_plus
     `;
     document.body.appendChild(backdrop);
     const filters = backdrop.querySelector("[data-student-mailbox-filters]");
+    const filterToggle = backdrop.querySelector(".student-mailbox-filter-toggle");
+    filterToggle.addEventListener("click", () => {
+      filterToggle.setAttribute("aria-expanded", String(filterToggle.getAttribute("aria-expanded") !== "true"));
+    });
     const list = backdrop.querySelector("[data-student-mailbox-list]");
     const status = backdrop.querySelector("[data-student-mailbox-status]");
     const count = backdrop.querySelector("[data-student-mailbox-count]");
@@ -59098,6 +59118,8 @@ MAX - https://bizvmax.ru/zifra_plus
       const selectedAttachments = selectedParts.filter((input) => input.dataset.messagePart === "attachment").length;
       const selectedTexts = selectedParts.filter((input) => input.dataset.messagePart === "text").length;
       count.textContent = `Писем: ${selectedMessages} · вложений: ${selectedAttachments} · текстов: ${selectedTexts}`;
+      if (!importing) importButtonLabel.textContent = selectedParts.length
+        ? `Загрузить выбранные (${selectedParts.length})` : "Загрузить выбранные";
       importButton.disabled = busy || selectedParts.length === 0;
       selectAll.checked = Boolean(parts.length && selectedParts.length === parts.length);
       selectAll.indeterminate = selectedParts.length > 0 && selectedParts.length < parts.length;
@@ -59149,6 +59171,7 @@ MAX - https://bizvmax.ru/zifra_plus
         const payload = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(payload.error || "Не удалось получить письма.");
         messages = Array.isArray(payload.messages) ? payload.messages : [];
+        if (!messages.length) filterToggle.setAttribute("aria-expanded", "true");
         status.textContent = payload.truncated
           ? `Показано ${messages.length} писем из ${payload.total}${includeChair?.checked ? " (до 100 по слушателю и до 100 от председателя)" : ""}. Уточните период поиска.`
           : `Найдено писем: ${messages.length}.`;
@@ -59157,6 +59180,7 @@ MAX - https://bizvmax.ru/zifra_plus
       } catch (error) {
         messages = [];
         list.innerHTML = `<p class="student-mailbox-error">${escapeHtml(error.message)}</p>`;
+        filterToggle.setAttribute("aria-expanded", "true");
         status.textContent = "Загрузка не выполнена.";
         updateSelection();
       } finally {
@@ -59211,6 +59235,7 @@ MAX - https://bizvmax.ru/zifra_plus
         backdrop.remove();
       } catch (error) {
         status.textContent = `Ошибка: ${error.message}`;
+        status.scrollIntoView({block:"nearest"});
       } finally {
         if (backdrop.isConnected) {
           busy = false;
@@ -70470,7 +70495,8 @@ MAX - https://bizvmax.ru/zifra_plus
     return state.data.meta?.localDocumentsAvailable !== false;
   }
 
-  function getEffectiveLocalDocumentsMode() {
+  function getEffectiveLocalDocumentsMode(documentTemplate) {
+    if (documentTemplate?.documentKind === "education" && isMobileDocumentDevice()) return false;
     return getOpenDocumentsLocally() && isLocalDocumentsAvailable();
   }
 
@@ -76939,7 +76965,7 @@ MAX - https://bizvmax.ru/zifra_plus
       if (!target.fileNameTemplate || folder === downloadsFolderTemplateMarker) {
         throw new Error("Укажите имя и папку системы для дополнительной копии в настройках документа.");
       }
-      const local = getEffectiveLocalDocumentsMode();
+      const local = getEffectiveLocalDocumentsMode(documentTemplate);
       return {
         fileNameTemplate: target.fileNameTemplate,
         outputFormat: target.generationFormat,
@@ -76963,7 +76989,7 @@ MAX - https://bizvmax.ru/zifra_plus
         studentName: String(record?.name || "")
       };
     }
-    const useLocalDocuments = getEffectiveLocalDocumentsMode();
+    const useLocalDocuments = getEffectiveLocalDocumentsMode(documentTemplate);
     return {
       saveToYandexDisk: !useLocalDocuments,
       promptLocalSave: useLocalDocuments,
@@ -79454,6 +79480,10 @@ MAX - https://bizvmax.ru/zifra_plus
       button,
       "Не удалось сформировать документ об образовании"
     );
+    const saved = result?.storageResult?.yandexSaveResult;
+    if (saved?.saved && !result.conversionFallback && isMobileDocumentDevice()) {
+      showDocumentGenerationNotice(`Документ сохранён на Яндекс Диск${saved.path ? " — " + saved.path : ""}.`, "success");
+    }
     return result;
   }
 

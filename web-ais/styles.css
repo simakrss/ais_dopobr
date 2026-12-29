@@ -21601,7 +21601,14 @@ body.orderable-tab-dragging [data-orderable-tabs] [data-orderable-tab] {
 
   .student-document-recognition-actions {
     width: 100%;
+    flex-wrap: wrap;
     justify-content: flex-end;
+  }
+
+  .student-document-recognition-actions .student-mailbox-documents-button {
+    flex: 1 0 100%;
+    min-height: 44px;
+    justify-content: center;
   }
 
   .student-document-recognition-field {
@@ -26851,10 +26858,65 @@ body.orderable-tab-dragging [data-orderable-tabs] [data-orderable-tab] {
   stroke-linejoin: round;
 }
 
-@media (max-width: 900px) {
+.student-mailbox-body { display: contents; }
+.student-mailbox-filter-toggle.ghost-button { display: none; }
+
+@media (max-width: 1040px) {
   .student-mailbox-filters {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+}
+
+@media (max-width: 1040px), (max-height: 760px) {
+  .student-mailbox-backdrop { padding: 0; }
+  .student-mailbox-dialog {
+    width: min(1120px, 100vw);
+    max-height: 100vh;
+    max-height: 100dvh;
+    overflow-wrap: anywhere;
+  }
+  .student-mailbox-body {
+    display: block;
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+  .student-mailbox-list { min-height: 0; overflow: visible; }
+  .student-mailbox-head, .student-mailbox-footer { flex: none; }
+  .student-mailbox-head { padding-block: 10px; }
+  .student-mailbox-head h2 { font-size: 17px; }
+  .student-mailbox-head .icon-button, .student-mailbox-footer .icon-button { flex: none; }
+  .student-mailbox-footer { padding-block: 8px calc(8px + env(safe-area-inset-bottom, 0px)); }
+  .student-mailbox-import-button {
+    flex: 1;
+    min-width: 0;
+    min-height: 44px;
+    white-space: normal;
+    justify-content: center;
+  }
+  .student-mailbox-toolbar { flex-wrap: wrap; gap: 5px; }
+  .student-mailbox-filter-toggle.ghost-button {
+    display: flex;
+    justify-content: space-between;
+    width: calc(100% - 20px);
+    min-height: 40px;
+    margin: 8px 10px 0;
+  }
+  .student-mailbox-filter-toggle::after { content: "+"; font-size: 18px; }
+  .student-mailbox-filter-toggle[aria-expanded="true"]::after { content: "−"; }
+  .student-mailbox-filter-toggle[aria-expanded="false"] + .student-mailbox-filters { display: none; }
+  .student-mailbox-filters :is(input, select) { min-height: 40px; font-size: 16px; }
+  .student-mailbox-status > span { display: block; margin-top: 3px; }
+  .student-mailbox-status .checkbox-line { width: 100%; white-space: normal; }
+  .student-mailbox-import-item { min-height: 38px; font-size: 13px; }
+  .student-mailbox-import-item span { white-space: normal; overflow-wrap: anywhere; }
+}
+
+@media (max-height: 480px) {
+  .student-mailbox-head p { display: none; }
+  .student-mailbox-head h2 { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .student-mailbox-head > div { min-width: 0; }
 }
 
 @media (max-width: 600px) {

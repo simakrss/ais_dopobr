@@ -25,13 +25,14 @@ async function main() {
   const originalSettings = JSON.stringify(state);
   const service = { capabilities: { appServerAvailable: false, localDocumentsAvailable: false } };
   const client = inject({
-    state, localDocumentServicesState: service,
+    state, localDocumentServicesState: service, window: {navigator:{}, AIS_DOCUMENT_WORKFLOW:workflow},
     downloadsFolderTemplateMarker: "#Загрузки#",
     getDefaultDocumentSaveFolderTemplate: template => template.saveFolderTemplate || "Документы",
     getStudentDocumentStorageFolder: () => "Слушатели/Тест/Документы",
     getContractDocumentsFolder: () => "Сотрудники/Тест/Документы",
   }, app, ["getOpenDocumentsLocally", "isLocalDocumentsAvailable", "getEffectiveLocalDocumentsMode",
-    "getStudentDocumentStorageRequest", "getEmployeeDocumentStorageRequest", "prepareDocumentStorageRequestForEmail",
+    "isMobileDocumentDevice", "getStudentDocumentStorageRequest", "getStudentBulkDocumentStorageRequest",
+    "getAdditionalDocumentStorageRequests", "getEmployeeDocumentStorageRequest", "prepareDocumentStorageRequestForEmail",
     "readLocalDocumentSaveResult", "readYandexDocumentSaveResult"], "  ");
   assert.equal(client.getEffectiveLocalDocumentsMode(), false, "Unavailable service overrides stale availability, not settings");
   assert.equal(client.getStudentDocumentStorageRequest({name: "Тест"}).saveToYandexDisk, true);
@@ -45,6 +46,17 @@ async function main() {
   service.capabilities = { appServerAvailable: true, localDocumentsAvailable: true };
   assert.equal(client.getEffectiveLocalDocumentsMode(), true, "Automatically recover local mode on the next successful probe");
   assert.equal(client.getStudentDocumentStorageRequest({}).promptLocalSave, true);
+  const education={documentKind:"education",additionalSaveTargets:[{fileNameTemplate:"Копия",saveFolderTemplate:"Копии",generationFormat:"pdf"}]};
+  assert.equal(client.getStudentDocumentStorageRequest({},education).promptLocalSave,true);
+  client.window.navigator.userAgent = "iPhone";
+  const mobile = client.getStudentDocumentStorageRequest({},education);
+  assert.equal(mobile.saveToYandexDisk,true);
+  assert.equal(mobile.promptLocalSave,false);
+  assert.equal(client.getStudentBulkDocumentStorageRequest({},education).saveToYandexDisk,true);
+  assert.equal(client.getAdditionalDocumentStorageRequests({},education,{})[0].saveToYandexDisk,true);
+  assert.equal(client.getStudentDocumentStorageRequest({},{documentKind:"contract"}).promptLocalSave,true);
+  client.window.navigator.userAgent = "";
+  assert.equal(client.getStudentDocumentStorageRequest({},education).saveToYandexDisk,false);
   service.capabilities.localDocumentsAvailable = false;
   assert.equal(client.getEmployeeDocumentStorageRequest({}).saveToYandexDisk, true);
   assert.equal(JSON.stringify(state), originalSettings, "Temporary outages never persist settings changes");

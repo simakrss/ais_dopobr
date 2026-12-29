@@ -24,6 +24,10 @@ const extract=name=>source.match(new RegExp(`^  (?:async )?function ${name}\\([\
       const escapeHtml=value=>String(value??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
       const escapeAttr=escapeHtml,renderStudentMailboxMessageText=escapeHtml,formatDateTimeRu=value=>value,formatBytes=value=>value+' Б',photoApiUrl=value=>value;
       const alert=message=>alerts.push(message);
+      const getStudentDocumentsSource=()=>"webdav",normalizeStudentDocumentRecognitionResult=()=>null,normalizeContractDocumentRecognitionResult=()=>null;
+      ${extract('renderOrdersSdoIcon')}
+      ${extract('renderStudentMailboxDocumentsButton')}
+      ${extract('renderStudentDocumentRecognitionToolbar')}
       const fetch=async(url,options)=>{
         const body=JSON.parse(options.body);calls.push({url,body});
         if(url.endsWith('/import'))return {ok:true,json:async()=>({messages:1,files:[{name:'Протокол.pdf'}],importedAttachments:1})};
@@ -35,7 +39,26 @@ const extract=name=>source.match(new RegExp(`^  (?:async )?function ${name}\\([\
       ${extract('openStudentMailboxDocuments')}
       document.querySelector('#open').onclick=openStudentMailboxDocuments;
     `});
-    await page.click('#open');
+    await page.setViewportSize({width:320,height:568});
+    await page.evaluate(()=>{
+      const panel=document.createElement("div");
+      panel.className="student-documents-tab";
+      panel.style.paddingInline="16px";
+      panel.innerHTML=renderStudentDocumentRecognitionToolbar(record());
+      document.body.append(panel);
+      panel.querySelector(".student-mailbox-documents-button").onclick=openStudentMailboxDocuments;
+    });
+    const visible = locator => locator.evaluate(el=>{
+      const r=el.getBoundingClientRect();
+      return r.left>=0 && r.right<=innerWidth && r.top>=0 && r.bottom<=innerHeight &&
+        r.height>=32 && el.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2));
+    });
+    const open=page.locator(".student-mailbox-documents-button");
+    assert.ok(await visible(open),"Open mailbox without scrolling sideways");
+    await open.click();
+    assert.ok(!await page.locator(".student-mailbox-filters").isVisible());
+    await page.click(".student-mailbox-filter-toggle");
+    assert.ok(await page.locator(".student-mailbox-filters").isVisible());
     await page.waitForFunction(()=>document.querySelectorAll('[data-student-mailbox-message]').length===2);
     assert.equal(await page.locator('[data-mailbox-include-chair]').isChecked(),true);
     assert.equal(await page.locator('[data-message-part]:checked').count(),0,"No auto-import or preselection of unrelated protocols");
@@ -46,6 +69,12 @@ const extract=name=>source.match(new RegExp(`^  (?:async )?function ${name}\\([\
     await page.check('[data-mailbox-include-chair]');
     await page.waitForFunction(()=>document.querySelectorAll('[data-student-mailbox-message]').length===2);
     await page.check('[data-message-uid="2"] [data-message-part="attachment"]');
+    assert.match(await page.locator("[data-student-mailbox-import-label]").innerText(),/\(1\)/);
+    for (const [width,height] of [[390,844],[844,390],[932,430],[768,1024],[1440,1000],[320,568]]) {
+      await page.setViewportSize({width,height});
+      assert.ok(await visible(page.locator('[data-action="import-student-mailbox"]')), "Import button at "+width+"x"+height);
+      assert.ok(await page.locator(".student-mailbox-body").evaluate(el=>el.scrollWidth<=el.clientWidth+1), "Body fits "+width);
+    }
     await page.click('[data-action="import-student-mailbox"]');
     await page.waitForFunction(()=>!document.querySelector('[data-student-mailbox-dialog]'));
     const saved=await page.evaluate(()=>calls.at(-1).body);

@@ -49,6 +49,7 @@ const extract = name => { const match = app.match(new RegExp(`^  (?:async )?func
         document.querySelector('[data-action="download-student-award-scan"]').addEventListener('click',downloadStudentAwardScan);
       };
       const saveRecordFormBeforeContinuation = async () => { draw(); return 'student'; };
+      ${extract("isMobileDocumentDevice")}
       ${extract("saveStudentAwardFile")}
       ${extract("uploadStudentAwardScan")}
       ${extract("downloadStudentAwardScan")}
@@ -58,8 +59,15 @@ const extract = name => { const match = app.match(new RegExp(`^  (?:async )?func
       draw();
     ` });
     const content = Buffer.from("%PDF-1.4\nfixture-scan"), sha256 = crypto.createHash("sha256").update(content).digest("hex");
-    for (const scenario of ["local", "yandex", "remote-local", "unavailable", "older-local", "fail-local"]) {
+    const device = await page.context().newCDPSession(page);
+    for (const scenario of ["local", "yandex", "remote-local", "unavailable", "older-local", "fail-local", "phone-local", "phone-unavailable"]) {
+      const mobile = scenario.startsWith("phone-");
+      if (mobile) {
+        await page.setViewportSize({width:390,height:844});
+        await device.send("Emulation.setTouchEmulationEnabled",{enabled:true});
+      }
       await page.evaluate(scenario => { mode = scenario; requests = []; probes = 0; state.modal.draft = {}; state.data.collections.students[0].educationDocumentFiles=[]; draw(); }, scenario);
+      if (mobile) await page.evaluate(s => { mode = s.slice(6); }, scenario);
       assert.equal(await page.locator('[data-action="download-student-award-scan"]').isDisabled(),true);
       await page.locator('[data-student-award-upload]').setInputFiles({ name: 'Скан.pdf', mimeType: 'application/pdf', buffer: content });
       await page.waitForFunction(() => Boolean(document.querySelector('[data-award-upload-status]').textContent)
@@ -91,8 +99,17 @@ const extract = name => { const match = app.match(new RegExp(`^  (?:async )?func
         assert.equal(result.requests.length, 1); assert.equal(result.requests[0].body.storage, local ? 'local' : 'yandex');
         assert.equal(result.requests[0].body.clientId, 'own-card');
       }
-      if (scenario === 'yandex') assert.equal(result.probes, 0, 'Cloud mode never waits for a local service probe');
+      if (scenario === 'yandex' || mobile) assert.equal(result.probes, 0, 'Cloud mode never waits for a local service probe');
+      if (mobile) {
+        const layout = await page.evaluate(async () => {
+          await saveStudentAwardFile('student',new Blob(['%PDF-layout']), 'layout','pdf');
+          return requests.at(-1).body;
+        });
+        assert.equal(layout.kind,'layout');
+        assert.equal(layout.storage,'yandex');
+      }
     }
+    await device.send("Emulation.setTouchEmulationEnabled",{enabled:false});
     await page.evaluate(()=>{state.data.collections.students[0].educationDocumentFiles=[{id:'old',kind:'scan',name:'Документ об образовании — Очень длинное название — 0000.pdf'}];draw();requests=[];});
     await page.locator('[data-action="download-student-award-scan"]').click();
     await page.waitForFunction(()=>downloads.length===1);
