@@ -11567,7 +11567,55 @@ body.card-window-moving {
   min-width: 0;
   flex: 1 1 190px;
   display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
   gap: 2px;
+  column-gap: 6px;
+  container-type: inline-size;
+}
+
+.student-webdav-browser-preview-title > :is(strong, small) {
+  grid-column: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.student-webdav-rename-button {
+  grid-area: 1 / 2 / 3 / 3;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 36px;
+  min-height: 36px;
+  gap: 5px;
+  padding: 4px 8px;
+  font-size: 12px;
+}
+
+@container (max-width: 270px) {
+  .student-webdav-rename-button span { display: none; }
+}
+
+dialog.student-webdav-rename {
+  width: min(460px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  color: var(--text);
+  padding: 0;
+  border: 0;
+}
+
+dialog.student-webdav-rename::backdrop { background: rgba(17, 24, 39, .48); }
+.student-webdav-rename .form-grid { grid-template-columns: minmax(0, 1fr); gap: 6px; padding: 14px; }
+.student-webdav-rename .modal-actions { flex-wrap: wrap; }
+.student-webdav-rename-name { display: flex; align-items: center; gap: 6px; }
+.student-webdav-rename-name input { min-width: 0; flex: 1; font-size: 16px; }
+.student-webdav-rename-name span { max-width: 35%; overflow-wrap: anywhere; color: var(--muted); }
+.student-webdav-rename [role="alert"] {
+  margin: 0;
+  color: #b42318;
+  font-size: 13px;
+  overflow-wrap: anywhere;
 }
 
 .student-webdav-browser-preview-head strong {

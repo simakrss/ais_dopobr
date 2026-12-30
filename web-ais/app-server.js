@@ -14454,6 +14454,168 @@ async function handleStudentWebDavDocumentUpload(req, res) {
   }
 }
 
+function prepareWebDavRename(body) {
+  const folder = typeof body.folder === "string" ? body.folder.trim() : "";
+  const relative = typeof body.path === "string" ? body.path : "";
+  const name = typeof body.fileName === "string" ? body.fileName.trim() : "";
+  if (!folder || !relative || relative.startsWith("/") || relative.includes("\\")
+    || relative.split("/").some(part => !part || part !== part.trim() || part === "." || part === "..")
+    || /[\u0000-\u001f]|%[0-9a-f]{2}/iu.test(relative + name)) {
+    throw new Error("Выберите файл в папке Яндекс Диска.");
+  }
+  if (!name || name === "." || name === ".." || /[\\/:*?"<>|]/u.test(name)
+    || name !== safeWebDavUploadFileName(name)) {
+    throw new Error("Укажите допустимое имя файла без пути и точки в конце.");
+  }
+  const oldName = path.posix.basename(relative);
+  if (name === oldName) throw new Error("Укажите новое имя файла.");
+  if (path.posix.extname(name) !== path.posix.extname(oldName) || !path.posix.parse(name).name.trim()) {
+    throw new Error("Сохраните исходное расширение файла.");
+  }
+  const parent = relative.slice(0, relative.length - oldName.length);
+  const source = resolveStudentWebDavBrowserResource(folder, relative, false);
+  const target = resolveStudentWebDavBrowserResource(folder, parent + name, false);
+  const directory = path.posix.dirname(source.targetPath);
+  const root = resolveYandexDiskBasePath(/^\[-1\][\\/]/u.test(folder)).replace(/\/+$/u, "");
+  if (!root || !directory.startsWith(root + "/") || path.posix.dirname(target.targetPath) !== directory
+    || /(?:^|\/)Системные данные(?:\/|$)|%[0-9a-f]{2}|[\x00-\x1f]/iu.test(source.targetPath)) {
+    throw new Error("Переименование доступно только внутри папки документов.");
+  }
+  return { source, target, directory, oldName, name };
+}
+
+function webDavRenameLinks(data, { source, oldName, name }) {
+  const links = [], patch = { collections: {}, recordKeys: [] };
+  const sameFile = (folder, file) => {
+    if (!folder || file !== oldName) return false;
+    try { return resolveStudentWebDavBrowserResource(folder, file, false).targetPath === source.targetPath; }
+    catch { return false; }
+  };
+  for (const collection of ["students", "contracts"]) {
+    const upserts = [];
+    for (const row of data.collections[collection] || []) {
+      const changes = {};
+      if (row.photoPath && resolveYandexDiskSourcePath(row.photoPath) === source.targetPath) {
+        changes.photoPath = String(row.photoPath).replace(/[^\\/]+$/u, () => name);
+        links.push({ collection, id: row.id, field: "photoPath", from: row.photoPath, to: changes.photoPath });
+      }
+      if (collection === "students") {
+        for (const field of ["educationDocumentFiles", "enrollmentDocuments"]) {
+          const files = row[field];
+          if (!Array.isArray(files) || !files.some(file => file?.name === oldName)) continue;
+          const renamed = files.map(file => {
+            if (!file || !sameFile(field === "educationDocumentFiles" ? file.folder : studentEnrollment.documentFolder(row), file.name)) return file;
+            links.push({ collection, id: row.id, field, fileId: file.id, from: oldName, to: name });
+            if (field === "educationDocumentFiles" && file.id) {
+              for (const key of ["studentLayoutRemarks", "studentLayoutApproval"]) {
+                if (row[key]?.fileId === file.id) changes[key] = { ...row[key], name };
+              }
+            }
+            return { ...file, name };
+          });
+          if (renamed.some((file, i) => file !== files[i])) changes[field] = renamed;
+        }
+      }
+      if (!Object.keys(changes).length) continue;
+      upserts.push({ ...row, ...changes });
+      patch.recordKeys.push(collection + ":" + row.id);
+    }
+    if (upserts.length) patch.collections[collection] = { upserts };
+  }
+  return { links, patch };
+}
+
+async function moveWebDavDocument(source, target) {
+  const destination = "https://webdav.yandex.ru" + target.split("/").map(encodeURIComponent).join("/");
+  const response = await requestYandexWebDav("MOVE", source, {
+    headers: { Destination: destination, Overwrite: "F" },
+    acceptedStatuses: [201, 204, 404, 409, 412, 423]
+  });
+  return response.statusCode;
+}
+
+async function handleStudentWebDavDocumentRename(req, res, authUser) {
+  if (!["admin", "manager"].includes(authUser?.role) || isDatabaseDemoModeEnabled()) {
+    return sendError(res, 403, "Переименование файлов недоступно.");
+  }
+  let body, rename;
+  try {
+    body = await readJsonBody(req, 32 * 1024);
+    rename = prepareWebDavRename(body);
+  } catch (error) {
+    return sendError(res, 400, error.message);
+  }
+  const { source, target, directory, oldName, name } = rename;
+  const duplicate = "Файл с таким именем уже существует. Выберите другое имя.";
+  try {
+    const entries = await readWebDavDirectory(directory);
+    const file = entries.find(item => normalizeWebDavPath(item.href) === source.targetPath);
+    if (!file) return sendError(res, 404, "Файл не найден. Обновите список.");
+    if (file.isCollection) return sendError(res, 400, "Переименовать можно только файл.");
+    if (entries.some(item => normalizeWebDavPath(item.href) === target.targetPath)) return sendError(res, 409, duplicate);
+
+    const readCurrent = async () => {
+      const current = await readSharedApplicationStateDocument({ allowCache: false, skipOfflineSync: true });
+      return !current.offline && !current.syncPending && current.document?.data?.collections ? current.document : null;
+    };
+    const current = await readCurrent();
+    if (!current) {
+      return sendError(res, 503, "Не удалось проверить ссылки на файл. Повторите после подключения к общей базе.");
+    }
+    const { links, patch } = webDavRenameLinks(current.data, rename);
+    const clientId = String(body.clientId || "").trim();
+    const locked = "Связанная карточка редактируется в другом окне. Повторите после её закрытия.";
+    if (links.length) {
+      const locks = activeSharedRecordLocks((await readSharedRecordLocksDocument()).document);
+      if (locks.some(lock => patch.recordKeys.includes(lock.key)
+        && (!clientId || lock.clientId !== clientId || !authUser.login || lock.ownerLogin !== authUser.login))) {
+        return sendError(res, 423, locked);
+      }
+    }
+
+    const status = await moveWebDavDocument(source.targetPath, target.targetPath);
+    if (status === 404) return sendError(res, 404, "Файл уже перемещён или удалён. Обновите список.");
+    if (status === 423) return sendError(res, 423, "Файл занят. Повторите попытку позже.");
+    if (status !== 201 && status !== 204) return sendError(res, 409, duplicate);
+    if (links.length) {
+      let failure;
+      try {
+        const saved = await saveSharedApplicationState({
+          baseRevision: current.revision, strictRevision: true, clientId, patch
+        }, authUser);
+        if (saved.locked) failure = 423;
+        else if (saved.conflict) failure = 409;
+      } catch (error) {
+        if (error.statusCode === 423 || error.statusCode === 409) {
+          failure = error.statusCode;
+        } else {
+          // A lost response can follow a successful commit. Confirm the saved paths before undoing the move.
+          const latest = await readCurrent();
+          if (!latest) throw error;
+          const values = links.map(({ collection, id, field, fileId }) => {
+            const row = latest.data.collections[collection]?.find(item => item.id === id);
+            return field === "photoPath" ? row?.photoPath : row?.[field]?.find(file => file?.id === fileId)?.name;
+          });
+          if (links.every((link, i) => values[i] === link.from)) failure = 503;
+          else if (!links.every((link, i) => values[i] === link.to)) throw error;
+        }
+      }
+      if (failure) {
+        const undone = await moveWebDavDocument(target.targetPath, source.targetPath).catch(() => 0);
+        if (undone !== 201 && undone !== 204) {
+          return sendError(res, 503, "Не удалось обновить ссылку в карточке и вернуть прежнее имя. Проверьте файл на Диске и в карточке.");
+        }
+        return sendError(res, failure, failure === 423 ? locked : "Не удалось обновить карточку. Прежнее имя файла восстановлено. Обновите данные и повторите.");
+      }
+    }
+    await safelyAppendAuditEntry({ action: "Переименован файл", area: "Яндекс Диск",
+      entityType: links[0]?.collection, entityId: links[0]?.id, entityLabel: name, details: oldName + " → " + name }, authUser, req);
+    sendJson(res, 200, { ok: true, name, path: target.relativePath, links });
+  } catch (error) {
+    sendError(res, 503, "Не удалось подтвердить переименование. Обновите папку Яндекс Диска и проверьте имя файла.");
+  }
+}
+
 async function collectWebDavOcrDocuments(folderSource) {
   const rootPath = resolveConfiguredYandexWebDavPath(folderSource);
   const rootKey = normalizeWebDavPath(rootPath).replace(/\/+$/g, "").toLocaleLowerCase("ru-RU");
@@ -42782,6 +42944,10 @@ async function route(req, res) {
   }
   if (req.method === "GET" && requestUrl.pathname === "/api/students/webdav-documents/preview") {
     await handleStudentWebDavDocumentPreview(req, res, requestUrl);
+    return;
+  }
+  if (req.method === "POST" && requestUrl.pathname === "/api/students/webdav-documents/rename") {
+    await handleStudentWebDavDocumentRename(req, res, authUser);
     return;
   }
   if (req.method === "POST" && requestUrl.pathname === "/api/students/webdav-documents/upload") {

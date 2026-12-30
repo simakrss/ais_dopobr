@@ -27,7 +27,12 @@ const action=name=>`[data-action="student-webdav-${name}"]`;
     });
     await page.goto('http://127.0.0.1/isolated-file-browser');
     await page.addScriptTag({content:`
-      const nativeFetch=window.fetch.bind(window),requests=[],downloads=[];
+      const nativeFetch=window.fetch.bind(window),requests=[],downloads=[],renames=[],links=[];
+      const recordLockClientId='test-client',applyWebDavRenameLinks=changes=>links.push(...changes);
+      const isDatabaseDemoMode=()=>Boolean(window.demo);
+      const closeTopmostWindowByEscape=()=>{throw Error('Escape reached the underlying window');};
+      ${extract('handleGlobalEscapeKey')}
+      document.addEventListener('keydown',handleGlobalEscapeKey,true);
       const APP_BASE_URL=new URL('/',location.href);
       const entries=[{name:'Фотография_документа_с_длинным_названием.jpg',path:'image',size:12345,previewKind:'image'},
         {name:'Протокол_итоговой_аттестации_длинное_название.pdf',path:'pdf',size:54321,previewKind:'pdf'},
@@ -36,7 +41,12 @@ const action=name=>`[data-action="student-webdav-${name}"]`;
         ...['denied','broken','slow'].map(path=>({name:path+'.pdf',path,size:123,previewKind:'pdf'}))];
       const fetch=async(url,options)=>{
         requests.push({url,body:options?.body,signal:options?.signal});
-        if(url==='/list'){const body=JSON.parse(options.body);return {ok:true,json:async()=>({path:body.path,entries})};}
+        if(url==='/list'){const body=JSON.parse(options.body);return {ok:true,json:async()=>({path:body.path,entries:structuredClone(entries)})};}
+        if(url==='/api/students/webdav-documents/rename'){
+          const body=JSON.parse(options.body);renames.push({method:options.method,...body});
+          if(body.fileName==='Занято.docx')return {ok:false,json:async()=>({error:'Имя уже используется на диске'})};
+          return {ok:true,json:async()=>({ok:true,name:body.fileName,path:'Документы/'+body.fileName,links:[{name:body.fileName}]})};
+        }
         if(url==='/preview')return {ok:true,json:async()=>({text:'Тестовый текст документа '.repeat(300),limitedExtraction:true})};
         return nativeFetch(url,options);
       };
@@ -67,7 +77,7 @@ const action=name=>`[data-action="student-webdav-${name}"]`;
         await page.click('[data-webdav-browser-entry="image"]');
         await page.waitForFunction(()=>document.querySelector('[data-student-webdav-preview-image]')?.naturalWidth>0);
         await fits('[data-student-webdav-image-stage]',150);await fits('[data-student-webdav-preview-image]');
-        await fits(action('preview-expand'));await fits(action('download'));
+        await fits(action('preview-expand'));await fits(action('download'));await fits(action('rename'));
         if(kind==='students'&&size.width===390&&process.env.UI_SCREENSHOT) await page.screenshot({path:process.env.UI_SCREENSHOT});
         assert.match(await page.locator(action('preview-expand')).textContent(),/К файлам/);
         assert.equal(await page.locator('[data-student-webdav-list]').isVisible(),false);
@@ -79,15 +89,15 @@ const action=name=>`[data-action="student-webdav-${name}"]`;
         assert.equal(await page.locator('[data-student-webdav-preview] iframe').count(),0);
         await fits('[data-pdf-scroll]',80);
         assert.equal(await page.locator('[data-pdf-page]').textContent(),'1 / 2');
-        assert.ok(await page.locator('[data-pdf-canvas]').evaluate(canvas=>{const c=canvas.getContext('2d').getImageData(canvas.width/2,canvas.height/2,1,1).data;return c[3]===255&&c[0]>c[2]*2;}),'Actual coloured PDF pixels, not just a loaded iframe');
-        assert.ok(await page.locator('[data-pdf-canvas]').evaluate(c=>c.width*c.height<=4000000));
+        assert.ok(await page.locator('[aria-label="Страница 1 из 2"] [data-pdf-canvas]').evaluate(canvas=>{const c=canvas.getContext('2d').getImageData(canvas.width/2,canvas.height/2,1,1).data;return c[3]===255&&c[0]>c[2]*2;}),'Actual coloured PDF pixels, not just a loaded iframe');
+        assert.ok(await page.locator('[aria-label="Страница 1 из 2"] [data-pdf-canvas]').evaluate(c=>c.width*c.height<=4000000));
         await page.click('[data-pdf-next]');await page.waitForFunction(()=>document.querySelector('[data-pdf-page]').textContent==='2 / 2');
-        assert.ok(await page.locator('[data-pdf-canvas]').evaluate(canvas=>{const c=canvas.getContext('2d').getImageData(canvas.width/2,canvas.height/2,1,1).data;return c[2]>c[0]*2;}));
-        await page.click(action('preview-rotate-right'));await page.waitForFunction(()=>{const c=document.querySelector('[data-pdf-canvas]');return c.width>c.height;});
-        await page.click(action('preview-rotate-left'));await page.waitForFunction(()=>{const c=document.querySelector('[data-pdf-canvas]');return c.height>c.width;});
-        const initialWidth=await page.locator('[data-pdf-canvas]').evaluate(c=>parseFloat(c.style.width));
-        await page.click(action('preview-zoom-in'));await page.waitForFunction(w=>parseFloat(document.querySelector('[data-pdf-canvas]').style.width)>w,initialWidth);
-        await page.click(action('preview-fit'));await page.waitForFunction(w=>Math.abs(parseFloat(document.querySelector('[data-pdf-canvas]').style.width)-w)<1,initialWidth);
+        assert.ok(await page.locator('[aria-label="Страница 2 из 2"] [data-pdf-canvas]').evaluate(canvas=>{const c=canvas.getContext('2d').getImageData(canvas.width/2,canvas.height/2,1,1).data;return c[2]>c[0]*2;}));
+        await page.click(action('preview-rotate-right'));await page.waitForFunction(()=>{const c=document.querySelector('[aria-label="Страница 2 из 2"] [data-pdf-canvas]');return c&&c.width>c.height;});
+        await page.click(action('preview-rotate-left'));await page.waitForFunction(()=>{const c=document.querySelector('[aria-label="Страница 2 из 2"] [data-pdf-canvas]');return c&&c.height>c.width;});
+        const initialWidth=await page.locator('[aria-label="Страница 2 из 2"] [data-pdf-canvas]').evaluate(c=>parseFloat(c.style.width));
+        await page.click(action('preview-zoom-in'));await page.waitForFunction(w=>parseFloat(document.querySelector('[aria-label="Страница 2 из 2"] [data-pdf-canvas]')?.style.width)>w,initialWidth);
+        await page.click(action('preview-fit'));await page.waitForFunction(w=>Math.abs(parseFloat(document.querySelector('[aria-label="Страница 2 из 2"] [data-pdf-canvas]')?.style.width)-w)<1,initialWidth);
         if(kind==='students'&&size.width===390&&process.env.PDF_SCREENSHOT)await page.screenshot({path:process.env.PDF_SCREENSHOT});
         await page.click(action('download'));await page.waitForFunction(()=>document.querySelector('[data-student-webdav-status]').textContent.includes('передан'));
         await fits('[data-student-webdav-pdf-stage]',100);
@@ -123,6 +133,44 @@ const action=name=>`[data-action="student-webdav-${name}"]`;
     await page.click(action('preview-expand'));await page.click('[data-webdav-browser-entry="slow"]');
     await page.click('[data-action="close-student-webdav-browser"]');
     assert.equal(await page.evaluate(()=>requests.filter(r=>r.url==='/slow.pdf').every(r=>r.signal.aborted)),true);
+    const editor='dialog[data-webdav-rename]',input=page.locator(editor+' input'),error=page.locator(editor+' [role="alert"]');
+    for (const width of [320,390,844,1366]) {
+      await page.setViewportSize({width,height:width===320?568:width===844?390:850});
+      await open('students');
+      await page.click('[data-webdav-browser-entry="text"]');
+      await fits(action('rename'));
+      await page.click(action('rename'));
+      await fits(editor);await fits(editor+' [type="submit"]');
+      assert.equal(await input.inputValue(),'Заявление');
+      assert.equal(await page.locator(editor+' .student-webdav-rename-name span').textContent(),'.docx');
+      await input.press('Escape');
+      await page.waitForSelector(editor,{state:'detached'});
+      assert.equal(await page.locator('[data-student-webdav-preview]').isVisible(),true);
+      await page.locator(action('rename')).press('F2');
+      const start=await page.evaluate(()=>renames.length);
+      for (const invalid of [' ', '../вне папки', 'Файл?']) {
+        await input.fill(invalid);await input.press('Enter');await error.waitFor();
+      }
+      assert.equal(await page.evaluate(()=>renames.length),start);
+      await input.fill('Занято');await input.press('Enter');await error.waitFor();
+      assert.match(await error.textContent(),/уже используется/);
+      assert.equal(await page.locator('.student-webdav-browser-preview-title strong').textContent(),'Заявление.docx');
+      await input.fill('Новое имя');await page.click(editor+' [type="submit"]');
+      await page.waitForSelector(editor,{state:'detached'});
+      assert.deepEqual(await page.evaluate(()=>renames.at(-1)),{method:'POST',folder:'students/ОченьДлинноеНазваниеПапки',path:'text',fileName:'Новое имя.docx',clientId:'test-client'});
+      assert.equal(await page.evaluate(()=>links.at(-1).name),'Новое имя.docx');
+      const title=page.locator('.student-webdav-browser-preview-title strong');
+      assert.equal(await title.textContent(),'Новое имя.docx');
+      assert.equal(await page.locator('.student-webdav-browser-entry.is-selected').getAttribute('data-webdav-browser-entry'),'Документы/Новое имя.docx');
+      await page.click(action('download'));
+      await page.waitForFunction(()=>document.querySelector('[data-student-webdav-status]').textContent.includes('передан'));
+      assert.equal(await page.evaluate(()=>downloads.at(-1).name),'Новое имя.docx');
+      await page.click(action('preview-next'));assert.notEqual(await title.textContent(),'Новое имя.docx');
+      await page.click(action('preview-previous'));assert.equal(await title.textContent(),'Новое имя.docx');
+      await page.click('[data-action="close-student-webdav-browser"]');
+    }
+    await page.evaluate(()=>{window.demo=true;});await open('contracts');await page.click('[data-webdav-browser-entry="text"]');
+    assert.equal(await page.locator(action('rename')).count(),0);
     assert.deepEqual(errors,[]);
     console.log('PASS: both card browsers at 320/390/844px, real PDF canvas without native viewer, page navigation/zoom/rotation, 4MP limit, 403/corrupt PDF, abort on switching/closing, image/text/downloads, long warnings and desktop split view');
   }finally{await browser.close();}
