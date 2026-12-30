@@ -30,9 +30,11 @@ const app = fs.readFileSync(path.join(root, "app.js"), "utf8");
     await page.addStyleTag({ path: path.join(root, "styles.css") });
     await page.addScriptTag({ path: path.join(root, "document-workflow.js") });
     await page.addScriptTag({ content: app.split("  initializeApplication().catch(")[0] + `
+      authenticatedUser = { login: "current-viewer", role: "manager" };
       const sample = {
         students: { name: "Иванова Анна Александровна", uid: "222", status: "Обучается", program: "Название программы (300 ч)",
           email: "student@example.test", password: "hidden-secret", portalAccessMessage: "Пароль hidden-secret",
+          manager: "original-manager", studyForm: "Заочная", educationType: "ППП",
           directExpenses: [{ id: "e1", uid: "222", type: "Доставка", amount: 490 }] },
         contracts: { name: "Сотрудник", contractNo: "Д-12", password: "hidden-secret", portalCredentials: "hidden-secret" },
         programs: { name: "Курс с учебным планом", hours: 30, type: "КПК" },
@@ -45,6 +47,8 @@ const app = fs.readFileSync(path.join(root, "app.js"), "utf8");
         documentTemplates: { title: "Заявление" }
       };
       const cols = state.data.collections;
+      state.data.dictionaries.studyForms = ["Очная"];
+      cols.programs = [{ id: "another", name: sample.students.program, type: "КПК" }];
       cols.students = [{ id: "s", name: "Действующая запись", passportNumber: "existing-secret" }];
       cols.trainingPlans = [{ id: "t", programId: "p", discipline: "Первая тема", theoryHours: 10, practiceHours: 20, totalHours: 30 }];
       cols.recycleBin = Object.entries(sample).map(([key, data]) => ({
@@ -92,6 +96,9 @@ const app = fs.readFileSync(path.join(root, "app.js"), "utf8");
         console.log(width, key, tabs.join(","));
         if (key === "students") {
           assert.equal(await dialog.locator('[name="name"]').first().inputValue(), "Иванова Анна Александровна");
+          assert.equal(await dialog.locator('[name="manager"]').inputValue(), "original-manager");
+          assert.equal(await dialog.locator('[name="studyForm"]').inputValue(), "Заочная");
+          assert.equal(await dialog.locator('[name="educationType"]').inputValue(), "ППП");
           assert.ok(tabs.includes("documents") && tabs.includes("income") && tabs.includes("ordersSdo"));
           await dialog.locator("[data-deleted-panel]").click();
           await dialog.locator("[data-deleted-panel]").click();

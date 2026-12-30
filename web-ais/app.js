@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.730",
+    version: "1.7.731",
     releasedAt: "2026-12-30"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.731",
+      releasedAt: "2026-12-30",
+      changes: ["В карточке слушателя в корзине видны сохранённые ответственный, вид программы и форма обучения, даже если справочники уже изменились."]
+    },
     {
       version: "1.7.730",
       releasedAt: "2026-12-30",
@@ -42543,7 +42548,8 @@ MAX - https://bizvmax.ru/zifra_plus
   }
 
   function renderStudentField(item, record) {
-    const value = item.key === "manager"
+    const deleted = Boolean(state.modal?.deletedRecord);
+    const value = item.key === "manager" && !deleted
       ? (getCurrentUserLogin() || record[item.key] || "")
       : (record[item.key] ?? "");
     const required = item.required ? "required" : "";
@@ -42590,7 +42596,7 @@ MAX - https://bizvmax.ru/zifra_plus
       return renderIssuerLookupField(label, item, value, required);
     }
     if (item.key === "educationType") {
-      const programType = getProgramType(record.program, record);
+      const programType = deleted ? value : getProgramType(record.program, record);
       return `
         ${label}
           ${renderComboField({
@@ -42610,7 +42616,8 @@ MAX - https://bizvmax.ru/zifra_plus
       return renderStudentOrderNumberField(label, value, required);
     }
     if (item.key === "manager") {
-      return `${label}<input name="${item.key}" type="text" value="${escapeAttr(value)}" readonly title="Ответственный определяется по текущей учётной записи"></label>`;
+      const hint = deleted ? "Ответственный на момент удаления" : "Ответственный определяется по текущей учётной записи";
+      return `${label}<input name="${item.key}" type="text" value="${escapeAttr(value)}" readonly title="${hint}"></label>`;
     }
     if (item.key === "discount") {
       return `${label}<input name="${item.key}" type="number" value="${escapeAttr(normalizeDiscountPercent(value, record.discountUnit))}" min="0" max="100" step="0.01" inputmode="decimal"></label>`;
@@ -42676,7 +42683,7 @@ MAX - https://bizvmax.ru/zifra_plus
     }
     if (item.type === "select") {
       const dictionaryOptions = item.options || state.data.dictionaries[item.dict] || [];
-      const options = item.required ? dictionaryOptions : ["", ...dictionaryOptions];
+      const options = deleted ? [value] : item.required ? dictionaryOptions : ["", ...dictionaryOptions];
       return `${label}<select name="${item.key}" ${item.dict ? `data-settings-dictionary="${escapeAttr(item.dict)}"` : ""} ${required}>${options.map((option) => `<option ${String(option) === String(value) ? "selected" : ""}>${escapeHtml(option)}</option>`).join("")}</select></label>`;
     }
     const moneyStepAttribute = item.type === "number"
