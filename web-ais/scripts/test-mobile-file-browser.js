@@ -28,7 +28,8 @@ const action=name=>`[data-action="student-webdav-${name}"]`;
     await page.goto('http://127.0.0.1/isolated-file-browser');
     await page.addScriptTag({content:`
       const nativeFetch=window.fetch.bind(window),requests=[],downloads=[],renames=[],links=[];
-      const recordLockClientId='test-client',applyWebDavRenameLinks=changes=>links.push(...changes);
+      const recordLockClientId='test-client',deletions=[],deletedLinks=[];
+      const applyWebDavFileLinks=(changes,deleting)=>(deleting?deletedLinks:links).push(...changes);
       const isDatabaseDemoMode=()=>Boolean(window.demo);
       const closeTopmostWindowByEscape=()=>{throw Error('Escape reached the underlying window');};
       ${extract('handleGlobalEscapeKey')}
@@ -41,7 +42,15 @@ const action=name=>`[data-action="student-webdav-${name}"]`;
         ...['denied','broken','slow'].map(path=>({name:path+'.pdf',path,size:123,previewKind:'pdf'}))];
       const fetch=async(url,options)=>{
         requests.push({url,body:options?.body,signal:options?.signal});
-        if(url==='/list'){const body=JSON.parse(options.body);return {ok:true,json:async()=>({path:body.path,entries:structuredClone(entries)})};}
+        if(url==='/list'){const body=JSON.parse(options.body);return {ok:true,json:async()=>({path:body.path,entries:structuredClone(window.deleteEntries||entries)})};}
+        if(url==='/api/students/webdav-documents/delete'){
+          const body=JSON.parse(options.body);deletions.push({method:options.method,...body});
+          if(window.failDelete){window.failDelete=false;return {ok:false,status:409,json:async()=>({error:'Файл изменился на Диске'})};}
+          if(window.holdDelete)await new Promise(resolve=>{window.finishDelete=resolve;});
+          window.deleteEntries=window.deleteEntries.filter(file=>file.path!==body.path);
+          const changes=window.deleteEntries.length?[{collection:'students',id:'s1',field:'enrollmentDocuments',fileId:'file1',from:body.fileName}]:[];
+          return {ok:true,json:async()=>({ok:true,links:changes})};
+        }
         if(url==='/api/students/webdav-documents/rename'){
           const body=JSON.parse(options.body);renames.push({method:options.method,...body});
           if(body.fileName==='Занято.docx')return {ok:false,json:async()=>({error:'Имя уже используется на диске'})};
@@ -63,7 +72,7 @@ const action=name=>`[data-action="student-webdav-${name}"]`;
     `});
     async function open(kind,notice=''){
       await page.evaluate(({kind,notice})=>openStudentWebDavDocumentsManager(kind+'/ОченьДлинноеНазваниеПапки/Документы','Тестовая Очень-Длинная Фамилия Имя Отчество',{title:kind==='students'?'Документы слушателя: Тестовая Очень-Длинная Фамилия Имя Отчество':'Документы сотрудника: Тестовая Очень-Длинная Фамилия Имя Отчество',notice}),{kind,notice});
-      await page.waitForSelector('[data-webdav-browser-entry="image"]');
+      await page.waitForSelector('[data-student-webdav-list] [data-webdav-browser-entry]');
     }
     async function fits(selector,minHeight=0){
       const box=await page.locator(selector).evaluate(el=>{const r=el.getBoundingClientRect();return {left:r.left,top:r.top,right:r.right,bottom:r.bottom,height:r.height,vw:innerWidth,vh:innerHeight};});
@@ -77,7 +86,7 @@ const action=name=>`[data-action="student-webdav-${name}"]`;
         await page.click('[data-webdav-browser-entry="image"]');
         await page.waitForFunction(()=>document.querySelector('[data-student-webdav-preview-image]')?.naturalWidth>0);
         await fits('[data-student-webdav-image-stage]',150);await fits('[data-student-webdav-preview-image]');
-        await fits(action('preview-expand'));await fits(action('download'));await fits(action('rename'));
+        await fits(action('preview-expand'));await fits(action('download'));await fits(action('rename'));await fits(action('delete'));
         if(kind==='students'&&size.width===390&&process.env.UI_SCREENSHOT) await page.screenshot({path:process.env.UI_SCREENSHOT});
         assert.match(await page.locator(action('preview-expand')).textContent(),/К файлам/);
         assert.equal(await page.locator('[data-student-webdav-list]').isVisible(),false);
@@ -169,9 +178,69 @@ const action=name=>`[data-action="student-webdav-${name}"]`;
       await page.click(action('preview-previous'));assert.equal(await title.textContent(),'Новое имя.docx');
       await page.click('[data-action="close-student-webdav-browser"]');
     }
-    await page.evaluate(()=>{window.demo=true;});await open('contracts');await page.click('[data-webdav-browser-entry="text"]');
+    const confirmation='dialog[data-webdav-delete]',submit=confirmation+' [type="submit"]',cancel=confirmation+' [data-delete-cancel][autofocus]';
+    const first='Заявление_слушателя_с_длинным_названием_для_проверки_подтверждения.docx',second='Соседний файл.txt';
+    const deleteFiles=[first,second].map((name,index)=>({
+      name,path:'Документы/'+name,size:4321+index,modifiedAt:'2026-12-30T12:34:56Z',etag:'"v1"',previewKind:index?'text':'document'
+    }));
+    const title=page.locator('.student-webdav-browser-preview-title strong');
+    const closeConfirmation=()=>page.waitForSelector(confirmation,{state:'detached'});
+    for(const [width,kind] of [[320,'students'],[1366,'contracts']]){
+      await page.setViewportSize({width,height:width===320?568:900});
+      await page.evaluate(files=>{window.deleteEntries=files;window.failDelete=true;window.holdDelete=false;deletions.length=0;deletedLinks.length=0;},deleteFiles);
+      await open(kind);
+      assert.equal(await page.locator(action('delete')).count(),0);
+      await page.locator('[data-webdav-browser-entry]').first().click();
+      await fits(action('delete'));
+      const expected=file=>({method:'POST',folder:kind+'/ОченьДлинноеНазваниеПапки',path:file.path,fileName:file.name,
+        clientId:'test-client',confirmed:true,size:file.size,modifiedAt:file.modifiedAt,etag:file.etag});
+      for(const escape of [false,true]){
+        await page.click(action('delete'));
+        await fits(confirmation);await fits(cancel);await fits(submit);
+        const warning=await page.locator(confirmation).textContent();
+        assert.ok(warning.includes(first));assert.match(warning,/навсегда/iu);
+        assert.equal(await page.locator(cancel).evaluate(button=>button===document.activeElement),true);
+        if(escape)await page.keyboard.press('Escape');else await page.click(cancel);
+        await closeConfirmation();
+        assert.equal(await page.evaluate(()=>deletions.length),0);
+        assert.equal(await title.textContent(),first);
+        assert.equal(await page.locator('[data-webdav-browser-entry]').count(),2);
+      }
+      await page.click(action('delete'));await page.click(submit);
+      const failure=page.locator(confirmation+' [role="alert"]');
+      await failure.waitFor();assert.match(await failure.textContent(),/Файл изменился/);
+      assert.equal(await page.locator(submit).isEnabled(),true);
+      assert.equal(await page.locator('[data-webdav-browser-entry]').count(),2);
+      assert.equal(await title.textContent(),first);
+      assert.deepEqual(await page.evaluate(()=>deletions),[expected(deleteFiles[0])]);
+      assert.equal(await page.evaluate(()=>deletedLinks.length),0);
+      await page.evaluate(()=>{window.holdDelete=true;});
+      await page.click(submit);
+      await page.waitForFunction(()=>typeof window.finishDelete==='function');
+      assert.equal(await page.locator(submit).isDisabled(),true);
+      await page.keyboard.press('Escape');
+      assert.equal(await page.locator(confirmation).isVisible(),true);
+      await page.evaluate(()=>{window.holdDelete=false;window.finishDelete();delete window.finishDelete;});
+      await closeConfirmation();
+      assert.equal(await page.locator('[data-webdav-browser-entry]').count(),1);
+      assert.equal(await page.locator('.student-webdav-browser-entry.is-selected').getAttribute('data-webdav-browser-entry'),deleteFiles[1].path);
+      assert.equal(await title.textContent(),second);
+      assert.deepEqual(await page.evaluate(()=>deletedLinks.map(change=>change.from)),[first]);
+      await page.click(action('delete'));
+      assert.ok((await page.locator(confirmation).textContent()).includes(second));
+      await page.click(submit);await closeConfirmation();
+      await page.waitForSelector('[data-student-webdav-list] .student-webdav-browser-empty');
+      assert.equal(await page.locator('[data-webdav-browser-entry]').count(),0);
+      assert.equal(await page.locator(action('delete')).count(),0);
+      assert.equal(await title.count(),0);
+      assert.deepEqual(await page.evaluate(()=>deletions),[expected(deleteFiles[0]),expected(deleteFiles[0]),expected(deleteFiles[1])]);
+      await page.click('[data-action="close-student-webdav-browser"]');
+    }
+    await page.evaluate(()=>{delete window.deleteEntries;window.demo=true;});await open('contracts');await page.click('[data-webdav-browser-entry="text"]');
     assert.equal(await page.locator(action('rename')).count(),0);
+    assert.equal(await page.locator(action('delete')).count(),0);
     assert.deepEqual(errors,[]);
+    console.log('PASS: WebDAV delete confirmation, cancel/Escape, conflict/retry, pending request, linked files, next/last file, demo mode at 320px and desktop');
     console.log('PASS: both card browsers at 320/390/844px, real PDF canvas without native viewer, page navigation/zoom/rotation, 4MP limit, 403/corrupt PDF, abort on switching/closing, image/text/downloads, long warnings and desktop split view');
   }finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

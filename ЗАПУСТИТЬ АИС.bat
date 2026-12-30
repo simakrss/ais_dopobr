@@ -4,7 +4,7 @@ set "AIS_LAUNCHER_FILE=%~f0"
 set "AIS_LAUNCHER_PS=%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"
 if exist "%SystemRoot%\Sysnative\WindowsPowerShell\v1.0\powershell.exe" set "AIS_LAUNCHER_PS=%SystemRoot%\Sysnative\WindowsPowerShell\v1.0\powershell.exe"
 if /i "%AIS_LAUNCHER_VALIDATE_ONLY%"=="1" goto :validate
-"%AIS_LAUNCHER_PS%" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -Command "$s=[IO.File]::ReadAllText($env:AIS_LAUNCHER_FILE,[Text.Encoding]::UTF8); $p=$s -split '(?m)^# AIS_STANDALONE_POWERSHELL\r?$',2; $c=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($p[1])); Start-Process -FilePath $env:AIS_LAUNCHER_PS -WindowStyle Hidden -ArgumentList @('-NoLogo','-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-WindowStyle','Hidden','-EncodedCommand',$c)"
+"%AIS_LAUNCHER_PS%" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -Command "$ErrorActionPreference='Stop';try{$loader={ $ErrorActionPreference='Stop'; try { $s=[IO.File]::ReadAllText($env:AIS_LAUNCHER_FILE,[Text.Encoding]::UTF8); $p=$s -split '(?m)^# AIS_STANDALONE_POWERSHELL\r?$',2; if($p.Count -ne 2 -or !$p[1].Trim()){throw 'Incomplete AIS launcher'}; & ([scriptblock]::Create($p[1])) } catch { Add-Type -AssemblyName System.Windows.Forms; [void][Windows.Forms.MessageBox]::Show($_.Exception.Message,'AIS - PowerShell','OK','Error'); exit 1 } }; Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -WorkingDirectory $env:SystemRoot -WindowStyle Hidden -ArgumentList @('-NoLogo','-NoProfile','-STA','-NonInteractive','-ExecutionPolicy','Bypass','-WindowStyle','Hidden','-Command',([char]34+$loader.ToString()+[char]34)) } catch { Add-Type -AssemblyName System.Windows.Forms; [void][Windows.Forms.MessageBox]::Show($_.Exception.Message,'AIS - Windows','OK','Error'); exit 1 }"
 exit /b %ERRORLEVEL%
 :validate
 "%AIS_LAUNCHER_PS%" -NoLogo -NoProfile -NonInteractive -Command "$s=[IO.File]::ReadAllText($env:AIS_LAUNCHER_FILE,[Text.Encoding]::UTF8); $p=$s -split '(?m)^# AIS_STANDALONE_POWERSHELL\r?$',2; & ([scriptblock]::Create($p[1]))"
@@ -12,6 +12,8 @@ exit /b %ERRORLEVEL%
 # AIS_STANDALONE_POWERSHELL
 $ErrorActionPreference = 'Stop'
 if ($env:AIS_LAUNCHER_VALIDATE_ONLY -eq '1') { Write-Output 'Standalone launcher: OK (no downloads or installation)'; exit 0 }
+# Sysnative only exists for the original 32-bit process.
+$env:AIS_LAUNCHER_PS = Join-Path $PSHOME 'powershell.exe'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 $publisherPin = 'FAB72DC25B08084C8E7D2782D65D3ECF0A1D7ABDEB36A91790641D515DA26EC2'
 $cache = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'AisDopobrBootstrap'
@@ -140,7 +142,16 @@ function Start-InstalledAis {
 }
 function Confirm-AisInstallation {
   Add-Type -AssemblyName System.Windows.Forms
-  return ([Windows.Forms.MessageBox]::Show('На этом компьютере не найдена локальная АИС. Начать новую установку?', 'Запуск АИС', 'YesNo', 'Question', 'Button2') -eq 'Yes')
+  $owner = New-Object Windows.Forms.Form
+  try {
+    $owner.ShowInTaskbar = $false
+    $owner.StartPosition = 'CenterScreen'
+    $owner.Opacity = 0
+    $owner.TopMost = $true
+    $owner.Show()
+    $owner.Activate()
+    return ([Windows.Forms.MessageBox]::Show($owner, 'Локальная АИС не найдена. Начать установку? На следующем шаге вы сможете выбрать папку.', 'Установка АИС', 'YesNo', 'Question', 'Button2') -eq 'Yes')
+  } finally { $owner.Dispose() }
 }
 try {
   if (Start-InstalledAis) { exit 0 }

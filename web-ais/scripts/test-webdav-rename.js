@@ -12,6 +12,7 @@ const start = source.indexOf("function prepareWebDavRename(");
 const end = source.indexOf("async function collectWebDavOcrDocuments(", start);
 assert.ok(start !== -1 && end > start, "Missing WebDAV rename handlers");
 assert.match(source, /req\.method === "POST" && requestUrl\.pathname === "\/api\/students\/webdav-documents\/rename"/);
+assert.match(source, /req\.method === "POST" && requestUrl\.pathname === "\/api\/students\/webdav-documents\/delete"/);
 const helpers = [
   "normalizeWebDavPath", "parseHttpResourceUrl", "isYandexWebDavHost", "extractYandexWebDavPath",
   "resolveConfiguredYandexWebDavPath", "normalizeStudentWebDavRelativePath",
@@ -28,6 +29,7 @@ const folder = "Слушатели/Тест";
 const docs = folder + "/Документы";
 const actor = { id: "staff", login: "operator", role: "manager" };
 const input = { folder, path: "Документы/План.pdf", fileName: "План 2.pdf", clientId: "test-client" };
+const deleteInput = { ...input, fileName: "План.pdf", confirmed: true, size: 12, modifiedAt: "timestamp", etag: '"a1"' };
 const original = root + "/" + folder + "/" + input.path;
 const target = root + "/" + docs + "/" + input.fileName;
 const student = {
@@ -38,10 +40,11 @@ const student = {
 
 // Run only the handlers and path functions. No HTTP, database or production configuration.
 async function rename(options = {}) {
-  const moves = [], saves = [], audit = [], reads = [];
+  const moves = [], saves = [], audit = [], reads = [], operations = [];
   const response = {};
-  const request = { ...input, ...options.input };
-  const collections = { students: options.students || [], contracts: [], recycleBin: [] };
+  const request = { ...(options.delete ? deleteInput : input), ...options.input };
+  const collections = structuredClone({ students: options.students || [], contracts: options.contracts || [], recycleBin: [] });
+  let revision = 23;
   const context = vm.createContext({
     Buffer, path, URL, structuredClone, DEFAULT_YANDEX_DISK_BASE_PATH: root, serverSettings: { yandexDiskBasePath: root },
     readJsonBody: async () => request,
@@ -55,36 +58,45 @@ async function rename(options = {}) {
     studentEnrollment: { documentFolder: row => row.studentPortalDocumentsFolder || "" },
     readSharedApplicationStateDocument: async () => ({
       offline: options.offline,
-      document: { revision: 23, data: { collections: structuredClone(collections) } }
+      document: { revision, data: { collections: structuredClone(collections) } }
     }),
     readSharedRecordLocksDocument: async () => ({ document: { locks: options.locks || [] } }),
     activeSharedRecordLocks: doc => doc.locks,
     saveSharedApplicationState: async body => {
+      operations.push("save");
       saves.push(structuredClone(body));
       if (options.lostResponse) {
         if (options.committed) collections.students = body.patch.collections.students.upserts;
         throw new Error("Lost connection");
       }
-      return options.conflict ? { conflict: true } : { document: { revision: 24 } };
+      if (options.conflict || (body.strictRevision && body.baseRevision !== revision)) return { conflict: true };
+      for (const [collection, change] of Object.entries(body.patch.collections)) {
+        collections[collection] = collections[collection].map(row =>
+          structuredClone(change.upserts.find(updated => updated.id === row.id) || row));
+      }
+      return { document: { revision: ++revision } };
     },
     readWebDavDirectory: async directory => {
       reads.push(directory);
       return [
         { href: directory, isCollection: true },
-        { href: options.original || original, isCollection: Boolean(options.directory) },
+        { href: options.original || original, isCollection: Boolean(options.directory),
+          contentLength: 12, modifiedAt: "timestamp", etag: '"a1"' },
         ...(options.collision ? [{ href: target, isCollection: false }] : [])
       ];
     },
     requestYandexWebDav: async (method, davPath, args) => {
+      operations.push(method);
       moves.push({ method, davPath, headers: args.headers });
-      const statusCode = options.moveStatus || 201;
+      const statusCode = options.moveStatus || (method === "DELETE" ? 204 : 201);
       if (!args.acceptedStatuses.includes(statusCode)) throw Object.assign(Error("WebDAV"), { statusCode });
       return { statusCode, headers: {}, body: Buffer.alloc(0) };
     }
   });
   script.runInContext(context);
-  await context.handleStudentWebDavDocumentRename({}, response, { ...actor, role: options.role || actor.role });
-  return { ...response, moves, saves, audit, reads };
+  const handle = options.delete ? context.handleStudentWebDavDocumentDelete : context.handleStudentWebDavDocumentRename;
+  await handle({}, response, { ...actor, role: options.role || actor.role });
+  return { ...response, moves, saves, audit, reads, operations, collections };
 }
 
 function checkMove(call, from, to) {
@@ -246,8 +258,8 @@ test("update the open card, saved names and baseline without overwriting pending
   draft.enrollmentDocuments[0].name = "Уже изменено.pdf";
   const state = { data, modal: { config: "students", id: student.id, draft } };
   const ui = fs.readFileSync(path.resolve(__dirname, "..", "app.js"), "utf8");
-  const helper = ui.match(/^  function applyWebDavRenameLinks\([\s\S]*?^  }/m)[0];
-  vm.runInNewContext(helper + "\napplyWebDavRenameLinks(links);", { state, sharedStateBaseData, links: result.body.links });
+  const helper = ui.match(/^  function applyWebDavFileLinks\([\s\S]*?^  }/m)[0];
+  vm.runInNewContext(helper + "\napplyWebDavFileLinks(links);", { state, sharedStateBaseData, links: result.body.links });
   for (const row of [data.collections.students[0], sharedStateBaseData.collections.students[0], draft]) {
     assert.equal(row.educationDocumentFiles[0].name, input.fileName);
     assert.equal(row.studentLayoutApproval.name, input.fileName);
@@ -256,4 +268,113 @@ test("update the open card, saved names and baseline without overwriting pending
   }
   assert.equal(draft.name, "Другая фамилия");
   assert.equal(draft.enrollmentDocuments[0].name, "Уже изменено.pdf");
+  const links = result.body.links.map(link => ({ ...link, from: input.fileName }));
+  vm.runInNewContext(helper + "\napplyWebDavFileLinks(links, true);",
+    { state, sharedStateBaseData, links, document: { getElementById: () => null } });
+  for (const row of [data.collections.students[0], sharedStateBaseData.collections.students[0], draft]) {
+    assert.equal(row.educationDocumentFiles.length, 0);
+  }
+  assert.equal(draft.enrollmentDocuments[0].name, "Уже изменено.pdf");
+  assert.equal(data.collections.students[0].enrollmentDocuments.length, 0);
+});
+
+const removeFile = (options = {}) => rename({ ...options, delete: true });
+
+test("confirmed deletion targets exactly the selected file with the observed ETag", async () => {
+  const result = await removeFile();
+  assert.equal(result.status, 200, result.body?.error);
+  assert.equal(result.body.ok, true);
+  assert.equal(result.body.links.length, 0);
+  assert.deepEqual(result.operations, ["DELETE"]);
+  assert.equal(result.moves[0].davPath, original);
+  assert.equal(result.moves[0].headers["If-Match"], deleteInput.etag);
+  assert.equal(result.audit.length, 1);
+});
+
+test("reject unauthorized, unconfirmed, missing, directory, protected and stale selections before deletion", async () => {
+  for (const options of [
+    { demo: true }, { role: "student" }, { role: "partner" },
+    { input: { confirmed: undefined } }, { input: { confirmed: false } }, { input: { confirmed: "true" } },
+    { input: { fileName: "Другой.pdf" } }, { input: { path: "../План.pdf" } },
+    { input: { folder: "Системные данные" }, original: root + "/Системные данные/" + input.path },
+    { directory: true }, { original: root + "/Другой.pdf" },
+    { input: { size: 13 } }, { input: { modifiedAt: "changed" } }, { input: { etag: '"a2"' } }
+  ]) {
+    const result = await removeFile({ students: [student], ...options });
+    assert.ok(result.status >= 400 && result.status < 500, JSON.stringify({ options, status: result.status }));
+    assert.deepEqual(result.operations, [], JSON.stringify(options));
+    assert.deepEqual(result.collections.students, [student]);
+  }
+});
+
+test("detach only the exact enrollment and award attachments before deleting, with no unrelated data in the response", async () => {
+  const otherFolder = "Слушатели/Другой/Документы";
+  const otherDoc = { id: "keep-doc", name: "План 2.pdf" };
+  const otherAward = { ...student.educationDocumentFiles[0], id: "keep-award", folder: otherFolder };
+  const record = {
+    ...student, email: "private@example.test",
+    enrollmentDocuments: [...student.enrollmentDocuments, otherDoc],
+    educationDocumentFiles: [...student.educationDocumentFiles, otherAward]
+  };
+  const other = { ...student, id: "s2", studentPortalDocumentsFolder: otherFolder, educationDocumentFiles: [] };
+  const result = await removeFile({ students: [record, other] });
+  assert.equal(result.status, 200, result.body?.error);
+  assert.deepEqual(result.operations, ["save", "DELETE"]);
+  assert.equal(result.saves[0].baseRevision, 23);
+  assert.equal(result.saves[0].strictRevision, true);
+  assert.equal(result.saves[0].clientId, input.clientId);
+  assert.deepEqual(result.saves[0].patch.recordKeys, ["students:s1"]);
+  assert.deepEqual(result.collections.students, [
+    { ...record, enrollmentDocuments: [otherDoc], educationDocumentFiles: [otherAward] }, other
+  ]);
+  assert.deepEqual(Array.from(result.body.links, link => link.fileId).sort(), ["award", "doc"]);
+  const response = JSON.stringify(result.body);
+  for (const value of [student.name, record.email, otherFolder, otherDoc.name]) assert.ok(!response.includes(value));
+});
+
+test("clear photo links only for the selected image on student and employee cards", async () => {
+  const photoPath = docs + "/Фото.jpg";
+  const linked = { id: "s1", name: "Не выводить", photoPath };
+  const untouched = { id: "s2", photoPath: "Слушатели/Другой/Документы/Фото.jpg" };
+  const employee = { id: "c1", name: "Сотрудник", photoPath: photoPath.replaceAll("/", "\\") };
+  const result = await removeFile({
+    input: { path: "Документы/Фото.jpg", fileName: "Фото.jpg" },
+    original: root + "/" + photoPath, students: [linked, untouched], contracts: [employee]
+  });
+  assert.equal(result.status, 200, result.body?.error);
+  assert.deepEqual(result.operations, ["save", "DELETE"]);
+  assert.equal(result.moves[0].davPath, root + "/" + photoPath);
+  assert.equal(result.collections.students[0].photoPath, "");
+  assert.equal(result.collections.contracts[0].photoPath, "");
+  assert.deepEqual(result.collections.students[1], untouched);
+  assert.deepEqual(Array.from(result.body.links, link => link.collection).sort(), ["contracts", "students"]);
+  assert.doesNotMatch(JSON.stringify(result.body), /Не выводить|Сотрудник|Другой/);
+});
+
+test("a save conflict, foreign lock or offline data blocks deletion", async () => {
+  const lock = { key: "students:s1", ownerLogin: actor.login, clientId: input.clientId };
+  for (const [options, expected] of [
+    [{ conflict: true }, 409], [{ offline: true }, 503],
+    [{ locks: [{ ...lock, clientId: "other" }] }, 423],
+    [{ locks: [{ ...lock, ownerLogin: "other" }] }, 423]
+  ]) {
+    const result = await removeFile({ students: [student], ...options });
+    assert.equal(result.status, expected, result.body?.error);
+    assert.equal(result.moves.length, 0);
+    assert.deepEqual(result.collections.students, [student]);
+  }
+  assert.equal((await removeFile({ students: [student], locks: [lock] })).status, 200);
+});
+
+test("a WebDAV precondition failure restores the original attachments against the detach revision", async () => {
+  const result = await removeFile({ students: [student], moveStatus: 412 });
+  assert.equal(result.status, 409, result.body?.error);
+  assert.deepEqual(result.operations, ["save", "DELETE", "save"]);
+  assert.equal(result.moves[0].headers["If-Match"], deleteInput.etag);
+  const [detach, restore] = result.saves;
+  assert.equal(detach.strictRevision, true);
+  assert.equal(restore.strictRevision, true);
+  assert.equal(restore.baseRevision, 24);
+  assert.deepEqual(restore.patch.recordKeys, ["students:s1"]);
+  assert.deepEqual(result.collections.students, [student]);
 });

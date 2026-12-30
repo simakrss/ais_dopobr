@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.735",
+    version: "1.7.736",
     releasedAt: "2026-12-30"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.736",
+      releasedAt: "2026-12-30",
+      changes: ["В просмотрщике Яндекс Диска можно удалить отдельный файл после подтверждения. Обновлён запуск установки АИС на новом компьютере из BAT-файла."]
+    },
     {
       version: "1.7.735",
       releasedAt: "2026-12-30",
@@ -49264,7 +49269,7 @@ MAX - https://bizvmax.ru/zifra_plus
 
   function handleGlobalEscapeKey(event) {
     if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
-    if (event.target?.closest?.("dialog[data-webdav-rename]")) return;
+    if (document.querySelector("dialog[data-webdav-rename][open], dialog[data-webdav-delete][open]")) return;
     if (!closeTopmostWindowByEscape()) return;
     event.preventDefault();
     event.stopPropagation();
@@ -59558,7 +59563,7 @@ MAX - https://bizvmax.ru/zifra_plus
     });
   }
 
-  function applyWebDavRenameLinks(links) {
+  function applyWebDavFileLinks(links, deleting = false) {
     for (const { collection, id, field, fileId, from, to } of links) {
       if (!["students", "contracts"].includes(collection)) continue;
       const active = state.modal?.config === collection && state.modal.id === id;
@@ -59570,9 +59575,16 @@ MAX - https://bizvmax.ru/zifra_plus
       for (const row of records) {
         if (!row) continue;
         if (field === "photoPath") {
-          if (row.photoPath === from) row.photoPath = to;
+          if (row.photoPath === from) {
+            row.photoPath = to;
+            if (deleting && row.photoUrl) row.photoUrl = "";
+          }
         } else if (["educationDocumentFiles", "enrollmentDocuments"].includes(field)) {
           const file = row[field]?.find(item => item && item.id === fileId && item.name === from);
+          if (deleting) {
+            if (file) row[field] = row[field].filter(item => item !== file);
+            continue;
+          }
           if (file) file.name = to;
           if (field === "educationDocumentFiles" && fileId) {
             for (const key of ["studentLayoutRemarks", "studentLayoutApproval"]) {
@@ -59586,8 +59598,31 @@ MAX - https://bizvmax.ru/zifra_plus
         if (input?.value === from) {
           input.value = to;
           if (input.defaultValue === from) input.defaultValue = to;
+          if (deleting) {
+            const student = collection === "students";
+            const url = student && document.getElementById("studentPhotoUrl");
+            if (url) url.value = "";
+            const preview = document.getElementById(student ? "studentPhotoPreview" : "contractPhotoPreview");
+            if (preview && !records[0]?.photoData) {
+              preview.querySelector("img")?.remove();
+              preview.classList.remove("has-photo");
+              if (!preview.querySelector(":scope > span")) {
+                const label = document.createElement("span");
+                label.textContent = initials(records[0]?.name || "");
+                preview.prepend(label);
+              }
+            }
+          }
           if (collection === "students") syncStudentPhotoPathUi(to, true);
         }
+      }
+      if (active && deleting && field === "educationDocumentFiles") {
+        const form = document.getElementById("recordForm");
+        form?.querySelectorAll(".student-award-layout-download").forEach(link => {
+          if (new URL(link.href).searchParams.get("file") === fileId) link.remove();
+        });
+        const button = form?.querySelector(".student-award-download-button");
+        if (button && !records[0]?.educationDocumentFiles?.some(item => item.kind === "scan")) button.disabled = true;
       }
     }
   }
@@ -59671,7 +59706,7 @@ MAX - https://bizvmax.ru/zifra_plus
     let previewFitMode = true;
     let activePdfViewer = null;
     let pdfFetchController = null;
-    const canRename = typeof isDatabaseDemoMode !== "function" || !isDatabaseDemoMode();
+    const canManageFiles = typeof isDatabaseDemoMode !== "function" || !isDatabaseDemoMode();
 
     const releasePdfPreview = () => {
       pdfFetchController?.abort();
@@ -59681,7 +59716,7 @@ MAX - https://bizvmax.ru/zifra_plus
     };
     const close = () => {
       previewRequestToken += 1;
-      backdrop.querySelector("dialog[data-webdav-rename]")?.close();
+      backdrop.querySelector("dialog[data-webdav-rename], dialog[data-webdav-delete]")?.close();
       releasePdfPreview();
       compactViewport.removeEventListener("change", syncBrowserLayout);
       previewResizeObserver?.disconnect();
@@ -59752,7 +59787,7 @@ MAX - https://bizvmax.ru/zifra_plus
     };
 
     function renameEntry(entry) {
-      if (!canRename || loading || !entry || entry.isDirectory || backdrop.querySelector("[data-webdav-rename]")) return;
+      if (!canManageFiles || loading || !entry || entry.isDirectory || backdrop.querySelector("dialog[open]")) return;
       const dot = entry.name.lastIndexOf(".");
       const suffix = dot > 0 ? entry.name.slice(dot) : "";
       const stem = dot > 0 ? entry.name.slice(0, dot) : entry.name;
@@ -59827,7 +59862,7 @@ MAX - https://bizvmax.ru/zifra_plus
           return report(reason.message || "Не удалось переименовать файл.");
         }
         editor.close();
-        if (payload.links?.length) applyWebDavRenameLinks(payload.links);
+        if (payload.links?.length) applyWebDavFileLinks(payload.links);
         if (!backdrop.isConnected || !currentEntries.includes(entry)) return;
         entry.path = payload.path;
         entry.name = payload.name;
@@ -59843,6 +59878,100 @@ MAX - https://bizvmax.ru/zifra_plus
       backdrop.append(editor);
       editor.showModal();
       input.select();
+    }
+
+    function clearPreview() {
+      previewRequestToken += 1;
+      releasePdfPreview();
+      refreshPreviewLayout = () => {};
+      dropzone.classList.remove("is-preview-expanded");
+      dialog.classList.remove("is-file-preview");
+      preview.innerHTML = '<div class="student-webdav-browser-preview-empty">Выберите файл для просмотра</div>';
+    }
+
+    function confirmFileDeletion(entry) {
+      if (!canManageFiles || loading || !entry || entry.isDirectory || backdrop.querySelector("dialog[open]")) return;
+      const confirmation = document.createElement("dialog");
+      confirmation.className = "modal student-webdav-delete";
+      confirmation.dataset.webdavDelete = "";
+      confirmation.setAttribute("aria-labelledby", "webdavDeleteTitle");
+      confirmation.setAttribute("aria-describedby", "webdavDeleteName webdavDeleteWarning");
+      confirmation.innerHTML = `
+        <form>
+          <header class="modal-head">
+            <h2 id="webdavDeleteTitle">Удалить файл?</h2>
+            <button type="button" class="icon-button" data-delete-cancel aria-label="Закрыть"><span class="ais-cross">×</span></button>
+          </header>
+          <div class="form-grid">
+            <strong id="webdavDeleteName" dir="auto">${escapeHtml(entry.name)}</strong>
+            <p id="webdavDeleteWarning">Файл будет удалён с Яндекс Диска навсегда, без помещения в корзину. Ссылки на него в карточках будут удалены.</p>
+            <p role="alert" hidden></p>
+          </div>
+          <footer class="modal-actions">
+            <button type="button" class="ghost-button" data-delete-cancel autofocus>Отмена</button>
+            <button type="submit" class="danger-button">Удалить</button>
+          </footer>
+        </form>`;
+      const form = confirmation.querySelector("form");
+      const cancel = form.querySelector("[autofocus]");
+      const submit = form.querySelector("[type='submit']");
+      const error = form.querySelector("[role='alert']");
+      form.querySelectorAll("[data-delete-cancel]").forEach(button => button.addEventListener("click", () => confirmation.close()));
+      confirmation.addEventListener("cancel", event => { if (submit.disabled) event.preventDefault(); });
+      confirmation.addEventListener("close", () => confirmation.remove(), { once: true });
+      form.addEventListener("submit", async event => {
+        event.preventDefault();
+        if (submit.disabled || !confirmation.open) return;
+        if (!currentEntries.includes(entry) || entry.path !== selectedEntryPath) {
+          error.textContent = "Список файлов изменился. Закройте окно и выберите файл заново.";
+          error.hidden = false;
+          return;
+        }
+        for (const control of form.elements) control.disabled = true;
+        submit.textContent = "Удаление…";
+        error.hidden = true;
+        let payload;
+        try {
+          const response = await fetch(photoApiUrl("/api/students/webdav-documents/delete"), {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              folder: browserRootFolder, path: entry.path, fileName: entry.name, confirmed: true,
+              clientId: typeof recordLockClientId === "string" ? recordLockClientId : "",
+              size: entry.size, modifiedAt: entry.modifiedAt, etag: entry.etag
+            })
+          });
+          payload = await response.json().catch(() => ({}));
+          if (!response.ok || payload?.ok !== true) throw new Error(payload?.error || "Сервер не подтвердил удаление файла.");
+        } catch (reason) {
+          for (const control of form.elements) control.disabled = false;
+          submit.textContent = "Удалить";
+          error.textContent = reason.message || "Не удалось удалить файл.";
+          error.hidden = false;
+          cancel.focus();
+          return;
+        }
+        confirmation.close();
+        if (payload.links?.length) applyWebDavFileLinks(payload.links, true);
+        if (!backdrop.isConnected || !currentEntries.includes(entry)) return;
+        const files = currentEntries.filter(item => !item.isDirectory);
+        const index = files.indexOf(entry);
+        const next = files[index + 1] || files[index - 1];
+        currentEntries = currentEntries.filter(item => item !== entry);
+        selectedEntryPath = next?.path || "";
+        renderEntries();
+        if (next) {
+          showPreview(next);
+          list.querySelector(".is-selected")?.scrollIntoView({ block: "nearest" });
+          preview.querySelector("[data-action='student-webdav-preview-expand']")?.focus({ preventScroll: true });
+        } else {
+          clearPreview();
+          backdrop.querySelector("[data-action='student-webdav-refresh']")?.focus({ preventScroll: true });
+        }
+        setStatus(`Файл «${entry.name}» удалён.`, "success");
+      });
+      backdrop.append(confirmation);
+      confirmation.showModal();
     }
 
     async function showPreview(entry) {
@@ -59895,9 +60024,13 @@ MAX - https://bizvmax.ru/zifra_plus
           <div class="student-webdav-browser-preview-title">
             <strong>${escapeHtml(entry.name)}</strong>
             <small>${escapeHtml([formatBytes(entry.size), modified].filter(Boolean).join(" · "))}</small>
-            ${canRename ? `<button class="ghost-button student-webdav-rename-button" type="button" data-action="student-webdav-rename" title="Переименовать файл (F2)" aria-label="Переименовать файл">
+            ${canManageFiles ? `<button class="ghost-button student-webdav-rename-button" type="button" data-action="student-webdav-rename" title="Переименовать файл (F2)" aria-label="Переименовать файл">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5 4 4M4 20l5-1L21 7a2.83 2.83 0 0 0-4-4L5 15z"/></svg>
               <span>Переименовать</span>
+            </button>
+            <button class="danger-button student-webdav-delete-button" type="button" data-action="student-webdav-delete" title="Удалить файл" aria-label="Удалить файл">
+              <svg class="trash-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M7 7l1 14h8l1-14M10 11v6M14 11v6"/></svg>
+              <span>Удалить</span>
             </button>` : ""}
           </div>
           <div class="student-webdav-browser-preview-commandbar">
@@ -60041,6 +60174,8 @@ MAX - https://bizvmax.ru/zifra_plus
         ?.addEventListener("click", () => downloadEntry(entry));
       preview.querySelector("[data-action='student-webdav-rename']")
         ?.addEventListener("click", () => renameEntry(entry));
+      preview.querySelector("[data-action='student-webdav-delete']")
+        ?.addEventListener("click", () => confirmFileDeletion(entry));
       updateExpandButton();
       refreshPreviewLayout = () => {
         updateExpandButton();
@@ -60232,14 +60367,9 @@ MAX - https://bizvmax.ru/zifra_plus
           : null;
         selectedEntryPath = initialSelection?.path || "";
         initialSelectedFileName = "";
-        dropzone.classList.remove("is-preview-expanded");
-        dialog.classList.remove("is-file-preview");
-        refreshPreviewLayout = () => {};
-        previewRequestToken += 1;
-        releasePdfPreview();
+        clearPreview();
         renderPath();
         renderEntries();
-        preview.innerHTML = '<div class="student-webdav-browser-preview-empty">Выберите файл для просмотра</div>';
         if (selectedEntryPath) {
           requestAnimationFrame(() => {
             list.querySelector(`[data-webdav-browser-entry="${CSS.escape(selectedEntryPath)}"]`)
@@ -60321,7 +60451,7 @@ MAX - https://bizvmax.ru/zifra_plus
       if (["INPUT", "SELECT", "TEXTAREA"].includes(event.target?.tagName)) return;
       const files = currentEntries.filter((entry) => !entry.isDirectory);
       const selectedIndex = files.findIndex((entry) => entry.path === selectedEntryPath);
-      if (event.key === "F2" && canRename) {
+      if (event.key === "F2" && canManageFiles) {
         const focusedPath = event.target.closest("[data-webdav-browser-entry]")?.dataset.webdavBrowserEntry;
         const file = focusedPath ? files.find(entry => entry.path === focusedPath) : files[selectedIndex];
         if (file) { event.preventDefault(); renameEntry(file); }

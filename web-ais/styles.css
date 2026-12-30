@@ -11567,7 +11567,7 @@ body.card-window-moving {
   min-width: 0;
   flex: 1 1 190px;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto auto;
   align-items: center;
   gap: 2px;
   column-gap: 6px;
@@ -11581,7 +11581,8 @@ body.card-window-moving {
   white-space: nowrap;
 }
 
-.student-webdav-rename-button {
+.student-webdav-rename-button,
+.student-webdav-delete-button {
   grid-area: 1 / 2 / 3 / 3;
   display: inline-flex;
   align-items: center;
@@ -11593,11 +11594,13 @@ body.card-window-moving {
   font-size: 12px;
 }
 
-@container (max-width: 270px) {
-  .student-webdav-rename-button span { display: none; }
+.student-webdav-delete-button { grid-column: 3; }
+@container (max-width: 385px) {
+  .student-webdav-rename-button span,
+  .student-webdav-delete-button span { display: none; }
 }
 
-dialog.student-webdav-rename {
+dialog:is(.student-webdav-rename, .student-webdav-delete) {
   width: min(460px, calc(100vw - 24px));
   max-height: calc(100dvh - 24px);
   color: var(--text);
@@ -11605,13 +11608,17 @@ dialog.student-webdav-rename {
   border: 0;
 }
 
-dialog.student-webdav-rename::backdrop { background: rgba(17, 24, 39, .48); }
-.student-webdav-rename .form-grid { grid-template-columns: minmax(0, 1fr); gap: 6px; padding: 14px; }
-.student-webdav-rename .modal-actions { flex-wrap: wrap; }
+dialog:is(.student-webdav-rename, .student-webdav-delete)::backdrop { background: rgba(17, 24, 39, .48); }
+:is(.student-webdav-rename, .student-webdav-delete) .form-grid { grid-template-columns: minmax(0, 1fr); gap: 6px; padding: 14px; }
+:is(.student-webdav-rename, .student-webdav-delete) .modal-actions { flex-wrap: wrap; }
+.student-webdav-delete .form-grid { gap: 12px; line-height: 1.45; overflow-wrap: anywhere; }
+.student-webdav-delete .form-grid p { margin: 0; }
+.student-webdav-delete .form-grid strong { white-space: pre-wrap; }
+.student-webdav-delete .modal-actions button { min-height: 40px; }
 .student-webdav-rename-name { display: flex; align-items: center; gap: 6px; }
 .student-webdav-rename-name input { min-width: 0; flex: 1; font-size: 16px; }
 .student-webdav-rename-name span { max-width: 35%; overflow-wrap: anywhere; color: var(--muted); }
-.student-webdav-rename [role="alert"] {
+:is(.student-webdav-rename, .student-webdav-delete) [role="alert"] {
   margin: 0;
   color: #b42318;
   font-size: 13px;
@@ -11895,6 +11902,12 @@ dialog.student-webdav-rename::backdrop { background: rgba(17, 24, 39, .48); }
   .student-webdav-browser-preview-title {
     flex: 0 1 auto;
     width: 100%;
+  }
+
+  .student-webdav-rename-button,
+  .student-webdav-delete-button {
+    min-width: 40px;
+    min-height: 40px;
   }
 
   .student-webdav-browser-preview-commandbar {

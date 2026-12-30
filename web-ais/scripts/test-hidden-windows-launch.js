@@ -57,9 +57,12 @@ assert.ok(
 for (const [name, source] of userLauncherSources) {
   assert.match(source, /AIS_LAUNCHER_VALIDATE_ONLY/u, name);
   if (name === "root start") {
-    assert.match(source, /^"%AIS_LAUNCHER_PS%"[^\r\n]+-WindowStyle Hidden[^\r\n]+Start-Process [^\r\n]+-WindowStyle Hidden[^\r\n]+-EncodedCommand/mu);
-    const body = source.replace(/\r?\n/g, "\r\n").split(/^# AIS_STANDALONE_POWERSHELL\r?$/m)[1];
-    assert.ok(Buffer.from(body, "utf16le").toString("base64").length < 32000, "Encoded launcher exceeds Windows command line budget");
+    const header = source.split(/^# AIS_STANDALONE_POWERSHELL\r?$/m)[0];
+    assert.match(header, /^"%AIS_LAUNCHER_PS%"[^\r\n]+-WindowStyle Hidden[^\r\n]+Start-Process [^\r\n]+-WorkingDirectory \$env:SystemRoot -WindowStyle Hidden[^\r\n]+-STA/mu);
+    assert.doesNotMatch(header, /EncodedCommand|ToBase64String/iu);
+    assert.match(header, /\$loader=\{[^}]+ReadAllText\(\$env:AIS_LAUNCHER_FILE/u);
+    assert.ok(header.split(/\r?\n/).every(line => line.length < 2048), "Use a short child command independent of the BAT payload");
+    assert.match(source, /\$owner\.TopMost = \$true/u);
     assert.doesNotMatch(source, /\bpause\b/iu);
     assert.match(source, /Get-AuthenticodeSignature/u);
     continue;

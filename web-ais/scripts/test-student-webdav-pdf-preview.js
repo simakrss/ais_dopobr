@@ -21,7 +21,9 @@ assert.match(managerSource, /activePdfViewer\?\.setView\(\{ zoom: previewScale, 
 assert.match(managerSource, /pdfFetchController\?\.abort\(\)/u);
 assert.match(managerSource, /activePdfViewer\?\.destroy\(\)/u);
 assert.match(managerSource, /const close = \(\) => \{[\s\S]*releasePdfPreview\(\);[\s\S]*backdrop\.remove\(\);/u);
-assert.match(managerSource, /previewRequestToken \+= 1;\s*releasePdfPreview\(\);\s*renderPath\(\);/u);
+assert.match(managerSource, /function clearPreview\(\) \{\s*previewRequestToken \+= 1;\s*releasePdfPreview\(\);/u);
+assert.match(managerSource, /clearPreview\(\);\s*renderPath\(\);/u);
+assert.match(managerSource, /currentEntries = currentEntries\.filter[\s\S]*?else \{\s*clearPreview\(\);/u);
 assert.doesNotMatch(managerSource, /<iframe|#\$\{fragment\}|toolbar=1/u);
 assert.match(htaccessSource, /Header always set X-Frame-Options "DENY"/u);
 
