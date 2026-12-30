@@ -922,6 +922,16 @@ function gateway_employee_credential_fingerprint(array $employee): string
     );
 }
 
+function gateway_is_list(array $values): bool
+{
+    $index = 0;
+    foreach ($values as $key => $_) {
+        if ($key !== $index) return false;
+        ++$index;
+    }
+    return true;
+}
+
 function gateway_validate_interface_layout(mixed $changes): array
 {
     $invalid = static function (): never { throw new RuntimeException('Некорректные настройки компоновки интерфейса.', 400); };
@@ -936,7 +946,7 @@ function gateway_validate_interface_layout(mixed $changes): array
             if (!is_bool($value)) $invalid();
         } elseif (str_contains($key, ':width:') || str_ends_with($key, ':pageSize')) {
             if ((!is_int($value) && !is_float($value)) || !is_finite((float) $value) || $value < 1 || $value > 10000) $invalid();
-        } elseif (!is_array($value) || !array_is_list($value) || count($value) > 10000) $invalid();
+        } elseif (!is_array($value) || count($value) > 10000 || !gateway_is_list($value)) $invalid();
         else foreach ($value as $item) if (!is_string($item) || mb_strlen($item) > 300) $invalid();
     }
     if (strlen(json_encode($changes, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)) > 512 * 1024) $invalid();
@@ -1919,7 +1929,7 @@ function gateway_handle_shared_auth_role_proxy(string $method, string $path, str
     if (strlen($body) > 32 * 1024) gateway_fail(413, 'Запрос слишком большой.');
     $payload = gateway_read_json_body($body);
     $keys = $payload['principalKeys'] ?? null;
-    if (!is_array($keys) || !array_is_list($keys) || count($keys) < 1 || count($keys) > 200
+    if (!is_array($keys) || count($keys) < 1 || count($keys) > 200 || !gateway_is_list($keys)
         || ($payload['stateKey'] ?? '') !== gateway_shared_state_key()) {
         gateway_fail(400, 'Некорректный запрос ролей.');
     }

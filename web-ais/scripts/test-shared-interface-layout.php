@@ -4,6 +4,15 @@ define('AIS_GATEWAY_LIBRARY_ONLY', true);
 require_once dirname(__DIR__) . '/gateway.php';
 function check_layout(bool $ok, string $message): void { if (!$ok) throw new RuntimeException($message); }
 gateway_validate_interface_layout(['nav'=>[], 'tabs:program-card'=>['site','main'], 'table:students:width:name'=>250]);
+foreach ([
+    ['first' => 'students'],
+    [1 => 'students'],
+    [0 => 'students', 2 => 'programs'],
+    [1 => 'students', 0 => 'programs'],
+] as $invalidList) {
+    try { gateway_validate_interface_layout(['nav' => $invalidList]); throw new LogicException('Non-list layout accepted'); }
+    catch (RuntimeException $error) { check_layout($error->getCode() === 400, 'Invalid list not rejected'); }
+}
 gateway_validate_interface_layout(['table:students:showGroups'=>false]);
 foreach (['false', 0, []] as $value) {
     try { gateway_validate_interface_layout(['table:students:showGroups'=>$value]); throw new LogicException('Invalid boolean accepted'); }

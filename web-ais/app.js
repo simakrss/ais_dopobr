@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.731",
+    version: "1.7.732",
     releasedAt: "2026-12-30"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.732",
+      releasedAt: "2026-12-30",
+      changes: ["Обновлена проверка списков при сохранении настроек интерфейса и запросе ролей пользователей на сайте."]
+    },
     {
       version: "1.7.731",
       releasedAt: "2026-12-30",
