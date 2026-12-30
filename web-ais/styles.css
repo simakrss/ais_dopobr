@@ -5401,7 +5401,8 @@ tr.is-table-value-filtered-out {
   color: #0f6f64;
 }
 
-#recordForm[data-record-readonly="true"] :is(input, textarea, select):is([readonly], :disabled) {
+#recordForm[data-record-readonly="true"] :is(input, textarea, select):is([readonly], :disabled),
+[data-deleted-view] :is(input, textarea, select):is([readonly], :disabled) {
   opacity: 1;
   color: #344541;
   background: #f4f7f6;
@@ -33130,6 +33131,69 @@ button:has(> .ais-cross:only-child):not([hidden]), button[data-close-local-updat
 }
 button[data-close-local-update] { font-size: 0 !important; }
 button[data-close-local-update]::before { content: ""; }
+dialog[data-deleted-view] {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  border: 0;
+  color: var(--text);
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  overscroll-behavior: contain;
+}
+dialog[data-deleted-view]:not([open]) { display: none; }
+dialog[data-deleted-view]::backdrop { background: transparent; }
+[data-deleted-view] form > .modal-head {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  background: var(--panel);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 5px 12px;
+  overflow-wrap: anywhere;
+}
+.deleted-card-info {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.deleted-card-info strong {
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: #e6f4f0;
+  color: #155e52;
+}
+[data-deleted-view] :is([role="button"], button:disabled) { cursor: default; }
+[data-deleted-view] :is(.payment-section-actions, .employee-payment-accounting-actions, .employee-payment-group-actions,
+  .contract-import-student-button, .program-training-plan-tools,
+  .program-author-section .payment-add-button, .program-author-section .form-section-head p) { display: none; }
+[data-deleted-view] .program-author-section { min-width: 0; grid-template-columns: minmax(0, 1fr); }
+[data-deleted-view] .program-author-payment-table { overflow-x: auto; }
+[data-deleted-view] .program-author-payment-table:not(:has(.program-author-payment-row)) { display: none; }
+[data-deleted-view] .program-main-content { grid-template-columns: minmax(0, 1fr); }
+@media (max-width: 1120px) {
+  [data-deleted-view] .student-income-tab .student-form-grid { grid-template-columns: minmax(0, 1fr); }
+  [data-deleted-view] .student-income-tab .discount-description-label { grid-column: 1; }
+  [data-deleted-view] .program-main-panel { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 720px) {
+  dialog[data-deleted-view] { padding: 0; }
+  [data-deleted-view] > .modal { max-height: 100dvh; border-radius: 0; }
+  [data-deleted-view] > .program-modal { height: 100dvh; }
+  [data-deleted-view] form > .modal-head { padding: 8px; }
+  [data-deleted-view] form > .modal-head h2 { font-size: 16px; }
+  [data-deleted-view] .deleted-card-info { gap: 3px 8px; font-size: 11px; }
+  [data-deleted-view] .program-tabs { flex-wrap: nowrap; overflow-x: auto; }
+  [data-deleted-view] .program-tabs button { flex: 0 0 auto; }
+}
 dialog.deleted-record {
   width: min(740px, calc(100vw - 24px));
   max-height: 88dvh;

@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.729",
-    releasedAt: "2026-12-29"
+    version: "1.7.730",
+    releasedAt: "2026-12-30"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.730",
+      releasedAt: "2026-12-30",
+      changes: ["В корзине записи открываются в карточках исходных разделов. Можно переключать вкладки и просматривать сохранённые данные без восстановления записи."]
+    },
     {
       version: "1.7.729",
       releasedAt: "2026-12-29",
@@ -15816,6 +15821,12 @@ MAX - https://bizvmax.ru/zifra_plus
       restoreCancelledAisHistoryNavigation(currentSnapshot);
       return;
     }
+    const deletedView = document.querySelector("dialog[data-deleted-view][open]");
+    if (deletedView) {
+      deletedView.close();
+      restoreCancelledAisHistoryNavigation(currentSnapshot);
+      return;
+    }
     const programView = document.querySelector("[data-student-program-view]");
     if (programView) {
       const mail = document.querySelector("[data-generated-document-email-preview]");
@@ -22938,6 +22949,142 @@ MAX - https://bizvmax.ru/zifra_plus
   function showDeletedRecord(id) {
     const item = state.data.collections.recycleBin?.find(row => String(row.id) === id);
     if (!item?.record) return;
+    const configId = Object.keys(configs).find(key => configs[key].collection === item.collection)
+      || (Object.hasOwn(configs, item.configId) ? item.configId : "");
+    if (!configId) return showUnknownDeletedRecord(item);
+
+    const record = copyDeletedRecord(item.record);
+    record.id ||= item.recordId;
+    if (configId === "students" && Array.isArray(item.related?.globalDirectExpenses)) {
+      attachDirectExpensesToStudentRecords([record], copyDeletedRecord(item.related.globalDirectExpenses));
+    }
+    const dialog = document.createElement("dialog");
+    dialog.dataset.deletedView = configId;
+    dialog.setAttribute("aria-labelledby", "deletedRecordTitle");
+    const panelState = { ...state.cardSidePanelCollapsed };
+    const draw = (tabId = "main") => {
+      const template = document.createElement("template");
+      // Only run the synchronous card renderer. Never mount an editor, lock a record or collect a draft.
+      const previous = state;
+      try {
+        state = {
+          ...previous,
+          modal: { config: configId, id: record.id, deletedRecord: record, readOnly: true },
+          studentCardTab: tabId, programCardTab: tabId, contractCardTab: tabId,
+          cardWindow: {}, cardSidePanelCollapsed: panelState
+        };
+        template.innerHTML = renderModal().trim();
+      } finally {
+        state = previous;
+      }
+      const backdrop = template.content.firstElementChild;
+      const card = backdrop.querySelector(".modal");
+      prepareDeletedCard(card, item, configId);
+      dialog.className = backdrop.className;
+      dialog.replaceChildren(card);
+      if (dialog.open) syncCardWindowStickyTabsOffset(dialog.querySelector(".card-window"));
+    };
+    dialog.addEventListener("submit", event => event.preventDefault());
+    dialog.addEventListener("click", event => {
+      const button = event.target.closest("button");
+      if (event.target === dialog || button?.hasAttribute("data-deleted-close")) return dialog.close();
+      if (!button || button.disabled) return;
+      if (button.hasAttribute("data-deleted-panel")) {
+        const key = button.dataset.cardPanelEntity;
+        panelState[key] = !panelState[key];
+        setCardSidePanelCollapsed(button, panelState[key]);
+      } else if (button.hasAttribute("data-deleted-columns")) {
+        toggleProgramTrainingPlanHiddenColumns(button);
+      } else if (button.dataset.deletedTab) {
+        const card = dialog.querySelector(".modal");
+        if (configId === "programs") switchProgramTab(button.dataset.deletedTab, card);
+        else if (configId === "contracts") switchContractTab(button.dataset.deletedTab, card);
+        else if (!button.classList.contains("active")) draw(button.dataset.deletedTab);
+        const active = dialog.querySelector('[data-deleted-tab][aria-selected="true"]');
+        active?.focus({ preventScroll: true });
+        active?.scrollIntoView({ block: "nearest", inline: "nearest" });
+      }
+    });
+    dialog.addEventListener("keydown", event => {
+      if (!event.target.matches("[data-deleted-tab]") || !["ArrowLeft", "ArrowRight"].includes(event.key)) return;
+      event.preventDefault();
+      const tabs = [...dialog.querySelectorAll("[data-deleted-tab]")];
+      const offset = event.key === "ArrowRight" ? 1 : -1;
+      tabs[(tabs.indexOf(event.target) + offset + tabs.length) % tabs.length].click();
+    });
+    const resize = () => syncCardWindowStickyTabsOffset(dialog.querySelector(".card-window"));
+    dialog.addEventListener("close", () => {
+      window.removeEventListener("resize", resize);
+      dialog.remove();
+    }, { once: true });
+    draw();
+    document.body.append(dialog);
+    dialog.showModal();
+    window.addEventListener("resize", resize);
+    resize();
+  }
+
+  function copyDeletedRecord(source) {
+    return JSON.parse(JSON.stringify(source, (key, value) => {
+      if (key === "photoData" || (typeof value === "string" && /^data:/i.test(value))) return "";
+      if (value && (isAuditSensitiveField(key) || key === "portalAccessMessage")) return "[скрыто]";
+      return value;
+    }));
+  }
+
+  function prepareDeletedCard(card, item, configId) {
+    const form = card.querySelector("form");
+    form.removeAttribute("id");
+    form.removeAttribute("data-config");
+    form.removeAttribute("data-id");
+    form.setAttribute("aria-readonly", "true");
+    form.autocomplete = "off";
+    card.removeAttribute("role");
+    card.removeAttribute("aria-modal");
+    card.removeAttribute("aria-label");
+    const head = form.querySelector(".modal-head");
+    const title = head.querySelector("h2");
+    if (!["students", "programs", "contracts"].includes(configId)) {
+      title.textContent = item.record.counterparty || item.record.discipline || item.record.itemType
+        || item.record.note || getRecycleBinItemLabel(item);
+    }
+    title.id = "deletedRecordTitle";
+    head.classList.remove("card-window-drag-handle");
+    head.removeAttribute("data-card-window-drag-handle");
+    head.querySelector("[data-card-record-lock-status]")?.remove();
+    const status = head.querySelector('[name="status"]')?.value;
+    head.querySelector(".modal-head-actions").remove();
+    head.insertAdjacentHTML("beforeend", `
+      <button type="button" class="icon-button form-cancel-button" data-deleted-close title="Закрыть" aria-label="Закрыть"><span class="ais-cross">×</span></button>
+      <div class="deleted-card-info">
+        <strong>Корзина · Только просмотр</strong>
+        ${status ? `<span>${escapeHtml(status)}</span>` : ""}
+        <span>Удалено ${escapeHtml(formatDateTimeRu(item.deletedAt) || "—")} · ${escapeHtml(getRecycleBinDeletedByLabel(item))}</span>
+      </div>`);
+    form.querySelectorAll([
+      ".mobile-card-context-actions", ".photo-actions", ".lookup-panel", ".combo-options", ".combo-clear",
+      ".student-document-recognition-toolbar", "[type='submit']", "[type='file']"
+    ].join(",")).forEach(node => node.remove());
+    form.querySelectorAll("[data-student-tab], [data-program-tab], [data-contract-tab]").forEach(button => {
+      button.dataset.deletedTab = button.dataset.studentTab || button.dataset.programTab || button.dataset.contractTab;
+      button.removeAttribute("data-student-tab");
+    });
+    form.querySelector("[data-action='toggle-card-side-panel']")?.setAttribute("data-deleted-panel", "");
+    form.querySelector("[data-action='toggle-program-training-plan-hidden-columns']")?.setAttribute("data-deleted-columns", "");
+    form.querySelectorAll("input, textarea").forEach(control => {
+      if (["button", "checkbox", "color", "radio", "range", "reset"].includes(control.type)) control.disabled = true;
+      else control.readOnly = true;
+    });
+    form.querySelectorAll("select, button:not([data-deleted-close], [data-deleted-tab], [data-deleted-panel], [data-deleted-columns])")
+      .forEach(control => { control.disabled = true; });
+    form.querySelectorAll("[contenteditable]").forEach(node => { node.contentEditable = "false"; });
+    form.querySelectorAll("[draggable]").forEach(node => { node.draggable = false; });
+    for (const attr of ["data-action", "data-orderable-tabs", "data-orderable-tab", "data-message-order", "href"]) {
+      form.querySelectorAll(`[${attr}]`).forEach(node => node.removeAttribute(attr));
+    }
+  }
+
+  function showUnknownDeletedRecord(item) {
     const fields = item.configId === "students" ? studentAllFields : configs[item.configId]?.fields || [];
     const labels = new Map(fields.map(field => [field.key, field.label]));
     labels.set("id", "Идентификатор");
@@ -22948,7 +23095,7 @@ MAX - https://bizvmax.ru/zifra_plus
       return entries.length ? '<dl class="deleted-fields">' + entries.map(([key, value]) => {
         const label = Array.isArray(record) ? "№ " + (Number(key) + 1) : labels.get(key) || key;
         let content;
-        if (isAuditSensitiveField(key) || isAuditSensitiveField(label) || /^data:/i.test(typeof value === "string" ? value : "")) content = "[скрыто]";
+        if (isAuditSensitiveField(key) || key === "portalAccessMessage" || isAuditSensitiveField(label) || /^data:/i.test(typeof value === "string" ? value : "")) content = "[скрыто]";
         else if (typeof value === "object") content = renderFields(value, depth + 1);
         else if (typeof value === "boolean") content = value ? "Да" : "Нет";
         else content = escapeHtml(String(value));
@@ -35054,7 +35201,8 @@ MAX - https://bizvmax.ru/zifra_plus
   function renderModal() {
     const config = configs[state.modal.config];
     const rows = state.data.collections[config.collection] || [];
-    const baseRecord = state.modal.id ? rows.find((row) => row.id === state.modal.id) : ensureRecordUid(config, {});
+    const baseRecord = state.modal.deletedRecord
+      || (state.modal.id ? rows.find((row) => row.id === state.modal.id) : ensureRecordUid(config, {}));
     const record = state.modal.draft ? { ...(baseRecord || {}), ...state.modal.draft } : baseRecord;
     if (state.modal.config === "students") return renderStudentModal(record || {});
     if (state.modal.config === "programs") return renderProgramModal(record || {});
@@ -35064,7 +35212,7 @@ MAX - https://bizvmax.ru/zifra_plus
     return `
       <div class="modal-backdrop" data-action="close-modal">
         <section class="modal" role="dialog" aria-modal="true" aria-label="${title}">
-          <form id="recordForm" data-config="${state.modal.config}" data-id="${record?.id || ""}">
+          <form id="recordForm" data-config="${state.modal.config}" data-id="${escapeAttr(record?.id || "")}">
             <header class="modal-head">
               <div>
                 <p class="eyebrow">${escapeHtml(config.title)}</p>
@@ -37301,7 +37449,7 @@ MAX - https://bizvmax.ru/zifra_plus
     return `
       <div class="modal-backdrop" data-action="close-modal">
         <section class="modal inventory-modal" role="dialog" aria-modal="true" aria-label="${escapeAttr(title)}">
-          <form id="recordForm" data-config="inventory" data-id="${record.id || ""}">
+          <form id="recordForm" data-config="inventory" data-id="${escapeAttr(record.id || "")}">
             <header class="modal-head">
               <div>
                 <p class="eyebrow">${escapeHtml(config.title)}</p>
@@ -38689,7 +38837,7 @@ MAX - https://bizvmax.ru/zifra_plus
           <form
             id="recordForm"
             data-config="programs"
-            data-id="${record?.id || ""}"
+            data-id="${escapeAttr(record?.id || "")}"
             data-program-commission-original-set-id="${escapeAttr(record?.commissionSetId || "")}"
             data-program-commission-base-revision="${sharedStateRevision}"
           >
@@ -39687,7 +39835,7 @@ MAX - https://bizvmax.ru/zifra_plus
       if (item.key === "status") {
         return `${label}<select name="${item.key}" ${item.dict ? `data-settings-dictionary="${escapeAttr(item.dict)}"` : ""} ${required}>${renderStudentStatusOptions(normalizedOptions, value, !item.required)}</select></label>`;
       }
-      const options = item.required ? normalizedOptions : ["", ...normalizedOptions];
+      const options = item.required && (!state.modal?.deletedRecord || value) ? normalizedOptions : ["", ...normalizedOptions];
       return `${label}<select name="${item.key}" ${item.dict ? `data-settings-dictionary="${escapeAttr(item.dict)}"` : ""} ${required}>${options.map((option) => `<option ${String(option) === String(value) ? "selected" : ""}>${escapeHtml(option)}</option>`).join("")}</select></label>`;
     }
     if (state.modal?.config === "programs" && item.key === "hours") {
@@ -39927,7 +40075,7 @@ MAX - https://bizvmax.ru/zifra_plus
 
   function renderStudentModal(record) {
     if (!state.modal.id) record = { ...record, uid: record.uid || getNextUid() };
-    record = calculateStudentFinance(record);
+    if (!state.modal.deletedRecord) record = calculateStudentFinance(record);
     const orderedTabs = getOrderedStudentCardTabs();
     const activeTab = orderedTabs.find((tab) => tab.id === state.studentCardTab) || orderedTabs[0];
     const title = getStudentCardTitle(record);
@@ -39937,7 +40085,7 @@ MAX - https://bizvmax.ru/zifra_plus
     return `
       <div class="modal-backdrop student-modal-backdrop card-window-backdrop ${cardWindowClass}" data-action="close-modal">
         <section class="modal student-modal card-window ${cardWindowClass}" data-card-window ${getCardWindowStyleAttribute()} role="dialog" aria-modal="true" aria-label="${escapeAttr(title)}">
-          <form id="recordForm" data-config="students" data-id="${record.id || ""}">
+          <form id="recordForm" data-config="students" data-id="${escapeAttr(record.id || "")}">
             <input name="preferredMessenger" type="hidden" value="${escapeAttr(normalizePreferredMessenger(record.preferredMessenger))}">
             <header class="modal-head student-modal-head card-window-drag-handle" data-card-window-drag-handle>
               <div class="student-modal-title">
@@ -41884,6 +42032,10 @@ MAX - https://bizvmax.ru/zifra_plus
       ...(state.cardSidePanelCollapsed || {}),
       [entityType]: collapsed
     };
+    setCardSidePanelCollapsed(button, collapsed);
+  }
+
+  function setCardSidePanelCollapsed(button, collapsed) {
     const panel = button?.closest("[data-card-side-panel]");
     const layout = panel?.closest(".student-card-layout, .contract-card-layout");
     const content = panel?.querySelector("[data-card-side-panel-content]");
@@ -49225,6 +49377,8 @@ MAX - https://bizvmax.ru/zifra_plus
       generatedDocumentEmailPreview.closeGeneratedDocumentEmailPreview?.(false);
       return true;
     }
+    const deletedView = document.querySelector("dialog[data-deleted-view][open]");
+    if (deletedView) { deletedView.close(); return true; }
     const programView = document.querySelector("[data-student-program-view]");
     if (programView) { programView.closeProgramView(); return true; }
     const studentDocumentDataCheckDialog = document.querySelector("[data-student-document-data-check-dialog]");
@@ -56704,9 +56858,9 @@ MAX - https://bizvmax.ru/zifra_plus
   function switchProgramTab(tabId, modal = document.querySelector(".program-modal")) {
     const target = String(tabId || "").trim();
     if (!modal || !target) return;
-    const preview = modal.closest("[data-student-program-view]");
+    const preview = modal.closest("[data-student-program-view], [data-deleted-view]");
     if (!preview) state.programCardTab = target;
-    modal.querySelectorAll("[data-action='switch-program-tab']").forEach((button) => {
+    modal.querySelectorAll("[data-program-tab]").forEach((button) => {
       const isActive = button.dataset.programTab === target;
       button.classList.toggle("active", isActive);
       button.setAttribute("aria-selected", isActive ? "true" : "false");
@@ -56812,13 +56966,12 @@ MAX - https://bizvmax.ru/zifra_plus
     });
   }
 
-  function switchContractTab(tabId) {
+  function switchContractTab(tabId, modal = document.querySelector(".contract-modal")) {
     const target = String(tabId || "").trim();
-    const modal = document.querySelector(".contract-modal");
     if (!modal || !target) return;
-    state.contractCardTab = target;
+    if (!modal.closest("[data-deleted-view]")) state.contractCardTab = target;
     modal.classList.toggle("is-payment-tab-active", target === "payment");
-    modal.querySelectorAll("[data-action='switch-contract-tab']").forEach((button) => {
+    modal.querySelectorAll("[data-contract-tab]").forEach((button) => {
       const isActive = button.dataset.contractTab === target;
       button.classList.toggle("active", isActive);
       button.setAttribute("aria-selected", isActive ? "true" : "false");
@@ -56836,7 +56989,7 @@ MAX - https://bizvmax.ru/zifra_plus
     if (!body) return;
     const expanded = !body.classList.contains("show-hidden-columns");
     body.classList.toggle("show-hidden-columns", expanded);
-    body.querySelectorAll("[data-action='toggle-program-training-plan-hidden-columns']").forEach((item) => {
+    body.querySelectorAll("[data-action='toggle-program-training-plan-hidden-columns'], [data-deleted-columns]").forEach((item) => {
       item.textContent = expanded ? "−" : "+";
       item.title = expanded ? "Скрыть дополнительные колонки" : "Показать скрытые колонки";
       item.setAttribute("aria-label", item.title);

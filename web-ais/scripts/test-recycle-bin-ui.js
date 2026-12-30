@@ -37,6 +37,13 @@ assert.doesNotMatch(bulkDeleteSource, /deleteStoredPhoto/u);
 
 const preview = functionBlock("showDeletedRecord", "renderRecycleBin");
 assert.match(appSource, /data-view-deleted=/);
+assert.match(preview, /copyDeletedRecord\(item\.record\)/);
+assert.match(preview, /renderModal\(\)/);
+assert.match(preview, /finally\s*\{\s*state = previous/);
+assert.match(preview, /form\.removeAttribute\("id"\)/);
+assert.match(preview, /portalAccessMessage/);
+assert.match(preview, /attachDirectExpensesToStudentRecords/);
+assert.doesNotMatch(preview, /acquireRecordLock|saveRecordForm|switchStudentTab|persist\(|bindEvents\(/);
 assert.match(preview, /renderFields\(item\.record\)/);
 assert.match(preview, /isAuditSensitiveField\(key\)/);
 assert.match(preview, /escapeHtml\(String\(value\)\)/);
