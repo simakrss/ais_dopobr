@@ -2929,7 +2929,7 @@ function safeDocumentFileName(value, format = "") {
     : (/\.docx$/i.test(source) ? "docx" : "pdf");
   const fixedWorkflowName = documentWorkflow.getFixedOutputFileName(source, extension);
   if (fixedWorkflowName) return fixedWorkflowName;
-  const base = safeNamePart(source.replace(/\.(?:pdf|docx)$/i, ""), "документ");
+  const base = safeNamePart(source.replace(/\.(?:pdf|docx)$/i, ""), "документ", /-макет\.(?:pdf|docx)$/iu.test(source) ? 160 : 80);
   return `${base}.${extension}`;
 }
 
@@ -15665,6 +15665,19 @@ async function uploadStudentDocumentToYandexDisk(bytes, fileName, body) {
   const outputName = body.additionalOutput === true
     ? documentWorkflow.safeOutputFileName(fileName, outputFormat)
     : safeDocumentFileName(fileName, outputFormat);
+  // Several students in the same group may share both the surname and initials.
+  if (!body.additionalOutput && /-макет\.(?:pdf|docx)$/iu.test(outputName)) {
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      const candidate = getStudentMailboxFileNameCandidate(outputName, attempt);
+      const target = normalizeWebDavPath(`${folderPath}/${candidate}`);
+      const saved = await requestYandexWebDav("PUT", target, {
+        acceptedStatuses: [200, 201, 204, 412], headers: { "If-None-Match": "*" },
+        body: bytes, contentType: generatedDocumentContentType(outputFormat)
+      });
+      if (saved.statusCode !== 412) return target;
+    }
+    throw new Error("Не удалось подобрать свободное имя макета на Яндекс Диске.");
+  }
   const targetPath = normalizeWebDavPath(`${folderPath}/${outputName}`);
   await requestYandexWebDav("PUT", targetPath, {
     acceptedStatuses: [200, 201, 204],
@@ -38294,7 +38307,7 @@ function parseDataUrl(dataUrl) {
   return { bytes, ext, mime: match[1].toLowerCase() };
 }
 
-function safeNamePart(value, fallback) {
+function safeNamePart(value, fallback, maxLength = 80) {
   const cleaned = String(value || "")
     .normalize("NFC")
     .trim()
@@ -38303,7 +38316,7 @@ function safeNamePart(value, fallback) {
     .replace(/[^\p{L}\p{N}_().-]+/gu, "")
     .replace(/_+/g, "_")
     .replace(/^[_\-.]+|[_\-.]+$/g, "")
-    .slice(0, 80);
+    .slice(0, maxLength);
   return cleaned || fallback;
 }
 

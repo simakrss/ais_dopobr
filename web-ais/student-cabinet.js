@@ -1,5 +1,6 @@
 "use strict";
 const crypto = require("node:crypto");
+const { educationLayoutFileName } = require("./document-workflow.js");
 const text = value => String(value ?? "").trim();
 const fail = (message, statusCode = 400) => { throw Object.assign(new Error(message), { statusCode }); };
 const cents = value => Math.round(Number(value) * 100);
@@ -11,14 +12,19 @@ function eventActive(record, key) {
 }
 const layoutAvailable = record => eventActive(record, "educationDocMaketSent") || eventActive(record, "macro_hb0dir");
 const fileRevision = entry => crypto.createHash("sha256").update(JSON.stringify([entry.id, entry.size, entry.uploadedAt])).digest("hex");
+function awardProgram(record, programs) {
+  const normalize = value => text(value).normalize("NFKC").replace(/\s+/gu, " ").toLocaleLowerCase("ru-RU");
+  const id = text(record.programId), name = normalize(record.program);
+  if (!id && !name) return null;
+  let matches = id ? programs.filter(item => text(item.id) === id)
+    : programs.filter(item => normalize(item.name) === name);
+  if (!id && !matches.length) matches = programs.filter(item => normalize(item.shortName) === name);
+  return matches.length === 1 ? matches[0] : null;
+}
 function awardScanName(record, programs, extension) {
   const prefix = { "ППП": "ДипломПП", "КПК": "УдостовПК", "ДОП": "Сертификат" }[text(record.educationType).toUpperCase()];
-  const normalize = value => text(value).normalize("NFKC").replace(/\s+/gu, " ").toLocaleLowerCase("ru-RU");
-  let matches = record.programId ? programs.filter(item => String(item.id) === String(record.programId))
-    : programs.filter(item => normalize(item.name) === normalize(record.program));
-  if (!record.programId && !matches.length) matches = programs.filter(item => normalize(item.shortName) === normalize(record.program));
   const part = value => text(value).replace(/[<>:"/\\|?*\u0000-\u001f]/gu, "_").replace(/[. ]+$/u, "");
-  const code = matches.length === 1 ? part(matches[0].groupIndex) : "";
+  const code = part(awardProgram(record, programs)?.groupIndex);
   const [surname, ...names] = text(record.name).split(/\s+/u);
   const person = part(surname + names.slice(0, 2).map(value => [...value][0]?.toLocaleUpperCase("ru-RU") || "").join(""));
   if (!prefix || !code) fail("Для имени скана укажите код программы в поле «Индекс группы» реестра программ и проверьте связь программы со слушателем.", 409);
@@ -72,12 +78,12 @@ function createService({ deps, context, mutate, portal, documentFolder, finances
         if (bytes.subarray(0, 2).toString() !== "PK") fail("Некорректный DOCX.");
         file = { bytes: await deps.toPdf(bytes), extension: "pdf", contentType: "application/pdf" };
       } else file = validateUpload({ ...body, kind: "passport" });
-      const folder = await awardRoot(record), fileId = crypto.randomUUID();
-      const program = text(record.program).replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_").slice(0, 75);
-      const current = kind === "scan" ? await deps.readState() : null;
-      const baseName = kind === "scan" ? awardScanName(record, current.data.collections.programs || [], file.extension)
-        : `Макет — ${program || "Программа"} — ${fileId}.${file.extension}`;
-      const existingNames = new Set((current?.data.collections.students || []).flatMap(item => item.educationDocumentFiles || [])
+      const current = await deps.readState(), programs = current.data.collections.programs || [];
+      const folder = await awardRoot(record, current), fileId = crypto.randomUUID();
+      const baseName = kind === "scan" ? awardScanName(record, programs, file.extension)
+        : educationLayoutFileName(record, awardProgram(record, programs), file.extension);
+      if (!baseName) fail("Для имени макета проверьте ФИО слушателя, связь с программой и поле «Индекс группы» в реестре программ.", 409);
+      const existingNames = new Set((current.data.collections.students || []).flatMap(item => item.educationDocumentFiles || [])
         .filter(entry => entry.folder === folder).map(entry => entry.name.toLocaleLowerCase("ru-RU")));
       stage = "Загрузка файла в папку слушателя";
       let name = baseName, saved;
@@ -91,7 +97,7 @@ function createService({ deps, context, mutate, portal, documentFolder, finances
           break;
         } catch (error) { if (error.code !== "EEXIST") throw error; }
       }
-      if (!saved) fail("Не удалось подобрать свободное имя скана. Проверьте файлы в папке слушателя.", 409);
+      if (!saved) fail("Не удалось подобрать свободное имя файла. Проверьте файлы в папке слушателя.", 409);
       savedStorage = saved.storage;
       const entry = { id: fileId, kind, name, folder, storage: savedStorage, size: file.bytes.length, uploadedAt: new Date().toISOString() };
       stage = "Сохранение ссылки в карточке слушателя";
@@ -161,6 +167,8 @@ function createService({ deps, context, mutate, portal, documentFolder, finances
         if (!/\.(?:pdf|png|jpe?g|docx)$/iu.test(file.name) || !/(?:диплом|удостоверен|сертификат|документ об образовании|макет)/iu.test(file.name)) continue;
         if (result.some(item => item.educationDocumentFiles.some(entry => entry.folder === folder && entry.name === file.name))) continue;
         if (/^(?:Макет|Документ об образовании) — .+ — [a-f0-9-]{36}\./iu.test(file.name)) continue;
+        // A superseded layout is not a new scan. Its group index is not a registration number.
+        if (/-макет(?: \(\d+\))?\.[^.]+$/iu.test(file.name)) continue;
         const matches = result.filter(item => [item.diplomaBlankNo, item.registrationNo, item.diplomaRegistrationNo].some(number =>
           text(number).length >= 3 && new RegExp(`(?:^|[^\\p{L}\\p{N}])${text(number).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:$|[^\\p{L}\\p{N}])`, "iu").test(file.name)));
         const target = matches.length === 1 ? matches[0] : null;
@@ -194,10 +202,17 @@ function createService({ deps, context, mutate, portal, documentFolder, finances
     if (!entry || /[\\/]/u.test(entry.name)) fail("Документ не найден.", 404);
     if (!staff && entry.kind === "layout" && (entry.unassigned || !layoutAvailable(record))) fail("Макет пока недоступен. Доступ появится после отправки макета на согласование или отправки электронного документа учебным центром.", 403);
     // The location comes exclusively from the saved, staff-owned attachment metadata.
-    const file = deps.downloadAward ? await deps.downloadAward(entry) : await deps.download(entry.folder, entry.name);
-    if (/\.docx$/iu.test(entry.name)) return { body: await deps.toPdf(file.body), contentType: "application/pdf", name: entry.name.replace(/\.docx$/iu, ".pdf") };
+    let file = deps.downloadAward ? await deps.downloadAward(entry) : await deps.download(entry.folder, entry.name);
     let name = entry.name;
+    if (/\.docx$/iu.test(name)) {
+      file = { body: await deps.toPdf(file.body), contentType: "application/pdf" };
+      name = name.replace(/\.docx$/iu, ".pdf");
+    }
     // Older attachments retain their stored location, but download with the current readable name.
+    if (entry.kind === "layout" && !entry.unassigned && !/-макет(?: \(\d+\))?\.[^.]+$/iu.test(name)) {
+      const programs = (await deps.readState()).data.collections.programs || [];
+      name = educationLayoutFileName(record, awardProgram(record, programs), name.split(".").at(-1)) || name;
+    }
     if (entry.kind === "scan" && /^Документ об образовании — /u.test(name)) {
       try { name = awardScanName(record, (await deps.readState()).data.collections.programs || [], name.split(".").at(-1)); }
       catch { /* Keep a downloadable legacy file even if its program code is missing. */ }

@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.732",
+    version: "1.7.733",
     releasedAt: "2026-12-30"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.733",
+      releasedAt: "2026-12-30",
+      changes: ["Имя макета документа об образовании содержит тип документа, индекс группы из реестра, фамилию и инициалы слушателя. Пример — ДипломПП-ИЛП3-СамыловаМВ-макет.pdf."]
+    },
     {
       version: "1.7.732",
       releasedAt: "2026-12-30",
@@ -6321,7 +6326,7 @@ MAX - https://bizvmax.ru/zifra_plus
       templateUrl: defaultDocumentTemplateWebDavSources.diploma,
       templatePath: "storage/document-templates/Диплом о переподготовке_v1.docx",
       fileName: "Диплом о переподготовке_v1.docx",
-      fileNameTemplate: "Диплом_#ФИО#_#РегНомер#",
+      fileNameTemplate: window.AIS_DOCUMENT_WORKFLOW.educationLayoutTemplate,
       saveFolderTemplate: "Документы/Дипломы ПП",
       programTypes: ["ППП"],
       markers: [
@@ -6336,7 +6341,7 @@ MAX - https://bizvmax.ru/zifra_plus
       templateUrl: defaultDocumentTemplateWebDavSources.qualificationCertificate,
       templatePath: "storage/document-templates/Удостоверение о повышении квалификации_v1.docx",
       fileName: "Удостоверение о повышении квалификации_v1.docx",
-      fileNameTemplate: "Удостоверение_#ФИО#_#РегНомер#",
+      fileNameTemplate: window.AIS_DOCUMENT_WORKFLOW.educationLayoutTemplate,
       saveFolderTemplate: "Документы/Удостоверения ПК",
       programTypes: ["КПК"],
       markers: [
@@ -6351,7 +6356,7 @@ MAX - https://bizvmax.ru/zifra_plus
       templateUrl: defaultDocumentTemplateWebDavSources.dopCertificate,
       templatePath: "storage/document-templates/Сертификат ДОП.docx",
       fileName: "Сертификат ДОП.docx",
-      fileNameTemplate: "Сертификат_#ФИО#_#РегНомер#",
+      fileNameTemplate: window.AIS_DOCUMENT_WORKFLOW.educationLayoutTemplate,
       saveFolderTemplate: "Документы/Сертификаты мероприятия",
       programTypes: ["ДОП"],
       markers: [
@@ -6365,7 +6370,7 @@ MAX - https://bizvmax.ru/zifra_plus
       templateUrl: defaultDocumentTemplateWebDavSources.proCertificate,
       templatePath: "storage/document-templates/Сертификат ПРО.docx",
       fileName: "Сертификат ПРО.docx",
-      fileNameTemplate: "Сертификат_#ФИО#_#РегНомер#",
+      fileNameTemplate: window.AIS_DOCUMENT_WORKFLOW.educationLayoutTemplate,
       saveFolderTemplate: "Документы/Сертификаты мероприятия",
       programTypes: ["ПРО"],
       markers: [
@@ -10177,6 +10182,10 @@ MAX - https://bizvmax.ru/zifra_plus
     };
     const id = String(documentTemplate?.id || "");
     const current = String(documentTemplate?.fileNameTemplate || "").trim();
+    if (/^education-document-(diploma|certificate)-/u.test(id)
+      && /^(Диплом|Удостоверение|Сертификат)_#ФИО#_#РегНомер#$/u.test(current)) {
+      return window.AIS_DOCUMENT_WORKFLOW.educationLayoutTemplate;
+    }
     const fallback = newTemplates[id] || current;
     if (!current || (legacyTemplates[id] || []).includes(current)) return fallback;
     if (!newTemplates[id]) return current;
@@ -20887,9 +20896,12 @@ MAX - https://bizvmax.ru/zifra_plus
       const origin = await awaitDocumentGenerationStage(taskId, () => resolveDocumentProcessingOrigin("documentConversion"));
       const load = async record => {
         throwIfDocumentGenerationCancelled(taskId);
+        const layoutName = record.id && template.documentKind === "education"
+          ? window.AIS_DOCUMENT_WORKFLOW.educationLayoutFileName(record, students?.program || getStudentContextProgram(record))
+          : "";
         const preview = await requestGeneratedDocumentPreview({
           templateUrl: template.templateUrl, templatePath: template.templatePath,
-          fallbackTemplatePath: template.fallbackTemplatePath || "", fileName: `${title}.pdf`,
+          fallbackTemplatePath: template.fallbackTemplatePath || "", fileName: layoutName || `${title}.pdf`,
           fieldValues: evaluateContractTemplateFields(record, template.fields),
           fieldFormulas: (template.fields || []).map(({ name, formula }) => ({ name, formula })),
           sourceValues: { ...collectContractTemplateSourceValues(record), ...record.workflowSourceValues },
@@ -39547,7 +39559,7 @@ MAX - https://bizvmax.ru/zifra_plus
     if (!form || button.disabled) return;
     const saved = state.data.collections.programs.find(row => String(row.id) === form.dataset.id) || {};
     const program = { ...saved };
-    for (const key of ["name", "type", "hours", "studyForm", "qualification", "activityScope", "nameEnglish", "promoSite"]) {
+    for (const key of ["name", "type", "groupIndex", "hours", "studyForm", "qualification", "activityScope", "nameEnglish", "promoSite"]) {
       program[key] = String(form.elements[key]?.value ?? saved[key] ?? "").trim();
     }
     const type = normalizeEducationProgramType(program.type);
@@ -39610,7 +39622,7 @@ MAX - https://bizvmax.ru/zifra_plus
         ? String(state.modal.id || "") : "";
       const selectedId = choices.some(item => item.id === cardId) ? cardId : "";
       await previewReadOnlyDocument(template, recordFor(selectedId), "Образец · " + template.title, program.name,
-        { choices, selectedId, recordFor });
+        { choices, selectedId, recordFor, program });
     } catch (error) {
       alert("Не удалось открыть предпросмотр документа об образовании. " + error.message);
     } finally {
@@ -79301,10 +79313,13 @@ MAX - https://bizvmax.ru/zifra_plus
       };
       const fileNameValues = { ...sourceValues, ...fieldValues, ...window.AIS_DOCUMENT_WORKFLOW.getGenerationDateValues() };
       const outputFormat = normalizeDocumentGenerationFormat(documentTemplate.generationFormat);
-      const fileName = ensureGeneratedDocumentFileName(
-        applyContractTemplateMarkers(fileNameTemplate, fileNameValues),
-        outputFormat
-      );
+      let fileName;
+      if (documentTemplate.documentKind === "education" && fileNameTemplate === window.AIS_DOCUMENT_WORKFLOW.educationLayoutTemplate) {
+        fileName = window.AIS_DOCUMENT_WORKFLOW.educationLayoutFileName(record, getStudentContextProgram(record), outputFormat);
+        if (!fileName) throw new Error("Для имени макета проверьте ФИО слушателя, связь с программой и поле «Индекс группы» в реестре программ.");
+      } else {
+        fileName = ensureGeneratedDocumentFileName(applyContractTemplateMarkers(fileNameTemplate, fileNameValues), outputFormat);
+      }
       const bulkReview = options.bulkReview;
       const previewEnabled = Boolean(bulkReview) || (Boolean(documentTemplate.previewBeforeGeneration)
         && options.skipPreview !== true);

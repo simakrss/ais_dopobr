@@ -246,6 +246,21 @@
     return String(template || "").replace(/#([^#]+)#/g, (_, name) => String(values[name] ?? ""));
   }
 
+  const educationLayoutTemplate = "#ТипДокОбра#-#КодГруппы#-#ФамилияИО#-макет";
+  function educationLayoutFileName(student, program, extension = "pdf") {
+    const type = String(program?.type || student?.educationType || "").trim().toUpperCase();
+    const prefix = { "ППП": "ДипломПП", "КПК": "УдостПК", "ПРО": "Сертификат", "ДОП": "Сертификат" }[type];
+    const part = value => String(value ?? "").normalize("NFC").trim()
+      .replace(/\s+/gu, "_").replace(/[^\p{L}\p{N}_().-]+/gu, "").replace(/_+/gu, "_").replace(/^[_\-.]+|[_\-.]+$/gu, "");
+    const code = part(program?.groupIndex);
+    const [surname, ...names] = String(student?.name || "").trim().split(/\s+/u);
+    const initials = names.slice(0, 2).map(name => [...name][0]?.toLocaleUpperCase("ru-RU") || "").join("");
+    const person = part(surname + initials);
+    if (!prefix || !code || !person || !/^(?:pdf|docx|jpe?g|png)$/iu.test(extension)) return "";
+    const base = resolveOutputTemplate(educationLayoutTemplate, { ТипДокОбра: prefix, КодГруппы: code, ФамилияИО: person });
+    return `${base}.${extension.toLowerCase()}`;
+  }
+
   // Additional copies keep the configured spaces; path separators in an order number are not directories.
   function safeOutputFileName(value, format) {
     const extension = String(format).toLowerCase() === "docx" ? "docx" : "pdf";
@@ -257,5 +272,6 @@
   }
 
   return {definitions, columnMap, compileQuery, evaluateSqlField, evaluateLists, getDefinition, formatDefaultOrderNumber, getFixedOutputFileName,
-    normalizeAdditionalSaveTargets, getGenerationDateValues, resolveOutputTemplate, safeOutputFileName};
+    normalizeAdditionalSaveTargets, getGenerationDateValues, resolveOutputTemplate, safeOutputFileName,
+    educationLayoutTemplate, educationLayoutFileName};
 });

@@ -992,6 +992,61 @@ test("award scans use the program code, type and surname with initials, preservi
   }
 });
 
+test("layouts use the program index and compact name in storage, in the staff card and on student download", async () => {
+  for (const [type, prefix] of [["ППП", "ДипломПП"], ["КПК", "УдостПК"], ["ДОП", "Сертификат"]]) {
+    const f = fixture();
+    Object.assign(f.snapshot.data.collections.programs[0], { type, groupIndex: "ИЛП3" });
+    f.rows[0].name = "Самылова Марина Викторовна";
+    await f.service.provisionOrder("101");
+    const record = f.snapshot.data.collections.students[0], actor = { role: "manager" };
+    Object.assign(record, { group: "ИЛП3-612", event_educationDocMaketSent_state: "checked" });
+    const uploaded = await f.service.awardUpload(actor, record.id, { ...pdf, kind: "layout" });
+    const file = uploaded.files[0], expected = `${prefix}-ИЛП3-СамыловаМВ-макет.pdf`;
+    assert.equal(file.name, expected);
+    assert.ok(f.files.has(`${file.folder}/${expected}`));
+    assert.equal((await f.service.awardFile(actor, record.id, file.id, true)).name, expected);
+    assert.equal((await f.service.awardFile(enrollment.publicUser(record), record.id, file.id)).name, expected);
+    const next = await f.service.awardUpload(actor, record.id, { ...pdf, kind: "layout" });
+    assert.equal(next.files.length, 1);
+    assert.equal(next.files[0].name, expected.replace(".pdf", " (2).pdf"));
+    assert.equal(f.files.size, 2);
+  }
+});
+
+test("layout conversion, old attachments, missing indexes and WebDAV collisions do not overwrite existing files", async () => {
+  const attempts = [], actor = { role: "manager" };
+  const f = fixture({
+    toPdf: async () => Buffer.from("%PDF-layout"),
+    uploadAward: async (folder, name, bytes, type, storage) => {
+      attempts.push(name);
+      if (attempts.length === 1) throw Object.assign(Error("exists"), { code: "EEXIST" });
+      assert.equal(storage, "yandex"); assert.equal(type, "application/pdf");
+      assert.equal(bytes.toString(), "%PDF-layout");
+      return { storage };
+    }
+  });
+  await f.service.provisionOrder("101");
+  const record = f.snapshot.data.collections.students[0], old = { id: "old", name: "Макет — старый.docx", folder: "Слушатели/ТестовТТ", kind: "layout" };
+  record.educationDocumentFiles = [old];
+  f.files.set(`${old.folder}/${old.name}`, Buffer.from("PK-fixture"));
+  const legacy = await f.service.awardFile(actor, record.id, old.id, true);
+  assert.equal(legacy.name, "УдостПК-ТК-ТестовТТ-макет.pdf");
+  assert.equal(record.educationDocumentFiles[0].name, "Макет — старый.docx");
+  const upload = { kind: "layout", storage: "yandex", format: "docx", base64: Buffer.from("PK-fixture").toString("base64") };
+  await f.service.awardUpload(actor, record.id, upload);
+  assert.deepEqual(attempts, ["УдостПК-ТК-ТестовТТ-макет.pdf", "УдостПК-ТК-ТестовТТ-макет (2).pdf"]);
+  const programs = f.snapshot.data.collections.programs;
+  programs[0].groupIndex = "";
+  await assert.rejects(f.service.awardUpload(actor, record.id, upload), error => error.statusCode === 409 && /Индекс группы/.test(error.message));
+  programs[0].groupIndex = "ТК";
+  Object.assign(f.snapshot.data.collections.students[0], { programId: "", program: "" });
+  await assert.rejects(f.service.awardUpload(actor, record.id, upload), { statusCode: 409 });
+  f.snapshot.data.collections.students[0].program = programs[0].name;
+  programs.push({ ...programs[0], id: "duplicate", groupIndex: "ТК2" });
+  await assert.rejects(f.service.awardUpload(actor, record.id, upload), { statusCode: 409 });
+  assert.equal(attempts.length, 2);
+});
+
 test("legacy scan downloads get readable names without changing their stored location or bytes", async () => {
   const f=fixture(); await f.service.provisionOrder("101"); const record=f.snapshot.data.collections.students[0];
   const entry={id:"legacy-scan",kind:"scan",folder:"Слушатели/ТестовТТ",name:"Документ об образовании — Старое имя — 11111111-2222-3333-4444-555555555555.pdf"};

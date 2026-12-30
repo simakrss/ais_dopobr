@@ -46,7 +46,7 @@ const source = fs.readFileSync(process.env.AIS_TEST_APP_SOURCE || path.join(root
       canAccessView = view => view !== "students" || !window.denyStudents;
       resolveDocumentProcessingOrigin = async () => location.origin;
       documentProcessingApiUrl = path => location.origin + path;
-      const program = { id: "p", name: "Методика (300 ч)", type: "ППП", hours: 300, qualification: "Методист", activityScope: "Образование" };
+      const program = { id: "p", name: "Методика (300 ч)", type: "ППП", groupIndex: "ИЛП3", hours: 300, qualification: "Методист", activityScope: "Образование" };
       state.data.collections.programs = [program];
       state.data.collections.students = [
         {id:"s1", uid:"101", program:program.name, name:"Иванов Пётр Львович"},
@@ -62,6 +62,27 @@ const source = fs.readFileSync(process.env.AIS_TEST_APP_SOURCE || path.join(root
       state.modal = {config:"programs", id:"p"};
       state.programCardTab = "trainingPlan";
       window.snapshot = () => JSON.stringify(state.data.collections);
+      window.previewLayoutFromCard = async type => {
+        const student = { id: "fixture", name: "Самылова Марина Викторовна", programId: program.id,
+          program: program.name, group: "ИЛП3-612", educationType: type };
+        program.type = type;
+        const template = getEducationDocumentTemplateForRecord(student);
+        const oldPrefix = type === "ППП" ? "Диплом" : type === "КПК" ? "Удостоверение" : "Сертификат";
+        const migratedName = normalizeOrderDocumentFileNameTemplate({ id: template.id, fileNameTemplate: oldPrefix + "_#ФИО#_#РегНомер#" });
+        if (migratedName !== template.fileNameTemplate) throw new Error("Старое имя не обновилось для " + type);
+        const preview = requestGeneratedDocumentPreview, show = showGeneratedDocumentPreview;
+        let name;
+        try {
+          requestGeneratedDocumentPreview = async request => ({ fileName: request.fileName, previewToken: "" });
+          showGeneratedDocumentPreview = async (_, options) => { name = options.fileName; return false; };
+          await downloadStudentDocumentFromTemplate({ ...template, previewBeforeGeneration: true, generationFormat: "pdf" },
+            student, null, "Ошибка теста", { skipEmail: true, fieldValues: {}, sourceValues: {} });
+          return name;
+        } finally {
+          requestGeneratedDocumentPreview = preview;
+          showGeneratedDocumentPreview = show;
+        }
+      };
       document.getElementById("app").innerHTML = renderProgramModal(program);
       bindEvents();
     })();` });
@@ -123,6 +144,7 @@ const source = fs.readFileSync(process.env.AIS_TEST_APP_SOURCE || path.join(root
       return requests.at(-1);
     };
     const student = await choose("s2");
+    assert.equal(student.fileName, "ДипломПП-ИЛП3-ТестоваМИ-макет.pdf");
     assert.equal(student.fieldValues.ФИО, "Тестова Мария Ивановна");
     assert.equal(student.sourceValues.РегНомер, "AB-202");
     assert.equal(student.sourceValues["Номер бланка"], "—");
@@ -153,6 +175,11 @@ const source = fs.readFileSync(process.env.AIS_TEST_APP_SOURCE || path.join(root
     assert.equal(await picker.locator("option").count(), 1);
     await modal.locator('[data-action="cancel-generated-document-preview"]').click();
     assert.match(empty.templatePath, /Удостоверение/);
+    for (const [type, prefix] of [["ППП","ДипломПП"], ["КПК","УдостПК"], ["ПРО","Сертификат"], ["ДОП","Сертификат"]]) {
+      const name = await page.evaluate(type => window.previewLayoutFromCard(type), type);
+      assert.deepEqual(errors, []);
+      assert.equal(name, prefix + "-ИЛП3-СамыловаМВ-макет.pdf");
+    }
     assert.deepEqual(errors, []);
     console.log("Program preview, draft order, hours, DOCX, empty plan, narrow screen, cleanup and no writes OK");
   } finally { await browser.close(); }
