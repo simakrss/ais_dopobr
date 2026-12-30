@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.734",
+    version: "1.7.735",
     releasedAt: "2026-12-30"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.735",
+      releasedAt: "2026-12-30",
+      changes: ["Файлы со знаком процента в имени можно повторно открыть на Яндекс Диске после переименования."]
+    },
     {
       version: "1.7.734",
       releasedAt: "2026-12-30",

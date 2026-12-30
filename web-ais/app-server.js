@@ -6697,12 +6697,17 @@ function getYandexDiskCredentials() {
   return { login, password };
 }
 
+// Caller paths are decoded file names. Encode each component once for both the URL and MOVE header.
+function encodeWebDavPath(value) {
+  return normalizeWebDavPath(value).split("/").map(encodeURIComponent).join("/");
+}
+
 function requestYandexWebDav(method, davPath, options = {}) {
   return new Promise((resolve, reject) => {
     throwIfDocumentGenerationCancelled();
     const { login, password } = getYandexDiskCredentials();
     const target = new URL("https://webdav.yandex.ru");
-    target.pathname = normalizeWebDavPath(davPath);
+    target.pathname = encodeWebDavPath(davPath);
     const body = options.body ? Buffer.from(options.body) : null;
     const acceptedStatuses = new Set(options.acceptedStatuses || [200, 201, 204, 207]);
     const request = https.request(target, {
@@ -14526,7 +14531,7 @@ function webDavRenameLinks(data, { source, oldName, name }) {
 }
 
 async function moveWebDavDocument(source, target) {
-  const destination = "https://webdav.yandex.ru" + target.split("/").map(encodeURIComponent).join("/");
+  const destination = "https://webdav.yandex.ru" + encodeWebDavPath(target);
   const response = await requestYandexWebDav("MOVE", source, {
     headers: { Destination: destination, Overwrite: "F" },
     acceptedStatuses: [201, 204, 404, 409, 412, 423]

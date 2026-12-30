@@ -5,6 +5,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
+const { EventEmitter } = require("node:events");
 
 const source = fs.readFileSync(path.resolve(__dirname, "..", "app-server.js"), "utf8");
 const start = source.indexOf("function prepareWebDavRename(");
@@ -14,7 +15,7 @@ assert.match(source, /req\.method === "POST" && requestUrl\.pathname === "\/api\
 const helpers = [
   "normalizeWebDavPath", "parseHttpResourceUrl", "isYandexWebDavHost", "extractYandexWebDavPath",
   "resolveConfiguredYandexWebDavPath", "normalizeStudentWebDavRelativePath",
-  "resolveStudentWebDavBrowserResource", "safeWebDavUploadFileName"
+  "resolveStudentWebDavBrowserResource", "safeWebDavUploadFileName", "encodeWebDavPath"
 ].map(name => {
   const match = source.match(new RegExp("^function " + name + "\\([\\s\\S]*?^}", "m"));
   assert.ok(match, name);
@@ -107,6 +108,37 @@ test("rename only a file in its own nested directory, encoding the destination o
   assert.equal(result.moves.length, 1);
   checkMove(result.moves[0], original, target);
   assert.equal(result.saves.length, 0);
+});
+
+test("reopen a renamed file with a literal percent sign and undo the move using the same URL", async () => {
+  const calls = [];
+  const context = vm.createContext({
+    URL, Buffer, documentGenerationContext: { getStore: () => undefined },
+    getYandexDiskCredentials: () => ({}), throwIfDocumentGenerationCancelled: () => {},
+    https: { request(url, options, receive) {
+      const request = new EventEmitter();
+      request.setTimeout = () => {};
+      request.end = () => {
+        calls.push({ address: url.href, destination: options.headers.Destination });
+        const reply = new EventEmitter();
+        reply.statusCode = options.method === "GET" ? 200 : 201;
+        reply.headers = {};
+        receive(reply);
+        reply.emit("end");
+      };
+      return request;
+    } }
+  });
+  script.runInContext(context);
+  vm.runInContext(source.match(/^function requestYandexWebDav\([\s\S]*?^}/m)[0], context);
+  const renamed = root + "/" + docs + "/План 50% + #2 & 3.pdf";
+  await context.moveWebDavDocument(original, renamed);
+  await context.requestYandexWebDav("GET", renamed);
+  await context.moveWebDavDocument(renamed, original);
+  assert.equal(calls[0].destination, calls[1].address);
+  assert.equal(calls[1].address, calls[2].address);
+  assert.equal(calls[2].destination, calls[0].address);
+  assert.equal(decodeURIComponent(new URL(calls[1].address).pathname), renamed);
 });
 
 test("reject path traversal, invalid names, extension changes, missing files and folders before MOVE", async () => {
