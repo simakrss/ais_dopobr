@@ -85,7 +85,11 @@ let documentRelayWorker = null;
 let documentRelayClientPromise = null;
 const programSiteProgress = require("./program-site-progress.js").createProgressStore();
 const programSiteCertificates = require("./program-site-certificates.js");
-const ROOT = path.resolve(process.env.AIS_APP_ROOT || SERVER_CODE_ROOT);
+// A workstation loads its bundled code even if the user's environment still
+// points at a shared installation that is disconnected after Windows logon.
+const ROOT = process.env.AIS_CLOUD_CLIENT === "1"
+  ? SERVER_CODE_ROOT
+  : path.resolve(process.env.AIS_APP_ROOT || SERVER_CODE_ROOT);
 const {
   sanitizeDemoSharedState,
   sanitizeDemoSharedStateMetadata,
@@ -37798,11 +37802,11 @@ async function hostedDocumentCapabilities() {
   return flags;
 }
 
-async function documentServiceHealth(includeOcr) {
+async function documentServiceHealth(includeOcr, checkDocuments = true) {
   const hosted = isHostedDocumentRelayClient();
   const [binary, localDocuments, relay, ocr] = await Promise.all([
     resolveLibreOfficeBinary(),
-    getLocalSystemDocumentsAvailability().catch(() => ({ available: false })),
+    checkDocuments ? getLocalSystemDocumentsAvailability().catch(() => ({ available: false })) : { available: false },
     hosted ? hostedDocumentCapabilities() : null,
     includeOcr && !hosted ? readOcrHealthPayload().catch(() => null) : null
   ]);
@@ -42483,7 +42487,9 @@ async function route(req, res) {
   }
   if (req.method === "GET" && req.url === "/api/health") {
     const includeRuntimeSecrets = requestHasConfiguredGatewaySecret(req);
-    const services = await documentServiceHealth(false);
+    // Workstation startup polls this endpoint. Never wait for the document
+    // share to reconnect before opening the local user interface.
+    const services = await documentServiceHealth(false, process.env.AIS_CLOUD_CLIENT !== "1");
     const runtimeSecrets = includeRuntimeSecrets
       ? {
           gateway: runtimeSecretFingerprint(process.env.AIS_GATEWAY_SHARED_SECRET),

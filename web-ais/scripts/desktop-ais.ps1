@@ -117,7 +117,9 @@ function Start-AisDesktopClient([string]$Root) {
   $env:AIS_NODE_PATH = $node
   $options = '"' + (Join-Path $Root 'scripts\start-lan-system.js') + '" --cloud-client'
   $worker = Start-Process -FilePath $node -WorkingDirectory $Root -WindowStyle Hidden -ArgumentList $options -PassThru
-  $deadline = [DateTime]::UtcNow.AddSeconds(90)
+  # The supervisor starts the application and gateway in sequence (180 + 60 s).
+  # Allow for its launch lock as well, but stop polling if the worker has exited.
+  $deadline = [DateTime]::UtcNow.AddSeconds(270)
   do {
     Start-Sleep -Seconds 1
     if (Get-AisDesktopHealth) { Start-Process -FilePath $url; return }

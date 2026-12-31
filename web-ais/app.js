@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.739",
+    version: "1.7.740",
     releasedAt: "2026-12-31"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.740",
+      releasedAt: "2026-12-31",
+      changes: ["После перезагрузки Windows ярлык дожидается запуска локальной АИС. Для открытия страницы входа не требуется доступ к диску Y."]
+    },
     {
       version: "1.7.739",
       releasedAt: "2026-12-31",

@@ -61,11 +61,36 @@ async function main() {
     // Real code-only installation fixture, without private defaults, seed or database.
     const codeRoot = path.join(temp, "code-only");
     for (const name of names) { const dest = path.join(codeRoot, name); fs.mkdirSync(path.dirname(dest), { recursive: true }); fs.copyFileSync(path.join(root, name), dest); }
-    const load = spawnSync(process.execPath, ["-e", "require('./app-server.js').ensureStorage().then(()=>console.log('code-only API loaded')).catch(e=>{console.error(e);process.exitCode=1})"], {
-      cwd: codeRoot, env: { ...process.env, AIS_CLOUD_CLIENT: "1", AIS_TRUST_GATEWAY: "1", AIS_APP_ROOT: codeRoot }, encoding: "utf8", timeout: 30000, windowsHide: true
+    // Keep an obsolete root local so even a regression never loads modules from a real network share.
+    const staleRoot = path.join(temp, "removed-installation");
+    const load = spawnSync(process.execPath, ["-e", String.raw`
+      const assert = require("node:assert/strict"), fs = require("node:fs/promises");
+      const stat = fs.stat;
+      let checkedY = false;
+      fs.stat = async (file, ...args) => {
+        if (/^Y:[\\/]/i.test(String(file))) { checkedY = true; throw Error("Drive Y is offline"); }
+        return stat(file, ...args);
+      };
+      (async () => {
+        const app = require("./app-server.js");
+        await app.ensureStorage();
+        let status, health;
+        await app.route({ method: "GET", url: "/api/health", headers: {} }, {
+          writeHead(code) { status = code; }, end(body) { health = JSON.parse(body); }
+        });
+        assert.equal(checkedY, false, "Workstation readiness must not probe drive Y");
+        assert.equal(status, 200);
+        assert.equal(health.ok, true);
+        assert.equal(health.localDocumentsAvailable, false);
+        console.log("code-only API loaded");
+      })().catch(error => { console.error(error); process.exitCode = 1; });
+    `], {
+      cwd: codeRoot, env: { ...process.env, AIS_CLOUD_CLIENT: "1", AIS_TRUST_GATEWAY: "1", AIS_APP_ROOT: staleRoot }, encoding: "utf8", timeout: 30000, windowsHide: true
     });
     assert.equal(load.status, 0, (load.error?.message || "") + load.stdout + load.stderr);
     assert.match(load.stdout, /code-only API loaded/);
+    assert.equal(fs.existsSync(staleRoot), false, "Must ignore the inherited application root");
+    assert.ok(fs.statSync(path.join(codeRoot, "storage", "photos")).isDirectory());
     assert.equal(fs.existsSync(path.join(codeRoot, "storage", "users.json")), false, "cloud client must not create local default accounts");
     if (process.platform === "win32") {
       const standaloneBat = path.join(temp, "Только BAT & папка"); fs.mkdirSync(standaloneBat);
