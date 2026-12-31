@@ -5,6 +5,8 @@ const { spawnSync } = require("node:child_process");
 if (process.platform !== "win32") { console.log("SKIP: Windows shared launcher tests"); process.exit(0); }
 const repo = path.resolve(__dirname, "../..");
 const bat = fs.readFileSync(path.join(repo, "ЗАПУСТИТЬ АИС.bat"), "utf8");
+assert.doesNotMatch(bat, /(?<!\r)\n/, "BAT must retain CRLF line endings");
+assert.doesNotMatch(bat, /['"]https:\/\/edu-plus\.ru\/lms\/['"]/, "Never launch the website");
 const sections = bat.split(/^# AIS_STANDALONE_POWERSHELL\r?$/m);
 assert.equal(sections.length, 2, "Expected one embedded PowerShell body");
 const testPin = crypto.createHash("sha256").update(Buffer.from([1, 2, 3, 4])).digest("hex").toUpperCase();
@@ -19,11 +21,14 @@ replaceOnce(pinMatch[0], "$publisherPin = '" + testPin + "'");
 replaceOnce("([Environment]::GetFolderPath('LocalApplicationData'))", "($env:AIS_TEST_LOCALAPPDATA)");
 replaceOnce("[void][Windows.Forms.MessageBox]::Show($_.Exception.Message, 'Запуск АИС', 'OK', 'Error')", "Write-Output ('Launcher blocked: ' + $_.Exception.Message)");
 assert.match(body, /'YesNo', 'Question', 'Button2'\) -eq 'Yes'/);
-replaceOnce("function Confirm-AisInstallation {", "function Unused-ConfirmationDialog {");
+replaceOnce("function Confirm-AisInstallation(", "function Unused-ConfirmationDialog(");
+replaceOnce("function Show-AisDialog(", "function Unused-AisDialog(");
+replaceOnce("Get-CimInstance Win32_Volume -Filter \"DriveLetter='$drive' AND DriveType=3\"", "$true");
 body = body.replaceAll("Add-Type -AssemblyName System.Windows.Forms", "# No dialogs in this test fixture.");
 replaceOnce("$config = \"$env:ProgramData", "$config = \"$env:AIS_TEST_LOCALAPPDATA");
-replaceOnce("$roots += @('D:\\AIS\\web-ais', \"$env:SystemDrive\\AIS\\web-ais\",", "$roots += @(");
-replaceOnce("Get-CimInstance Win32_Volume -Filter \"DriveLetter='$drive' AND DriveType=3\"", "$true");
+replaceOnce("$defaultAisRoot = 'D:\\AIS\\web-ais'", '$defaultAisRoot = "$env:AIS_TEST_LOCALAPPDATA\\D\\AIS\\web-ais"');
+replaceOnce('"$env:SystemDrive\\AIS\\web-ais"', '"$env:AIS_TEST_LOCALAPPDATA\\C\\AIS\\web-ais"');
+replaceOnce("$drive.IsReady", "($drive.IsReady -and $env:AIS_TEST_MODE -ne 'legacy-no-d')");
 replaceOnce("& $env:AIS_LAUNCHER_PS", "Invoke-TestController");
 replaceOnce("function Test-AisPort([int]$Port) {", "function Unused-TestAisPort([int]$Port) {");
 // UNC tests map only filesystem access to a local fixture. The launcher retains
@@ -33,17 +38,38 @@ const prefix = String.raw`
 $ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'
 $utf8=New-Object Text.UTF8Encoding($false)
 [Console]::OutputEncoding=$utf8
-function Confirm-AisInstallation {
-  Write-TestEvent @{kind='prompt'}
+function Confirm-AisInstallation([string]$ExistingRoot = '') {
+  Write-TestEvent @{kind=$(if ($ExistingRoot) { 'offer-d' } else { 'prompt' });path=$ExistingRoot}
   if ($env:AIS_TEST_MODE -eq 'started-during-prompt') { $script:started=$true }
-  return ($env:AIS_TEST_MODE -ne 'declined')
+  return ($env:AIS_TEST_MODE -notlike '*declined*')
 }
-function Get-Service { if ($env:AIS_TEST_MODE -like 'service-*') { return @{Name='AisDopobrWeb'} } }
-function Invoke-RestMethod { return @{appServerAvailable=($env:AIS_TEST_MODE -like '*-running' -or $script:started);ok=$false} }
-function Test-AisPort { return ($env:AIS_TEST_MODE -eq 'busy') }
+function Get-Service {
+  if ($env:AIS_TEST_MODE -like 'service-*' -or ($env:AIS_TEST_MODE -eq 'started-during-prompt' -and $script:started)) {
+    return @{Name='AisDopobrWeb'; Status=$(if ($env:AIS_TEST_MODE -eq 'service-running' -or $script:started) { 'Running' } else { 'Stopped' })}
+  }
+}
+function Show-AisDialog([string]$Message, [switch]$Notice) {
+  if (!$Notice) { throw 'Unexpected confirmation' }
+  Write-TestEvent @{kind='notice';message=$Message}
+}
+function Invoke-RestMethod {
+  param([switch]$UseBasicParsing,$Uri,$Method,$TimeoutSec,$MaximumRedirection)
+  if ($Uri -eq 'http://127.0.0.1:8081/api/local-update/status') {
+    Write-TestEvent @{kind='status';method=$Method;redirects=$MaximumRedirection}
+    if ($env:AIS_TEST_MODE -like 'client-offline-*') { throw 'Offline' }
+    return @{protocol=1;phase=$env:AIS_TEST_PHASE}
+  }
+  if ($Uri -ne 'http://127.0.0.1:8081/api/local-document-services/health' -or $MaximumRedirection -ne 0) { throw 'Unexpected health request' }
+  if ($env:AIS_TEST_MODE -eq 'client-impostor') { return @{appServerAvailable=$true} }
+  $health=@{appServerAvailable=($env:AIS_TEST_MODE -like '*-running' -or $script:started);ok=$false;ocrAvailable=$false;documentEditingAvailable=$false}
+  if (!$env:AIS_TEST_PHASE) { $health.standaloneUi=$true }
+  return $health
+}
+function Test-AisPort { return ($env:AIS_TEST_MODE -in @('busy','client-impostor')) }
 function Invoke-TestController {
   Write-TestEvent @{kind='controller';arguments=($args -join ' ')}
   $global:LASTEXITCODE=0
+  $script:started=($env:AIS_TEST_MODE -ne 'service-failed')
 }
 function Start-Process {
   param($FilePath,$WorkingDirectory,$WindowStyle,$ArgumentList,[switch]$PassThru)
@@ -101,12 +127,13 @@ function Invoke-WebRequest {
   throw 'Test network is unavailable'
 }
 `;
-const stub = "\ufeffparam([string]$SourceDirectory='')\n" +
-  "[IO.File]::WriteAllText($env:AIS_TEST_RESULT, (@{sourceDirectory=$SourceDirectory;script=$PSCommandPath;directory=$PSScriptRoot} | ConvertTo-Json -Compress), (New-Object Text.UTF8Encoding($false)))\nexit 0\n";
+const installerStub = "\ufeffparam([switch]$InstallOnD,[string]$SourceDirectory='')\n" +
+  "[IO.File]::WriteAllText($env:AIS_TEST_RESULT, (@{sourceDirectory=$SourceDirectory;onD=[bool]$InstallOnD;script=$PSCommandPath;directory=$PSScriptRoot} | ConvertTo-Json -Compress), (New-Object Text.UTF8Encoding($false)))\nexit 0\n";
 const temporaryParent = fs.realpathSync(os.tmpdir());
 const temp = fs.mkdtempSync(path.join(temporaryParent, "ais-shared-launcher-test-"));
 let cases = 0;
 function run(name, options = {}) {
+  const stub = options.oldInstaller ? installerStub.replace("[switch]$InstallOnD,", "") : installerStub;
   const fixture = path.join(temp, name);
   const sharedRoot = path.join(fixture, "Дистрибутив 'АИС' & документы");
   const localData = path.join(fixture, "Локальный профиль 'АИС' & папка");
@@ -122,18 +149,21 @@ function run(name, options = {}) {
   // An old valid cached installer must not become a fallback for a bad bundle.
   fs.writeFileSync(cachedInstaller, stub);
   fs.writeFileSync(tracePath, "");
-  const root = path.join(localData, "Моя АИС", "web-ais");
-  if (options.mode?.startsWith("client-") || options.mode === "service-stopped") {
+  const defaultBase = path.join(localData, "D", "AIS");
+  if (options.occupiedD) fs.mkdirSync(defaultBase, { recursive: true });
+  const root = path.join(options.base ? path.join(localData, options.base) : path.join(localData, "Моя АИС"), "web-ais");
+  if (options.mode?.startsWith("client-") || options.mode === "service-stopped" || options.mode === "service-failed" || options.base) {
     const configDir = path.join(localData, "AisDopobrWeb");
     fs.mkdirSync(configDir, { recursive: true });
     fs.writeFileSync(path.join(configDir, "service-config.json"), JSON.stringify({ serviceAppRoot: root }));
-    fs.writeFileSync(path.join(cache, "installation.json"), JSON.stringify({ protocol: 1, appRoot: root }));
+    if (!options.unregistered) fs.writeFileSync(path.join(cache, "installation.json"), JSON.stringify({ protocol: 1, appRoot: root }));
     for (const file of [".runtime/standalone-install.json", "scripts/control-ais-service.ps1", "scripts/start-lan-system.js",
-      "app-server.js", "local-server.js", "../node/node.exe"]) {
-      if (options.mode === "client-damaged" && file === "local-server.js") continue;
+      "app-server.js", "local-server.js", "../node/node.exe", "app.js", "index.html"]) {
+      if (options.missing === file || (options.main && file.endsWith("standalone-install.json"))) continue;
       fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
-      fs.writeFileSync(path.join(root, file), "");
+      fs.writeFileSync(path.join(root, file), options.empty === file ? "" : "{}");
     }
+    if (options.main) fs.mkdirSync(path.join(root, ".runtime"), { recursive: true });
   }
   if (!options.noBundle) {
     fs.mkdirSync(bundle, { recursive: true });
@@ -147,6 +177,7 @@ function run(name, options = {}) {
     AIS_TEST_LOCALAPPDATA: localData, AIS_TEST_SHARE_ROOT: sharedRoot, AIS_TEST_UNC_ROOT: unc,
     AIS_TEST_LAUNCHER_DIRECTORY: launcherRoot, AIS_TEST_RESULT: resultPath, AIS_TEST_TRACE: tracePath,
     AIS_TEST_MODE: options.mode || "valid", AIS_TEST_INSTALLER_HASH: crypto.createHash("sha256").update(stub).digest("hex"),
+    AIS_TEST_PHASE: options.phase || "",
   };
   for (const key of Object.keys(env)) if (key.toLowerCase() === "psmodulepath") delete env[key];
   const result = spawnSync("powershell.exe", ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", harness], {
@@ -158,20 +189,28 @@ function run(name, options = {}) {
   const trace = fs.readFileSync(tracePath, "utf8").split(/\r?\n/).filter(Boolean).map(line => JSON.parse(line));
   if (options.events) {
     assert.deepEqual(trace.map(event => event.kind), options.events, detail);
-    if (options.url) assert.equal(trace.at(-1).path, options.url);
-    if (options.mode === "client-stopped") assert.equal(trace[0].arguments, '"' + path.join(root, "scripts/start-lan-system.js") + '" --cloud-client');
+    const launches = trace.filter(event => event.kind === "start");
+    if (options.url) assert.equal(launches.at(-1).path, options.url);
+    if (options.worker) assert.equal(launches.at(-2).arguments, '"' + path.join(root, "scripts/start-lan-system.js") + '"' + (options.main ? "" : " --cloud-client"));
+    if (options.notice) {
+      assert.equal(trace.at(-2).method, "Get");
+      assert.equal(trace.at(-2).redirects, 0);
+      assert.match(trace.at(-1).message, options.notice);
+    }
     if (options.mode === "service-stopped") {
-      assert.match(trace[0].arguments, /-Action Start -ShowTray -OpenBrowser/);
-      assert.doesNotMatch(trace[0].arguments, /InstallIfMissing/);
+      assert.match(trace[0].arguments, /-Action Start -ShowTray/);
+      assert.doesNotMatch(trace[0].arguments, /InstallIfMissing|OpenBrowser/);
     }
     cases++;
     return;
   }
-  assert.equal(trace[0].kind, "prompt", detail);
+  assert.equal(trace[0].kind, options.onD ? "offer-d" : "prompt", detail);
+  if (options.onD) assert.equal(trace[0].path, root);
   assert.equal(trace.filter(event => event.kind === "network").length, options.noBundle ? 1 : 0, detail);
   assert.equal(fs.readdirSync(cache).some(file => /^download-.*\.ps1$/.test(file)), false, "Temporary launcher leaked: " + name);
   if (!options.blocked) {
     const execution = JSON.parse(fs.readFileSync(resultPath, "utf8"));
+    assert.equal(execution.onD, !!options.onD);
     assert.equal(execution.script.toLowerCase(), cachedInstaller.toLowerCase(), detail);
     assert.equal(execution.directory.toLowerCase(), cache.toLowerCase(), detail);
     assert.equal(execution.sourceDirectory, options.noBundle ? "" : path.join(launcherRoot, "_Ресурсы", "AIS"), detail);
@@ -188,13 +227,34 @@ function run(name, options = {}) {
 }
 try {
   const success = ["signature", "copy", "signature", "move", "signature"];
-  const local = "http://127.0.0.1:8081/", cloud = "https://edu-plus.ru/lms/";
+  const local = "http://127.0.0.1:8081/";
+  const legacy = { base: "AisDopobrLocal", unregistered: true };
   run("running", { mode: "service-running", events: ["start"], url: local });
-  run("stopped", { mode: "service-stopped", events: ["controller"] });
-  run("running-client", { mode: "client-running", events: ["start"], url: cloud });
-  run("stopped-client", { mode: "client-stopped", events: ["start", "start"], url: cloud });
-  run("damaged", { mode: "client-damaged", blocked: true, events: [] });
-  run("busy", { mode: "busy", blocked: true, events: [] });
+  run("stopped", { mode: "service-stopped", events: ["controller", "start"], url: local });
+  run("service-not-ready", { mode: "service-failed", blocked: true, events: ["controller"] });
+  run("running-client", { mode: "client-running", events: ["start"], url: local });
+  run("stopped-client", { mode: "client-stopped", events: ["start", "start"], url: local, worker: true });
+  run("running-on-d", { mode: "client-running", base: "D/AIS", unregistered: true, events: ["start"], url: local });
+  run("main", { mode: "client-stopped", base: "C/AIS", main: true, unregistered: true, events: ["start", "start"], url: local, worker: true });
+  run("damaged", { mode: "client-damaged", missing: "local-server.js", operations: success });
+  run("empty-ui", { mode: "client-damaged", empty: "index.html", operations: success });
+  run("damaged-live", { mode: "client-running", missing: "app.js", blocked: true, events: ["prompt"] });
+  run("busy", { mode: "busy", blocked: true, events: ["prompt"] });
+  run("unknown-running", { mode: "orphan-running", blocked: true, events: ["prompt"] });
+  run("impostor", { mode: "client-impostor", blocked: true, events: [] });
+  run("appdata-to-d", { ...legacy, onD: true, operations: success });
+  run("system-to-d", { base: "C/AIS", onD: true, operations: success });
+  run("appdata-declined", { ...legacy, mode: "legacy-declined", events: ["offer-d", "start", "start"], url: local, worker: true });
+  run("system-declined", { base: "C/AIS", mode: "legacy-declined-running", events: ["offer-d", "start"], url: local });
+  run("legacy-running", { ...legacy, mode: "legacy-running", blocked: true, events: ["offer-d"] });
+  run("legacy-no-d", { ...legacy, mode: "legacy-no-d", events: ["start", "start"], url: local, worker: true });
+  run("occupied-d", { ...legacy, occupiedD: true, mode: "legacy-running", events: ["start"], url: local });
+  run("clean-no-d", { mode: "legacy-no-d", operations: success });
+  const old = { mode: "client-old-running", events: ["start", "status", "notice"], url: local };
+  run("old-running", { ...old, phase: "waiting", notice: /закройте карточки/ });
+  run("old-updating", { ...old, phase: "downloading", notice: /уже выполняется/ });
+  run("old-offline", { ...old, mode: "client-offline-running", phase: "offline", notice: /недоступен/ });
+  run("old-stopped", { ...old, mode: "client-old-stopped", phase: "error", notice: /Не удалось обновить/, worker: true, events: ["start", ...old.events] });
   run("declined", { mode: "declined", noBundle: true, events: ["prompt"] });
   run("started-during-prompt", { mode: "started-during-prompt", events: ["prompt", "start"], url: local });
   run("valid-local", { operations: success });
@@ -211,6 +271,8 @@ try {
   run("tampered-copy", { mode: "tampered-copy", blocked: true, operations: ["signature", "copy", "signature"] });
   run("tampered-cache", { mode: "tampered-cache", blocked: true, operations: success });
   run("online-cache-reuse", { noBundle: true, operations: ["signature", "signature"] });
+  run("old-cached-installer", { noBundle: true, oldInstaller: true, blocked: true, operations: ["signature", "signature"] });
+  run("old-bundled-installer", { oldInstaller: true, blocked: true, operations: success });
   console.log(`shared launcher tests: OK (${cases} cases: local/UNC source, quoting, cache execution, bounded manifest shape, signature pin, rechecks, no bundle fallback, cleanup)`);
 } finally {
   if (path.dirname(temp) !== temporaryParent || !path.basename(temp).startsWith("ais-shared-launcher-test-")) throw Error("Unsafe test cleanup path");

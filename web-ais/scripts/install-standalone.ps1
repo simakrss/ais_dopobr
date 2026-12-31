@@ -1,5 +1,5 @@
 ﻿[CmdletBinding()]
-param([switch]$ValidateOnly, [switch]$Resume, [string]$SourceDirectory = '')
+param([switch]$ValidateOnly, [switch]$Resume, [string]$SourceDirectory = '', [switch]$InstallOnD)
 
 # This source is published ONLY after Authenticode signing. The BAT pins its publisher.
 Set-StrictMode -Version Latest
@@ -7,7 +7,7 @@ $ErrorActionPreference = "Stop"
 $utf8 = New-Object Text.UTF8Encoding($false)
 [Console]::OutputEncoding = $utf8
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-$cloudUrl = "https://edu-plus.ru/lms/"
+$localUrl = 'http://127.0.0.1:8081/'
 function Get-StandaloneInstallBase($Drives = [IO.DriveInfo]::GetDrives(), [string]$SystemDirectory = [Environment]::SystemDirectory) {
   # Runtime caches and logs must not live beside a BAT copied into a cloud folder.
   # Prefer a separate data disk; computers without D: use the Windows disk.
@@ -16,7 +16,7 @@ function Get-StandaloneInstallBase($Drives = [IO.DriveInfo]::GetDrives(), [strin
     $drive = $Drives | Where-Object { $_.Name -ieq $root -and $_.DriveType -eq [IO.DriveType]::Fixed -and $_.IsReady } | Select-Object -First 1
     if ($drive) { return [IO.Path]::Combine($root, 'AIS') }
   }
-  throw 'Не найден локальный диск для отдельной папки АИС. Общая АИС доступна на https://edu-plus.ru/lms/.'
+  throw 'Не найден локальный диск для отдельной папки АИС.'
 }
 # Resume from the exact directory registered before reboot, even if drive availability changes.
 $installBase = if ($Resume) { $PSScriptRoot } else { Get-StandaloneInstallBase }
@@ -42,7 +42,7 @@ if ($Resume) {
   if ($resumeState.protocol -ne 1 -or $resumeState.reason -ne 'reboot') { throw 'Некорректное состояние продолжения установки АИС.' }
   $resumeAppRoot = if ($resumeState.PSObject.Properties['appRoot']) { [string]$resumeState.appRoot } else { $appRoot }
 }
-if (-not [Environment]::Is64BitOperatingSystem) { throw 'Нужна 64-битная Windows. Общая АИС доступна на https://edu-plus.ru/lms/.' }
+if (-not [Environment]::Is64BitOperatingSystem) { throw 'Для установки АИС нужна 64-битная Windows.' }
 
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
@@ -50,7 +50,11 @@ Add-Type -AssemblyName System.Drawing
 $mutex = New-Object Threading.Mutex($false, 'Local\AisDopobrStandaloneLauncher')
 $ownsMutex = $false
 try { $ownsMutex = $mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $ownsMutex = $true }
-if (-not $ownsMutex) { Start-Process $cloudUrl; $mutex.Dispose(); exit 0 }
+if (-not $ownsMutex) {
+  $mutex.Dispose()
+  [void][Windows.Forms.MessageBox]::Show('Установка или запуск АИС уже выполняется. Проверьте окно подготовки и значок АИС рядом с часами.', 'АИС', 'OK', 'Information')
+  exit 0
+}
 
 $form = New-Object Windows.Forms.Form
 $form.Text = 'Подготовка и запуск АИС'
@@ -67,8 +71,8 @@ $log = New-Object Windows.Forms.TextBox
 $log.SetBounds(18, 104, 625, 224)
 $log.Multiline = $true; $log.ReadOnly = $true; $log.ScrollBars = 'Vertical'
 $open = New-Object Windows.Forms.Button
-$open.SetBounds(18, 342, 200, 32); $open.Text = 'Открыть общую АИС'
-$open.Add_Click({ Start-Process $cloudUrl })
+$open.SetBounds(18, 342, 200, 32); $open.Text = 'Открыть локальную АИС'; $open.Enabled = $false
+$open.Add_Click({ Open-LocalAis })
 $close = New-Object Windows.Forms.Button
 $close.SetBounds(523, 342, 120, 32); $close.Text = 'Закрыть'; $close.Enabled = $false
 $close.Add_Click({ $form.Close() })
@@ -173,6 +177,7 @@ function Initialize-InstallDirectory {
 function Select-InstallDirectory([string]$DefaultDirectory) {
   $dialog = New-Object Windows.Forms.Form
   $dialog.Text = 'Папка установки АИС'
+  $dialog.TopMost = $true
   $dialog.ClientSize = New-Object Drawing.Size(600, 190)
   $dialog.Font = New-Object Drawing.Font('Segoe UI', 10)
   $dialog.StartPosition = 'CenterScreen'
@@ -378,7 +383,24 @@ function Get-Node {
   return $node
 }
 function Get-LocalHealth {
-  try { return Invoke-RestMethod -Uri 'http://127.0.0.1:8081/api/local-document-services/health' -TimeoutSec 4 -UseBasicParsing } catch { return $null }
+  try {
+    $result = Invoke-RestMethod -Uri ($localUrl + 'api/local-document-services/health') -TimeoutSec 4 -MaximumRedirection 0 -UseBasicParsing
+    if ($result.appServerAvailable -is [bool] -and $result.ocrAvailable -is [bool] -and $result.documentEditingAvailable -is [bool]) { return $result }
+  } catch { }
+  return $null
+}
+function Open-LocalAis {
+  $status = Get-LocalHealth
+  if ($status -and $status.appServerAvailable) { Start-Process $localUrl; return }
+  $form.Show(); $form.Activate()
+  Step 'Локальная АИС ещё не отвечает на 127.0.0.1:8081. Проверьте ход подготовки.'
+}
+function Test-InstalledFiles([string]$Root) {
+  foreach ($file in @('app-server.js', 'local-server.js', 'scripts\start-lan-system.js', 'index.html', 'app.js')) {
+    $item = Join-Path $Root $file
+    if (-not (Test-Path -LiteralPath $item -PathType Leaf) -or [IO.FileInfo]::new($item).Length -eq 0) { return $false }
+  }
+  return $true
 }
 function Find-ExistingRoot([string]$ResumeRoot = '') {
   if ($ResumeRoot) {
@@ -393,7 +415,7 @@ function Find-ExistingRoot([string]$ResumeRoot = '') {
     $config = Get-Content -LiteralPath $configPath -Raw -Encoding UTF8 | ConvertFrom-Json
     foreach ($property in @('sourceAppRoot', 'serviceAppRoot')) {
       $candidate = if ($config.PSObject.Properties[$property]) { [string]$config.$property } else { '' }
-      if ($candidate -and (Test-Path -LiteralPath (Join-Path $candidate 'scripts\bootstrap-local-system.ps1'))) { return [string]$candidate }
+      if ($candidate -and (Test-InstalledFiles $candidate) -and (Test-Path -LiteralPath (Join-Path $candidate 'scripts\bootstrap-local-system.ps1'))) { return [string]$candidate }
     }
   }
   # Keep existing standalone installations usable; changing defaults must not create
@@ -413,7 +435,7 @@ function Find-ExistingRoot([string]$ResumeRoot = '') {
     } catch { } # A stale record must not prevent use of an existing standard installation.
   }
   foreach ($candidate in $candidates | Select-Object -Unique) {
-    if (Test-Path -LiteralPath (Join-Path $candidate '.runtime\standalone-install.json')) { return $candidate }
+    if ((Test-Path -LiteralPath (Join-Path $candidate '.runtime\standalone-install.json') -PathType Leaf) -and (Test-InstalledFiles $candidate)) { return $candidate }
   }
   return ''
 }
@@ -451,9 +473,9 @@ function Start-LocalWorker([string]$Node, [string]$Root) {
 function Add-ClientTray {
   $script:tray = New-Object Windows.Forms.NotifyIcon
   $script:tray.Icon = [Drawing.SystemIcons]::Application
-  $script:tray.Text = 'АИС · локальные документы'
+  $script:tray.Text = 'АИС · 127.0.0.1:8081'
   $menu = New-Object Windows.Forms.ContextMenuStrip
-  [void]$menu.Items.Add('Открыть АИС', $null, { Start-Process $cloudUrl })
+  [void]$menu.Items.Add('Открыть локальную АИС', $null, { Open-LocalAis })
   [void]$menu.Items.Add('Подготовка и состояние', $null, { $form.Show(); $form.Activate() })
   [void]$menu.Items.Add('Остановить локальную АИС', $null, {
     if ([Windows.Forms.MessageBox]::Show('Остановить локальные средства? Завершите работу с документами перед остановкой.', 'АИС', 'YesNo', 'Question') -ne 'Yes') { return }
@@ -464,7 +486,7 @@ function Add-ClientTray {
     else { Step 'Не удалось подтвердить остановку. Проверьте журнал.'; $form.Show() }
   })
   $script:tray.ContextMenuStrip = $menu
-  $script:tray.Add_DoubleClick({ Start-Process $cloudUrl })
+  $script:tray.Add_DoubleClick({ Open-LocalAis })
   $script:tray.Visible = $true
 }
 
@@ -474,20 +496,32 @@ try {
   Initialize-InstallationDiagnostics
   $form.Show(); Update-Ui
   Step ("Проверка компьютера. Журнал: $diagnosticPath")
+  $existing = Find-ExistingRoot $resumeAppRoot
+  $registeredService = Get-Service -Name 'AisDopobrWeb' -ErrorAction SilentlyContinue
   $health = Get-LocalHealth
-  if ($health -and $health.appServerAvailable -and $health.ocrAvailable -and $health.documentEditingAvailable) {
+  if ($InstallOnD) {
+    $legacy = @((Join-Path $env:SystemDrive 'AIS\web-ais'), (Join-Path $env:LOCALAPPDATA 'AisDopobrLocal\web-ais'))
+    if ($Resume -or $registeredService -or $legacy -notcontains $existing -or -not (Test-Path -LiteralPath (Join-Path $existing '.runtime\standalone-install.json') -PathType Leaf)) {
+      throw 'Состав установки изменился. Повторите запуск BAT для проверки рабочей папки АИС.'
+    }
+    if ($installBase -ine 'D:\AIS' -or (Test-Path -LiteralPath $appRoot) -or $health -or (Test-LocalPortBusy 8081) -or (Test-LocalPortBusy 19081)) {
+      throw 'Для установки в D:\AIS нужен свободный локальный диск D и остановленная предыдущая копия АИС. Существующие файлы сохранены.'
+    }
+    Set-InstallDirectory (Resolve-InstallDirectory 'D:\AIS')
+    $existing = ''
+  }
+  if ($existing -and $health -and $health.appServerAvailable -and $health.ocrAvailable -and $health.documentEditingAvailable) {
     Clear-InstallationResume
-    Start-Process $cloudUrl
+    Start-Process $localUrl
   } else {
-    $existing = Find-ExistingRoot $resumeAppRoot
-    $registeredService = Get-Service -Name 'AisDopobrWeb' -ErrorAction SilentlyContinue
     if ($registeredService -and -not $existing) { throw 'Найдена служба АИС, но папка её установки недоступна. Восстановите доступ к ней. Второй сервер не запущен.' }
-    if ($health -and $health.appServerAvailable -and -not $existing) { throw 'АИС уже работает, но её папка не определена. Второй сервер не запущен. Откройте общую АИС или запустите подготовку из имеющегося дистрибутива.' }
+    if ($health -and $health.appServerAvailable -and -not $existing) { throw 'Порт 8081 занят, но папка АИС не найдена. Завершите предыдущую копию АИС и повторите запуск BAT.' }
     if (-not ($health -and $health.appServerAvailable) -and -not $registeredService -and ((Test-LocalPortBusy 8081) -or (Test-LocalPortBusy 19081))) { throw 'Локальный адрес занят или АИС ещё запускается. Подождите и повторите BAT. Работающий процесс не остановлен.' }
-    if (-not $existing -and -not $Resume) {
+    if (-not $existing -and -not $Resume -and -not $InstallOnD) {
       $selectedDirectory = Select-InstallDirectory $installBase
       if (-not $selectedDirectory) { $cancelled = $true; throw [OperationCanceledException]::new('Установка отменена.') }
       Set-InstallDirectory $selectedDirectory
+      if (Test-Path -LiteralPath $appRoot) { throw "Папка $appRoot уже занята. Выберите другую папку. Существующие файлы сохранены." }
       Step ("Выбрана папка установки: $installBase")
     } elseif ($existing -and -not $registeredService -and -not $Resume) {
       Set-InstallDirectory (Split-Path -Parent $existing)
@@ -527,7 +561,7 @@ try {
       try { Register-InstallationResume $PSCommandPath } catch {
         throw ("Не удалось включить автоматическое продолжение: $($_.Exception.Message) После перезагрузки запустите BAT вручную.")
       }
-      throw 'Сохраните работу и перезагрузите компьютер. После входа в эту учётную запись Windows установка продолжится автоматически. Общая АИС уже доступна по кнопке ниже.'
+      throw 'Сохраните работу и перезагрузите компьютер. После входа в эту учётную запись Windows установка продолжится автоматически.'
     }
     if ($code -ne 0) { throw ("Локальные компоненты не готовы. $script:lastProcessLine Подробности — в журнале установки.") }
     Import-DockerPath
@@ -543,12 +577,19 @@ try {
       $code = Run-Process $node @((Join-Path $appRoot 'scripts\start-lan-system.js'), '--refresh-document-services') $appRoot
       if ($code -ne 0) { throw 'Локальные средства обработки документов пока не готовы. Подробности приведены выше.' }
     } else { Start-LocalWorker $node $appRoot; Add-ClientTray }
-    Step 'Первый запуск: скачивание редактора, PDF-компонентов и моделей распознавания. Можно уже открыть общую АИС.'
+    Step 'Запуск локальной АИС. Подготовка редактора и распознавания документов может занять несколько минут.'
     $deadline = (Get-Date).AddMinutes(35)
     $ready = $false
     while ((Get-Date) -lt $deadline) {
       $health = Get-LocalHealth
-      if ($health -and $health.appServerAvailable -and $health.ocrAvailable -and $health.documentEditingAvailable) { $ready = $true; break }
+      if ($health -and $health.appServerAvailable) {
+        if (-not $open.Enabled) {
+          $open.Enabled = $true
+          Step ("Локальная АИС доступна на " + $localUrl)
+          Start-Process $localUrl
+        }
+        if ($health.ocrAvailable -and $health.documentEditingAvailable) { $ready = $true; break }
+      }
       if ($script:worker -and $script:worker.HasExited) { throw 'Локальный процесс завершился. Проверьте .runtime/standalone-error.log и повторите запуск.' }
       $outputPath = Join-Path $appRoot '.runtime\standalone-start.log'
       if (Test-Path -LiteralPath $outputPath) {
@@ -559,8 +600,7 @@ try {
       Start-Sleep -Milliseconds 500
     }
     if (-not $ready) { throw 'Подготовка не завершена за 35 минут. Проверьте интернет и журнал в папке .runtime. Уже запущенные компоненты не удалены; повторный запуск продолжит подготовку.' }
-    Step 'АИС готова. Документы обрабатываются локально; база остаётся на сайте.'
-    Start-Process $cloudUrl
+    Step 'Локальная АИС готова. Для доступа к общей базе требуется интернет.'
   }
 } catch {
   if (-not $cancelled) {

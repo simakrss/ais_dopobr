@@ -8,7 +8,7 @@ const marker = "# AIS_STANDALONE_POWERSHELL", sections = source.split(/^# AIS_ST
 assert.equal(sections.length, 2, "Expected one embedded PowerShell body");
 const [header, original] = sections;
 assert.ok(header.includes('AIS_LAUNCHER_PS'));
-const refusal = "if (!(Confirm-AisInstallation)) { exit 0 }";
+const refusal = "} elseif (!(Confirm-AisInstallation)) { exit 0 }";
 assert.equal(original.split(refusal).length, 2, "Missing first-run confirmation gate");
 let body = original.slice(0, original.indexOf(refusal) + refusal.length);
 function replaceOnce(from, to) {
@@ -17,10 +17,11 @@ function replaceOnce(from, to) {
 }
 replaceOnce("([Environment]::GetFolderPath('LocalApplicationData'))", "($env:AIS_TEST_PROFILE)");
 replaceOnce("$config = \"$env:ProgramData", "$config = \"$env:AIS_TEST_PROFILE");
-replaceOnce("$roots += @('D:\\AIS\\web-ais', \"$env:SystemDrive\\AIS\\web-ais\",", "$roots += @(");
+replaceOnce("$defaultAisRoot = 'D:\\AIS\\web-ais'", '$defaultAisRoot = "$env:AIS_TEST_PROFILE\\D\\AIS\\web-ais"');
+replaceOnce('"$env:SystemDrive\\AIS\\web-ais"', '"$env:AIS_TEST_PROFILE\\C\\AIS\\web-ais"');
 replaceOnce("& $env:AIS_LAUNCHER_PS", "Stop-TestController");
 replaceOnce("function Test-AisPort([int]$Port) {", "function Unused-TestAisPort([int]$Port) {");
-replaceOnce("function Confirm-AisInstallation {", "function Unused-ConfirmationDialog {");
+replaceOnce("function Confirm-AisInstallation(", "function Unused-ConfirmationDialog(");
 assert.doesNotMatch(body, /Invoke-WebRequest|& \$installer|CreateDirectory\(/, "Unexpected installation code before confirmation");
 
 const mocks = String.raw`
@@ -78,7 +79,7 @@ try {
   assert.ok(fs.existsSync(done), "Detached PowerShell never completed first-run confirmation");
   const execution = JSON.parse(fs.readFileSync(done, "utf8"));
   assert.equal(execution.launcher, launcher);
-  assert.deepEqual(execution.events, ["service", "health", "port-8081", "port-19081", "prompt", "declined"]);
+  assert.deepEqual(execution.events, ["service", "prompt", "declined"]);
   assert.deepEqual(fs.readdirSync(profile), [], "Declining must leave the empty profile untouched");
   console.log("PASS: BAT detaches, runs a long Unicode script and reaches first-run confirmation without installing on refusal");
 } finally {

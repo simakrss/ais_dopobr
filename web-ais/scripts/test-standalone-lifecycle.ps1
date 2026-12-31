@@ -12,7 +12,8 @@ $fixture = Join-Path ([IO.Path]::GetTempPath()) ('ais-install-lifecycle-' + [Gui
 [void][IO.Directory]::CreateDirectory($fixture)
 $installBase = Join-Path $fixture "Новая АИС & папка"
 $utf8 = New-Object Text.UTF8Encoding($false)
-$cloudUrl = 'https://example.invalid/'
+$localUrl = 'http://127.0.0.1:8081/'
+if ($source -match '\$cloudUrl' -or $source -notmatch 'Start-Process \$localUrl' -or $source -notmatch 'if \(\$existing -and \$health -and \$health.appServerAvailable') { throw 'Standalone launch must require an installation and open the local address' }
 foreach ($name in @('Assert-LocalPath','Update-Ui','Step','Set-InstallDirectory','Resolve-InstallDirectory','Select-InstallDirectory','Initialize-InstallationDiagnostics','Initialize-InstallDirectory')) {
   $definition = $ast.Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name}, $false)
   if (-not $definition) { throw ('Missing function: ' + $name) }
@@ -35,6 +36,7 @@ $timer.Add_Tick({
   }
 })
 try {
+  if ($open.Enabled) { throw 'Local browser button enabled before app readiness' }
   Initialize-InstallationDiagnostics
   Step 'Starting before installation directory exists'
   if (-not (Test-Path -LiteralPath $diagnosticPath) -or (Test-Path -LiteralPath $installBase)) { throw 'Early diagnostics depend on installation directory' }

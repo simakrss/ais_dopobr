@@ -22,7 +22,7 @@ try {
   throw 'Nonlocal install directory was accepted'
 } catch { if ($_.Exception.Message -notmatch 'Не найден локальный диск') { throw } }
 Write-Output 'PASS: standalone installation uses D:\AIS or the fixed Windows drive; network, removable and unavailable drives rejected.'
-foreach ($name in @('Assert-LocalPath','Resolve-InstallDirectory','Set-InstallDirectory','Find-ExistingRoot','Remember-StandaloneInstallation')) {
+foreach ($name in @('Assert-LocalPath','Resolve-InstallDirectory','Set-InstallDirectory','Test-InstalledFiles','Find-ExistingRoot','Remember-StandaloneInstallation')) {
   $definition = $ast.Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name},$false)
   Invoke-Expression $definition.Extent.Text
 }
@@ -56,6 +56,10 @@ try {
     Microsoft.PowerShell.Management\Test-Path @arguments
   }
   $appRoot=Join-Path $fixture 'fresh-default\web-ais'
+  if ((Find-ExistingRoot) -ceq $expectedRoot) { throw 'A marker without the application must not bypass confirmation' }
+  foreach ($file in @('app-server.js', 'local-server.js', 'scripts\start-lan-system.js', 'index.html', 'app.js')) {
+    [IO.File]::WriteAllText((Join-Path $expectedRoot $file), 'fixture')
+  }
   if ((Find-ExistingRoot) -cne $expectedRoot) { throw 'Custom installation was not reused' }
   $resumeRoot=Join-Path $fixture 'resume-other-drive\web-ais'
   [void][IO.Directory]::CreateDirectory((Join-Path $resumeRoot 'scripts'))
