@@ -14,10 +14,12 @@ getAllDirectExpenses:()=>[],sumBy:()=>9500,calculateDashboardStudentProfitSummar
 calculateDashboardStudentReceivable:()=>0,countBy:()=>({'На зачисление':1,'Учится':2,'Отчислен':801,'Без выдачи документа':12345}),
 getOrderedDashboardStudentStatuses:()=>['На зачисление','Учится','Отчислен','Без выдачи документа'],calculateDaysUntilDate:()=>3,
 renderAttestationDashboardTile:()=>'',renderDeferredStartDashboardTile:()=>'',renderEnrollmentReviewDashboardTile:()=>'',renderGeneralExpenseAccountingDashboardTile:()=>'',
+getContractDeadlineRows:()=>[{record:{id:'contract',name:'Тестовая Марина Александровна'},endDate:'2027-01-07',days:7}],
 getIssuedDocumentRows:()=>[],isIssuedDocumentFrdoExportEligible:()=>false,getIssuedDocumentDeadlineDays:()=>30,todayIso:()=>'',getMoscowCalendarDateKey:()=>'',
 renderFinanceChart:()=>'',money:v=>v+' ₽',percent:v=>v+'%',escapeHtml,escapeAttr:escapeHtml,valueForDisplay:(_k,v)=>String(v),
 getSelected:()=>['one'],getRowsByIds:()=>[{id:'one'}],renderRegistryGroupControls:()=>''});
-vm.runInContext(['renderDashboard','miniTable','renderBulkToolbar','renderTableOptions','getTablePageSize','getTablePagination','renderTablePagination'].map(extract).join('\n'),c);
+vm.runInContext(['renderDashboard','renderContractDeadlineDashboardTile','contractDeadlineLabel','pluralizeRu','formatContractDate',
+'miniTable','renderBulkToolbar','renderTableOptions','getTablePageSize','getTablePagination','renderTablePagination'].map(extract).join('\n'),c);
 const topbar=title=>`<header class="topbar"><button class="sidebar-toggle">☰</button><div><h1>${title}</h1></div><div class="top-actions"><span class="source-pill shared-state-pill"><span class="shared-state-dot"></span><span class="shared-state-label">Общая MySQL-база подключена</span></span><button class="icon-button">А</button></div></header>`;
 const table=`<div class="table-wrap"><table class="data-table" style="min-width:780px"><thead><tr>${['Выбор','Контрагент','Раздел','Дата','Вид работ','Номер','Сумма','Оплачено','Закрыто'].map(t=>'<th>'+t+'</th>').join('')}</tr></thead><tbody><tr>${['□','Тестовый контрагент','Организации','25.11.2026','Интернет-сервисы','БК 42','9500 ₽','25.11.2026','Нет'].map(t=>'<td>'+t+'</td>').join('')}</tr></tbody></table></div>`;
 const expenseMarkup='<section class="panel collection-register">'+c.renderBulkToolbar(config,[{id:'one'}],'generalExpenses')+table+c.renderTablePagination('generalExpenses',145,c.getTablePagination('generalExpenses',145))+'</section>';
@@ -29,6 +31,17 @@ await page.addStyleTag({path:path.join(root,'styles.css')});if(enlarged)await pa
 const result=await page.evaluate(({screen,width})=>{
 const errors=[];const check=(e,label)=>{const r=e.getBoundingClientRect();if(r.width&&e.scrollWidth>e.clientWidth+1)errors.push(label+' overflow '+e.scrollWidth+'/'+e.clientWidth);};
 if(document.documentElement.scrollWidth>innerWidth+1)errors.push('Page overflow');
+if(screen==='dashboard'){
+  const tile=document.querySelector('[data-action="open-contract-deadlines"]');
+  if(!tile?.offsetWidth||!tile.textContent.includes('Через 7 дней · 07.01.2027'))errors.push('Missing employee contract deadline');
+  else {
+    check(tile,'Contract tile');
+    const box=tile.getBoundingClientRect();
+    if(box.left<0||box.right>innerWidth+1||tile.scrollHeight>tile.clientHeight+1)errors.push('Contract tile clipped');
+    if(width>650&&(Math.abs(box.width-200)>1||Math.abs(box.height-100)>1))errors.push('Unexpected desktop contract tile size');
+    for(const child of tile.children)check(child,'Contract tile content');
+  }
+}
 for(const el of document.querySelectorAll('.bulk-toolbar,.table-pagination,.table-pagination-navigation,.dashboard-status-list,.bar-row'))check(el,el.className);
 for(const row of document.querySelectorAll('.bar-row'))for(const el of row.children){const a=el.getBoundingClientRect(),b=row.getBoundingClientRect();if(a.right>b.right+1||a.left<b.left-1)errors.push('Status child outside');}
 if(width<=720){for(const el of document.querySelectorAll('.mobile-card-table,.mobile-card-table td'))check(el,el.className||'Deadline field');

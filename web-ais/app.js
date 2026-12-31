@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.736",
-    releasedAt: "2026-12-30"
+    version: "1.7.737",
+    releasedAt: "2026-12-31"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.737",
+      releasedAt: "2026-12-31",
+      changes: ["На рабочем столе за семь дней до окончания договора с сотрудником появляется напоминание. Нажмите на плитку, чтобы увидеть сроки и открыть договор."]
+    },
     {
       version: "1.7.736",
       releasedAt: "2026-12-30",
@@ -21403,6 +21408,92 @@ MAX - https://bizvmax.ru/zifra_plus
     document.body.appendChild(dialog); dialog.showModal();
   }
 
+  function getContractDeadlineRows(todayKey = getMoscowCalendarDateKey()) {
+    if (!canAccessView("contracts")) return [];
+    const today = parseTableSortDate(normalizeContractCalendarDateKey(todayKey));
+    if (today === null) return [];
+    const rows = [];
+    for (const record of getRowsForConfig(configs.contracts)) {
+      if (normalizeContractSection(record.section, record.status) !== CONTRACT_SECTIONS[0]) continue;
+      const endDate = normalizeContractCalendarDateKey(record.endDate);
+      if (!endDate) continue;
+      const days = (parseTableSortDate(endDate) - today) / 86400000;
+      if (days >= 0 && days <= 7) rows.push({ record, endDate, days });
+    }
+    return rows.sort((a, b) => a.days - b.days
+      || String(a.record.name || "").localeCompare(String(b.record.name || ""), "ru"));
+  }
+
+  function contractDeadlineLabel(days) {
+    if (days === 0) return "Сегодня";
+    if (days === 1) return "Завтра";
+    return `Через ${days} ${pluralizeRu(days, "день", "дня", "дней")}`;
+  }
+
+  function renderContractDeadlineDashboardTile() {
+    const rows = getContractDeadlineRows();
+    if (!rows.length) return "";
+    const { endDate, days } = rows[0];
+    return `<button type="button" class="panel dashboard-attestation-tile contract-deadline-tile${days === 0 ? " is-today" : ""}"
+      data-action="open-contract-deadlines" aria-haspopup="dialog" title="Открыть договоры сотрудников, срок которых истекает сегодня или в ближайшие 7 дней">
+      <span class="eyebrow">Договоры сотрудников</span>
+      <strong>${rows.length}</strong>
+      <small>${pluralizeRu(rows.length, "Истекает", "Истекают", "Истекают")} в течение недели</small>
+      <small class="contract-deadline-date">${contractDeadlineLabel(days)} · ${formatContractDate(endDate)}</small>
+    </button>`;
+  }
+
+  function renderContractDeadlineList() {
+    const rows = getContractDeadlineRows();
+    if (!rows.length) return '<p class="empty-state">Нет договоров, срок которых истекает в ближайшую неделю.</p>';
+    return rows.map(({ record, endDate, days }) => {
+      const number = String(record.contractNo || "").trim().replace(/^№\s*/u, "");
+      const details = [number && `№ ${number}`, record.type].filter(Boolean).join(" · ");
+      return `<button class="contract-deadline-row${days === 0 ? " is-today" : ""}" type="button"
+        data-contract-deadline-id="${escapeAttr(record.id)}" title="Открыть вкладку «Договор»">
+        <span><strong>${escapeHtml(record.name || "Без ФИО")}</strong>${details ? `<small>${escapeHtml(details)}</small>` : ""}</span>
+        <span class="contract-deadline-date"><strong>${contractDeadlineLabel(days)}</strong>
+          <time datetime="${endDate}">${formatContractDate(endDate)}</time></span>
+        <span aria-hidden="true">›</span>
+      </button>`;
+    }).join("");
+  }
+
+  function openContractDeadlineDialog() {
+    if (!canAccessView("contracts") || document.querySelector("[data-contract-deadlines]")) return;
+    if (state.modal || isSettingsDraftSessionActive()) {
+      alert("Сначала сохраните и закройте открытую карточку или настройки.");
+      return;
+    }
+    const dialog = document.createElement("dialog");
+    dialog.className = "modal contract-deadlines-dialog";
+    dialog.dataset.contractDeadlines = "";
+    dialog.setAttribute("aria-labelledby", "contractDeadlinesTitle");
+    dialog.innerHTML = `<header class="modal-head">
+      <div><span class="eyebrow">Сотрудники</span>
+        <h2 id="contractDeadlinesTitle">Договоры, истекающие в ближайшие 7 дней</h2></div>
+      <button type="button" class="icon-button" data-close autofocus aria-label="Закрыть"><span class="ais-cross">×</span></button>
+    </header>
+    <div class="contract-deadline-list">${renderContractDeadlineList()}</div>`;
+    dialog.addEventListener("close", () => dialog.remove(), { once: true });
+    dialog.querySelector("[data-close]").onclick = () => dialog.close();
+    dialog.querySelector(".contract-deadline-list").addEventListener("click", async event => {
+      const button = event.target.closest("[data-contract-deadline-id]");
+      if (!button || !dialog.open || state.modal) return;
+      const id = button.dataset.contractDeadlineId;
+      if (!getContractDeadlineRows().some(row => String(row.record.id) === id)) {
+        event.currentTarget.innerHTML = renderContractDeadlineList();
+        return;
+      }
+      dialog.close();
+      resetCardWindowState();
+      state.contractCardTab = "contract";
+      await openContractCardById(id);
+    });
+    document.body.appendChild(dialog);
+    dialog.showModal();
+  }
+
   function renderDashboard() {
     const students = state.data.collections.students;
     const direct = sumBy(getAllDirectExpenses(), "amount");
@@ -21428,6 +21519,7 @@ MAX - https://bizvmax.ru/zifra_plus
     const deferredStartDashboardTile = renderDeferredStartDashboardTile();
     const enrollmentReviewDashboardTile = renderEnrollmentReviewDashboardTile();
     const accountingDashboardTile = renderGeneralExpenseAccountingDashboardTile();
+    const contractDeadlineTile = renderContractDeadlineDashboardTile();
     const pendingIssuedDocuments = getIssuedDocumentRows()
       .filter(isIssuedDocumentFrdoExportEligible);
     const pendingIssuedDocumentDays = pendingIssuedDocuments
@@ -21461,7 +21553,7 @@ MAX - https://bizvmax.ru/zifra_plus
           : `Осталось дней: ${nearestFrdoDays}`));
 
     return `
-      <div class="dashboard-document-tasks ${pendingIssuedDocuments.length ? "" : "without-frdo"} ${attestationDashboardTile ? "" : "without-attestation"}${deferredStartDashboardTile ? " with-deferred-start" : ""}${enrollmentReviewDashboardTile || accountingDashboardTile ? " with-enrollment-review" : ""}" data-dashboard-calendar-date="${todayIso()}" data-frdo-calendar-date="${getMoscowCalendarDateKey()}" ${pendingIssuedDocuments.length || attestationDashboardTile || deferredStartDashboardTile || enrollmentReviewDashboardTile || accountingDashboardTile ? "" : "hidden"}>
+      <div class="dashboard-document-tasks ${pendingIssuedDocuments.length ? "" : "without-frdo"} ${attestationDashboardTile ? "" : "without-attestation"}${deferredStartDashboardTile ? " with-deferred-start" : ""}${enrollmentReviewDashboardTile || accountingDashboardTile || contractDeadlineTile ? " with-enrollment-review" : ""}" data-dashboard-calendar-date="${todayIso()}" data-frdo-calendar-date="${getMoscowCalendarDateKey()}" ${pendingIssuedDocuments.length || attestationDashboardTile || deferredStartDashboardTile || enrollmentReviewDashboardTile || accountingDashboardTile || contractDeadlineTile ? "" : "hidden"}>
       ${pendingIssuedDocuments.length ? `
       <button
         class="panel dashboard-frdo-widget ${frdoWidgetTone}"
@@ -21492,6 +21584,7 @@ MAX - https://bizvmax.ru/zifra_plus
       ${deferredStartDashboardTile}
       ${enrollmentReviewDashboardTile}
       ${accountingDashboardTile}
+      ${contractDeadlineTile}
       </div>
       <section class="panel">
         <div class="panel-head">
@@ -49269,7 +49362,7 @@ MAX - https://bizvmax.ru/zifra_plus
 
   function handleGlobalEscapeKey(event) {
     if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
-    if (document.querySelector("dialog[data-webdav-rename][open], dialog[data-webdav-delete][open]")) return;
+    if (document.querySelector("dialog[data-webdav-rename][open], dialog[data-webdav-delete][open], dialog[data-contract-deadlines][open]")) return;
     if (!closeTopmostWindowByEscape()) return;
     event.preventDefault();
     event.stopPropagation();
@@ -49556,6 +49649,7 @@ MAX - https://bizvmax.ru/zifra_plus
     bindPkReporting();
     document.querySelector("[data-action='open-enrollment-review']")?.addEventListener("click", openEnrollmentReviewDialog);
     document.querySelector("[data-action='open-general-expense-accounting']")?.addEventListener("click", openGeneralExpenseAccountingDialog);
+    document.querySelector("[data-action='open-contract-deadlines']")?.addEventListener("click", openContractDeadlineDialog);
     document.querySelector("[data-action='open-attestation-tasks']")?.addEventListener("click", openAttestationTasksDialog);
     document.querySelector("[data-action='open-deferred-start-students']")?.addEventListener("click", openDeferredStartStudents);
     bindDocumentWorkflowEvents();

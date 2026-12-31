@@ -48,7 +48,7 @@ var escapeAttr=escapeHtml;
 let now = new Date(2026, 8, 22, 23, 59).getTime();
 class ClockDate extends Date { constructor(...args) { super(...(args.length ? args : [now])); } }
 let overlay = false;
-const tileRow = { dataset: { dashboardCalendarDate: "2026-09-22" } };
+const tileRow = { dataset: { dashboardCalendarDate: "2026-09-22", frdoCalendarDate: "2026-09-22" } };
 const document = { visibilityState: "visible", querySelector: (selector) => selector === ".modal-backdrop" ? (overlay ? {} : null) : tileRow };
 const c = vm.createContext({ Date: ClockDate, document });
 vm.runInContext(setup + functions, c);
@@ -102,6 +102,7 @@ c.openDeferredStartStudents();
 assert.equal(JSON.stringify(c.state), beforeDenied);
 c.denied = false;
 c.state.view = "dashboard";
+c.getMoscowCalendarDateKey = () => "2026-09-22";
 let renderCount = c.rendered;
 c.refreshDashboardCalendarDay();
 assert.equal(c.rendered, renderCount, "No gratuitous render during the same day");
@@ -130,6 +131,7 @@ if (process.argv.includes("--serve")) {
   const browserScript = setup + functions + `
     calculateDaysUntilDate=value=>{const date=parseTableSortDate(value);return date===null?'':Math.round((date-Date.UTC(2026,8,22))/86400000);};
     function renderTasks(){
+      const contractDeadlineTile="", enrollmentReviewDashboardTile="", accountingDashboardTile="", getMoscowCalendarDateKey=todayIso;
       const deferredStartDashboardTile=renderDeferredStartDashboardTile();
       const attestationDashboardTile='<button class="panel dashboard-attestation-tile"><span class="eyebrow">Ведомости и протоколы</span><strong>4</strong><small>Ведомости КПК / ППП: 2<br>Протоколы ППП: 2</small></button>';
       const pendingIssuedDocuments=Array(6).fill({}),frdoWidgetTone='',frdoDeadlineDays=30,overdueIssuedDocumentsCount=0,frdoDeadlineLabel='До ближайшего срока: 28 дн.',frdoDaysIndicatorLabel='Осталось дней: 28';

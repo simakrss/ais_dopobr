@@ -90,7 +90,7 @@ async function main() {
   assert.match(completed.renderAttestationDashboardTile(), /<strong>1<\/strong>/, "A newly pending document restores the tile");
   const tileStart=source.indexOf('      <div class="dashboard-document-tasks '),tileEnd=source.indexOf('      <section class="panel">',tileStart);
   assert.ok(tileStart>0&&tileEnd>tileStart);
-  const renderTileRow=new Function('attestationDashboardTile','pendingIssuedDocuments','deferredStartDashboardTile = ""',`
+  const renderTileRow=new Function('attestationDashboardTile','pendingIssuedDocuments','deferredStartDashboardTile = ""','contractDeadlineTile = ""',`
     const enrollmentReviewDashboardTile="",accountingDashboardTile="",getMoscowCalendarDateKey=()=>"2026-09-22";
     const frdoWidgetTone='',frdoDeadlineDays=30,overdueIssuedDocumentsCount=0,frdoDeadlineLabel='',frdoDaysIndicatorLabel='',escapeHtml=value=>value,todayIso=()=>"2026-09-22";
     return \`${source.slice(tileStart,tileEnd)}\`;
@@ -98,6 +98,9 @@ async function main() {
   const noTiles=renderTileRow('',[]);
   assert.match(noTiles,/without-frdo without-attestation"[^>]* hidden>/);
   assert.doesNotMatch(noTiles,/<button/);
+  const contractsOnly=renderTileRow('',[], '', '<button>Договоры сотрудников</button>');
+  assert.match(contractsOnly,/Договоры сотрудников/);
+  assert.doesNotMatch(contractsOnly,/hidden/);
   assert.match(renderTileRow('',[{}]),/without-attestation"[^>]* >/);
   assert.match(renderTileRow('',[{}]),/dashboard-frdo-widget/);
   assert.doesNotMatch(renderTileRow('',[{}]),/open-attestation-tasks/);

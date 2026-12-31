@@ -43,6 +43,8 @@ const context = vm.createContext({
   renderAttestationDashboardTile: () => "", renderDeferredStartDashboardTile: () => "",
   renderEnrollmentReviewDashboardTile: () => "",
   renderGeneralExpenseAccountingDashboardTile: () => "",
+  renderContractDeadlineDashboardTile: () => "",
+  isIssuedDocumentFrdoExportEligible: () => false, getMoscowCalendarDateKey: () => "2026-10-06",
   getIssuedDocumentRows: () => [], getIssuedDocumentDeadlineDays: () => 30,
   todayIso: () => "2026-10-06", miniTable: () => "", calculateDaysUntilDate: () => 0,
   escapeHtml: String, escapeAttr: String, money: (value) => `${value} ₽`, percent: (value) => `${value}%`,
