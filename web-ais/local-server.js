@@ -666,6 +666,24 @@ const server = http.createServer((req, res) => {
   proxyToAppServer(req, res, accessContext);
 });
 
+// A standalone installation starts this gateway after setup, after a reboot,
+// and when the updater restarts the servers of an existing workstation.
+function ensureWorkstationShortcut() {
+  if (process.platform !== "win32" || process.env.AIS_CLOUD_CLIENT !== "1" || process.env.AIS_SERVICE_MODE === "1"
+    || host !== "127.0.0.1" || port !== 8081) return;
+  const path = require("node:path");
+  if (!require("node:fs").existsSync(path.join(__dirname, ".runtime", "standalone-install.json"))) return;
+  const shell = path.join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+  const script = path.join(__dirname, "scripts", "desktop-ais.ps1");
+  require("node:child_process").execFile(shell, [
+    "-NoLogo", "-NoProfile", "-NonInteractive", "-STA", "-ExecutionPolicy", "RemoteSigned",
+    "-WindowStyle", "Hidden", "-File", script, "-Install"
+  ], { cwd: __dirname, windowsHide: true, timeout: 30000 }, (error, stdout, stderr) => {
+    if (error) console.warn("Не удалось создать ярлык АИС на рабочем столе:", stderr.trim() || error.message);
+  });
+}
+
 server.listen(port, host, () => {
   console.log(`Web AIS local server: http://${host}:${port}/ -> ${appServerOrigin}`);
+  ensureWorkstationShortcut();
 });

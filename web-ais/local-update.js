@@ -22,6 +22,7 @@ const FILES = Object.freeze([
   "pwa-client.js", "pwa-assets.js",
   "program-site-generator.js", "program-site-certificates.js", "program-site-progress.js",
   "server-cli.js", "student-import-worker.js", "scripts/start-lan-system.js",
+  "scripts/desktop-ais.ps1",
   "scripts/sync-student-database.ps1", "scripts/query-student-applications.ps1",
   "scripts/generate-program-payment-registry.js", "local-update-components.js", "windows-update-service.js"
 ]);
@@ -115,6 +116,7 @@ function validateEnvelope(envelope, publicKey = PUBLIC_KEY) {
     && (!["student-enrollment.js", "student-portal.js"].includes(name) || compareVersions(release.version, "1.7.619") >= 0)
     && (!["student-feedback-history.js", "student-cabinet.js"].includes(name) || compareVersions(release.version, "1.7.625") >= 0)
     && (name !== "student-shop-sso.js" || compareVersions(release.version, "1.7.634") >= 0)
+    && (name !== "scripts/desktop-ais.ps1" || compareVersions(release.version, "1.7.739") >= 0)
     && (!(name === "pdf-preview.js" || name.startsWith("pdfjs-")) || compareVersions(release.version, "1.7.543") >= 0)
     && (!name.startsWith("pwa-") || compareVersions(release.version, "1.7.548") >= 0));
   if (!Array.isArray(release.files) || release.files.length < requiredFiles.length || release.files.length > 200) throw Error("Неполный комплект файлов обновления.");

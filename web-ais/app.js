@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.738",
+    version: "1.7.739",
     releasedAt: "2026-12-31"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.739",
+      releasedAt: "2026-12-31",
+      changes: ["После установки или обновления локального клиента на рабочем столе Windows появляется ярлык «АИС Допобразование». Он запускает АИС без подключения общего диска."]
+    },
     {
       version: "1.7.738",
       releasedAt: "2026-12-31",
