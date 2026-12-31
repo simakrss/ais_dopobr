@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.737",
+    version: "1.7.738",
     releasedAt: "2026-12-31"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.738",
+      releasedAt: "2026-12-31",
+      changes: ["На новом компьютере BAT запрашивает подтверждение установки и предлагает папку D:\\AIS. Установленная АИС открывается по адресу http://127.0.0.1:8081/ и подключается к общей базе."]
+    },
     {
       version: "1.7.737",
       releasedAt: "2026-12-31",
@@ -40105,7 +40110,7 @@ MAX - https://bizvmax.ru/zifra_plus
     const base64 = await new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result).split(",")[1]); reader.onerror = () => reject(Error("Не удалось прочитать файл.")); reader.readAsDataURL(file); });
     const preferLocal = getOpenDocumentsLocally() && !isMobileDocumentDevice();
     const capabilities = preferLocal ? await probeLocalDocumentServices() : null;
-    const storage = preferLocal && (kind === "scan" || capabilities?.localDocumentsAvailable) ? "local" : "yandex";
+    const storage = preferLocal && !capabilities?.standaloneUi && (kind === "scan" || capabilities?.localDocumentsAvailable) ? "local" : "yandex";
     if (storage === "local" && !capabilities?.localDocumentsAvailable) {
       throw new Error("Локальная папка документов недоступна. Проверьте запуск локальной АИС и путь в настройках. Для загрузки на Яндекс Диск отключите локальный режим.");
     }
@@ -59049,6 +59054,7 @@ MAX - https://bizvmax.ru/zifra_plus
       if (!response.ok || (actual !== processingHeader && !viaQueue)) return null;
       return {
         appServerAvailable: payload.appServerAvailable === true,
+        standaloneUi: payload.standaloneUi === true,
         ocrAvailable: payload.ocrAvailable === true,
         documentConversionAvailable: payload.documentConversionAvailable === true,
         pdfQueueWaiting: payload.pdfQueueWaiting === true,

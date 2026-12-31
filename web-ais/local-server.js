@@ -1,4 +1,5 @@
 const http = require("http");
+const https = require("https");
 const crypto = require("crypto");
 const localUpdate = require("./local-update.js");
 
@@ -190,19 +191,21 @@ async function handleLocalDocumentServicesHealth(req, res, accessContext) {
   const documentConversionAvailable = appServerAvailable
     && appServerHealth.highQualityPdfConversionAvailable === true;
   const documentEditingAvailable = appServerAvailable && documentEditingServiceAvailable;
+  const workstation = process.env.AIS_CLOUD_CLIENT === "1" && !accessContext.trustedRemoteService;
   const payload = JSON.stringify({
     ok: appServerAvailable && (
       ocrAvailable || documentConversionAvailable || documentEditingAvailable
     ),
     appServerAvailable,
+    ...(workstation ? { standaloneUi: true } : {}),
     ocrAvailable,
     documentConversionAvailable,
     documentEditingAvailable,
-    localDocumentsAvailable: appServerAvailable
+    localDocumentsAvailable: appServerAvailable && !workstation
       && appServerHealth.localDocumentsAvailable === true,
-    studentAwardLocalUploadAvailable: appServerAvailable
+    studentAwardLocalUploadAvailable: appServerAvailable && !workstation
       && appServerHealth.studentAwardLocalUploadAvailable === true,
-    openDocumentsLocally: appServerAvailable
+    openDocumentsLocally: appServerAvailable && !workstation
       && appServerHealth.openDocumentsLocally === true
   });
   const headers = accessContext.trustedRemoteService
@@ -494,6 +497,109 @@ async function proxyToAppServer(req, res, accessContext) {
   }
 }
 
+// BEGIN standalone API
+// A workstation installs the UI and document tools, but has no copy of users or
+// shared data. Keep the site's secure session in this process only. Neither LAN
+// servers nor the existing signed document tunnel use this path.
+function createClientApiBridge(requestHttps = https.request) {
+  const sessions = new Map();
+  const authority = "127.0.0.1:" + port;
+  const origin = "http://" + authority;
+  const cookieName = "AIS_WORKSTATION";
+  const cookieOptions = "; Path=/; HttpOnly; SameSite=Strict";
+  const inputHeaders = ["accept", "content-type", "content-length", "range", "if-range", "if-none-match",
+    "x-requested-with", "x-document-generation-id", "x-ais-document-queue", "x-ais-pdf-background"];
+  const outputHeaders = ["content-type", "content-length", "content-disposition", "content-range", "accept-ranges",
+    "content-encoding", "retry-after", "etag", "last-modified", "content-security-policy", "x-additional-documents-result"];
+  const allowedData = new Set(["/data/seed.js", "/data/program-registry.js", "/data/program-payment-registry.js",
+    "/data/max-messenger-icon.png"]);
+  const localRoutes = new Set(["/api/health", "/api/postal-index", "/api/local-document-services/health",
+    "/api/contracts/student-document-preview/editor-file", "/api/contracts/student-document-preview/editor-callback",
+    "/api/students/education-documents/local-upload"]);
+
+  function syncSession(path, previous, upstream, headers) {
+    const values = [].concat(upstream.headers["set-cookie"] || []);
+    const cookie = values.reverse().find(value => value.startsWith("AIS_SESSION="));
+    const id = cookie?.slice("AIS_SESSION=".length).split(";")[0];
+    if (path === "/api/auth/logout" || (cookie && (!id || id === "deleted" || /;\s*max-age=0\b/i.test(cookie)))) {
+      sessions.delete(previous);
+      headers["set-cookie"] = cookieName + "=; Max-Age=0" + cookieOptions;
+      return;
+    }
+    if (!id || !/^[a-zA-Z0-9,-]{16,256}$/.test(id)) return;
+    if (previous && !sessions.has(previous)) return; // A later logout or login superseded this response.
+    if (sessions.get(previous)?.id === id && path !== "/api/auth/login") return;
+    sessions.delete(previous);
+    while (sessions.size >= 256) sessions.delete(sessions.keys().next().value);
+    const key = crypto.randomBytes(32).toString("hex");
+    sessions.set(key, { id, expires: Date.now() + 12 * 60 * 60 * 1000 });
+    headers["set-cookie"] = cookieName + "=" + key + cookieOptions;
+  }
+
+  return function bridge(req, res, url) {
+    const path = url.pathname;
+    if (localRoutes.has(path) || path.startsWith("/api/local-update/") || path.startsWith("/api/document-conversion/source/")) return false;
+    if (!path.startsWith("/api/") && !allowedData.has(path) && path !== "/send-mail.php") return false;
+    const fail = (status, error) => {
+      if (!res.headersSent && !res.destroyed) send(res, status, JSON.stringify({ ok: false, error }), "application/json; charset=utf-8");
+      else if (!res.writableEnded) res.destroy();
+      return true;
+    };
+    const source = req.headers.origin;
+    const site = req.headers["sec-fetch-site"];
+    if (!isLoopbackAddress(req.socket.remoteAddress) || req.headers.host !== authority || url.origin !== origin
+      || (source !== undefined && source !== origin) || (site && site !== "same-origin" && site !== "none")
+      || (!["GET", "HEAD"].includes(req.method) && source !== origin && site !== "same-origin")) {
+      return fail(403, "Откройте локальную АИС по адресу " + origin + "/.");
+    }
+    if (!["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"].includes(req.method)
+      || req.url.startsWith("//") || /\\|%(?:2f|5c|00|0d|0a)/i.test(path)) return fail(400, "Недопустимый запрос.");
+    const now = Date.now();
+    for (const [key, record] of sessions) if (record.expires <= now) sessions.delete(key);
+    const localId = /(?:^|;\s*)AIS_WORKSTATION=([0-9a-f]{64})(?:;|$)/.exec(req.headers.cookie || "")?.[1];
+    const session = sessions.get(localId);
+    const headers = {};
+    for (const name of inputHeaders) if (req.headers[name] !== undefined) headers[name] = req.headers[name];
+    if (source) headers.origin = "https://edu-plus.ru";
+    if (session) headers.cookie = "AIS_SESSION=" + session.id;
+    if (path === "/api/auth/logout" && req.method === "POST") {
+      // Logging out locally must also work if the site is temporarily unavailable.
+      sessions.delete(localId);
+      res.setHeader("Set-Cookie", cookieName + "=; Max-Age=0" + cookieOptions);
+    }
+    // Fixed HTTPS destination, no user-supplied host, redirects or retry of writes.
+    const unavailable = () => fail(502, "Не удалось связаться с общей базой АИС. Проверьте подключение к интернету.");
+    const upstream = requestHttps({
+      hostname: "edu-plus.ru", path: "/lms" + path + url.search, method: req.method, headers
+    }, remote => {
+      remote.on("error", unavailable);
+      if (remote.statusCode >= 300 && remote.statusCode < 400 && remote.statusCode !== 304) {
+        remote.resume();
+        unavailable();
+        return;
+      }
+      const result = { "cache-control": "no-store", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer" };
+      for (const [name, value] of Object.entries(remote.headers)) {
+        if (outputHeaders.includes(name) || /^x-(?:ais-(?:processing|document-queue|pdf-background)$|document-|generated-document-|local-document-|frdo-|yandex-disk-)/.test(name)) {
+          result[name] = value;
+        }
+      }
+      syncSession(path, session ? localId : "", remote, result);
+      if (res.destroyed || res.headersSent) { remote.destroy(); return; }
+      res.writeHead(remote.statusCode, result);
+      remote.pipe(res);
+    });
+    upstream.on("error", unavailable);
+    upstream.setTimeout(300000, () => upstream.destroy(new Error("Shared API timeout")));
+    req.once("aborted", () => upstream.destroy());
+    res.once("close", () => { if (!res.writableEnded) upstream.destroy(); });
+    req.pipe(upstream);
+    return true;
+  };
+}
+// END standalone API
+const clientApiBridge = process.env.AIS_CLOUD_CLIENT === "1" ? createClientApiBridge() : null;
+
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, `http://${req.headers.host || `${host}:${port}`}`);
   const accessContext = getRequestAccessContext(req, url);
@@ -555,6 +661,8 @@ const server = http.createServer((req, res) => {
     handlePostalIndex(req, res, url);
     return;
   }
+  if (clientApiBridge && !accessContext.trustedRemoteService && !accessContext.trustedForwardedGatewayIdentity
+    && clientApiBridge(req, res, url)) return;
   proxyToAppServer(req, res, accessContext);
 });
 

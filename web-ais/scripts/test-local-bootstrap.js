@@ -63,13 +63,14 @@ assert.match(startupUpdateSource, /\$_ -is \[Management\.Automation\.ErrorRecord
 assert.match(startupUpdateSource, /ErrorText = \$errorText/u);
 assert.match(deploySource, /System\.Link\.TargetParsingPath/u);
 assert.match(deploySource, /privateTemplatePaths/u);
-assert.match(deploySource, /Invoke-FtpTransferWithRetry/u);
-assert.match(deploySource, /"--variable", "%AIS_FTP_CREDENTIAL"/u);
-assert.match(deploySource, /"--expand-user", "\{\{AIS_FTP_CREDENTIAL\}\}"/u);
-assert.match(deploySource, /EnvironmentVariables\["AIS_FTP_CREDENTIAL"\] = \$credentialText/u);
-assert.doesNotMatch(deploySource, /RedirectStandardInput = \$true/u);
+// The shared publisher receives the profile via stdin. Never pass it in arguments.
+assert.match(deploySource, /'ftp-publisher\.js'/u);
+assert.match(read(path.join(__dirname, "ftp-publisher.js")), /runtime\/hosting-ftp\/rpc\.py/u);
+assert.match(deploySource, /RedirectStandardInput = \$true/u);
+assert.match(deploySource, /\$script:ftpWorker\.StandardInput\.BaseStream/u);
+assert.match(deploySource, /op='init'[\s\S]*?password=\$ftpProfile\.Credential\.Password/u);
+assert.doesNotMatch(deploySource, /\.Arguments\s*=.*(?:Credential|password)|Invoke-FtpTransferWithRetry|AIS_FTP_CREDENTIAL/iu);
 assert.doesNotMatch(deploySource, /WriteAllText\(\$credentialPath/u);
-assert.match(deploySource, /--speed-time", "30"/u);
 assert.match(deploySource, /Get-FtpFileSize/u);
 assert.match(deploySource, /FTP size verification failed/u);
 assert.match(deploySource, /ensuredFtpDirectories/u);
@@ -83,6 +84,8 @@ assert.match(generatedSafePaths[1], /employee-contract-education-no-stamp\.docx/
 assert.match(generatedSafePaths[1], /employee-contract-general-no-stamp\.docx/u);
 assert.match(rootLauncherSource, /updates\/launcher\/install-ais\.ps1/u);
 assert.match(rootLauncherSource, /Get-AuthenticodeSignature/u);
+assert.match(rootLauncherSource, /Start-Process 'http:\/\/127\.0\.0\.1:8081\/'/u);
+assert.doesNotMatch(rootLauncherSource, /Start-Process .*https:|Start-Process \$cloudUrl/u);
 assert.doesNotMatch(rootLauncherSource, /InstallIfMissing/u);
 for (const launcherSource of [localLauncherSource]) {
   assert.match(launcherSource, /control-ais-service\.ps1/u);
