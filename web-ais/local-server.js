@@ -600,8 +600,33 @@ function createClientApiBridge(requestHttps = https.request) {
 // END standalone API
 const clientApiBridge = process.env.AIS_CLOUD_CLIENT === "1" ? createClientApiBridge() : null;
 
+// A local browser confirms only its own shortcut launch. Never proxy these IDs.
+const openedLaunches = new Map();
+function handleDesktopLaunch(req, res, url) {
+  const id = /^\/api\/local-launch\/([a-f0-9]{32})$/.exec(url.pathname)?.[1];
+  if (!clientApiBridge || host !== "127.0.0.1" || !id || req.url !== url.pathname) return send(res, 404, "Not found");
+  const authority = "127.0.0.1:" + port;
+  const headers = req.headers;
+  if (!isLoopbackAddress(req.socket.remoteAddress) || headers.host !== authority || headers.cookie
+    || headers.authorization || headers["transfer-encoding"] || Number(headers["content-length"] || 0) !== 0) {
+    return send(res, 403, "Forbidden");
+  }
+  const now = Date.now();
+  for (const [key, expires] of openedLaunches) if (expires <= now) openedLaunches.delete(key);
+  if (req.method === "GET" && headers.origin === undefined) {
+    return send(res, 200, JSON.stringify({ opened: openedLaunches.has(id) }), "application/json; charset=utf-8");
+  }
+  if (req.method !== "POST" || headers.origin !== "http://" + authority || headers["x-requested-with"] !== "AIS-Web"
+    || (headers["sec-fetch-site"] && headers["sec-fetch-site"] !== "same-origin")) return send(res, 403, "Forbidden");
+  openedLaunches.delete(id);
+  if (openedLaunches.size >= 64) openedLaunches.delete(openedLaunches.keys().next().value);
+  openedLaunches.set(id, now + 60000);
+  return send(res, 204, "");
+}
+
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, `http://${req.headers.host || `${host}:${port}`}`);
+  if (url.pathname === "/api/local-launch" || url.pathname.startsWith("/api/local-launch/")) return handleDesktopLaunch(req, res, url);
   const accessContext = getRequestAccessContext(req, url);
   if (accessContext.crossOrigin && !accessContext.trustedRemoteService) {
     console.warn(

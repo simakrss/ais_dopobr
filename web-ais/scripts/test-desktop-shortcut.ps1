@@ -61,6 +61,12 @@ function Get-CimInstance { return [pscustomobject]@{DriveType=3} }
 function Invoke-WebRequest { throw 'Unexpected download' }
 function Invoke-RestMethod {
   param([string]$Uri,[string]$Method,[int]$MaximumRedirection=-1)
+  if ($Uri -match '^http://127\.0\.0\.1:8081/api/local-launch/([a-f0-9]{32})$') {
+    if ($Matches[1] -cne $script:launchId -or $MaximumRedirection -ne 0) { throw 'Unexpected confirmation URL' }
+    $script:confirmations++
+    if ($script:confirmations -eq 1) { throw 'Transient connection error' }
+    return [pscustomobject]@{opened=($script:confirmations -ge 3)}
+  }
   if ($Uri -cne 'http://127.0.0.1:8081/api/local-document-services/health' -or ($Method -and $Method -ine 'Get') -or $MaximumRedirection -ne 0) { throw "Unexpected request: $Method $Uri" }
   if ($script:nodeStarted) { $script:workerChecks++ }
   # The first poll after spawning the worker should not yet open a browser.
@@ -73,14 +79,18 @@ function Start-Sleep {
 }
 function Start-Process {
   param([string]$FilePath,[string]$WorkingDirectory,[string]$WindowStyle,[string]$ArgumentList,[switch]$PassThru)
-  if ($FilePath -ceq 'http://127.0.0.1:8081/') {
+  if ($FilePath -cmatch '^http://127\.0\.0\.1:8081/#ais-launch=([a-f0-9]{32})$') {
     if (!$script:ready) { throw 'Browser opened before the local gateway was ready' }
+    $script:launchId = $Matches[1]
+    if (!$script:launches.Add($script:launchId)) { throw 'Reused browser confirmation ID' }
+    if ($script:progress.Message -ne 'Открываем АИС в браузере…') { throw 'Browser phase missing' }
     $script:events.Add('browser')
     return
   }
   if ($FilePath -ine ((Split-Path -Parent $script:clientRoot) + '\node\node.exe') -or $WorkingDirectory -ine $script:clientRoot) { throw "Unexpected process: $FilePath" }
   if (!$PassThru -or $WindowStyle -ne 'Hidden') { throw 'Worker must start hidden with its process handle' }
   if ($ArgumentList -ne ('"' + $script:clientRoot + '\scripts\start-lan-system.js" --cloud-client')) { throw "Unexpected worker arguments: $ArgumentList" }
+  if ($script:progress.Message -ne 'Запускаем локальный сервер…') { throw 'Server phase missing' }
   $script:events.Add('node')
   $script:nodeStarted = $true
   return [pscustomobject]@{HasExited=$false}
@@ -93,13 +103,17 @@ function Assert-ClientLaunch([bool]$HotStart, [int]$BusyPort, [string]$Expected,
   $script:nodeStarted = $false
   $script:workerChecks = 0
   $script:sleeps = 0
+  $script:confirmations = 0
+  $script:launchId = ''
+  $script:progress = [hashtable]::Synchronized(@{Message=''})
   $script:events = [Collections.Generic.List[string]]::new()
   $failed = $false
-  try { Start-AisDesktopClient -Root $script:clientRoot } catch {
+  try { Start-AisDesktopClient -Root $script:clientRoot -Progress $script:progress } catch {
     if (!$BusyPort -or $_.Exception.Message -notmatch 'порт') { throw }
     $failed = $true
   }
   if ($failed -ne [bool]$BusyPort -or ($script:events -join ',') -cne $Expected) { throw "Unexpected launch sequence: $($script:events -join ',')" }
+  if ($script:confirmations -ne $(if ($failed) { 0 } else { 3 })) { throw 'Launcher did not wait for browser confirmation' }
 }
 
 $temp = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
@@ -129,6 +143,7 @@ try {
   try { Install-AisDesktopShortcut -Root $clientRoot -Desktop $desktop | Out-Null } catch { $conflict = $true }
   if (!$conflict -or (Get-FileHash -LiteralPath $primary).Hash -ne $foreignHash -or (Get-FileHash -LiteralPath $fallback).Hash -ne $otherHash) { throw 'Two unrelated entries were not protected' }
 
+  $launches = [Collections.Generic.HashSet[string]]::new()
   Assert-ClientLaunch $true 0 'browser'
   Assert-ClientLaunch $false 0 'node,browser'
   Assert-ClientLaunch $false 8081 ''
@@ -138,7 +153,7 @@ try {
   $incomplete = $false
   try { Start-AisDesktopClient -Root $clientRoot } catch { $incomplete = $_.Exception.Message -match 'index\.html' }
   if (!$incomplete -or $events.Count) { throw 'Incomplete installation accepted' }
-  Write-Output 'PASS: actual Windows shortcut, local ICO, hidden target, update without duplicates, name conflicts, warm/cold start, readiness, both busy ports, foreign gateway and incomplete files'
+  Write-Output 'PASS: Windows shortcut, ICO, duplicates, launch phases, warm/cold startup, per-launch confirmation with retry, busy ports, foreign gateway and incomplete files'
 } finally {
   $env:AIS_NODE_PATH = $savedNodePath
   [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($testShell)

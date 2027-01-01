@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.740",
-    releasedAt: "2026-12-31"
+    version: "1.7.741",
+    releasedAt: "2027-01-01"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.741",
+      releasedAt: "2027-01-01",
+      changes: ["При запуске с ярлыка на рабочем столе Windows появляется индикатор загрузки. Окно закрывается автоматически, когда АИС открыта в браузере."]
+    },
     {
       version: "1.7.740",
       releasedAt: "2026-12-31",

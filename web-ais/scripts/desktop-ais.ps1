@@ -101,10 +101,117 @@ function Test-AisDesktopPort([int]$Port) {
   catch { return $false } finally { $socket.Dispose() }
 }
 
-function Start-AisDesktopClient([string]$Root) {
+function Show-AisDesktopProgress($State, [string]$Root) {
+  $ErrorActionPreference = 'Stop'
+  Add-Type -AssemblyName System.Windows.Forms
+  Add-Type -AssemblyName System.Drawing
+  [Windows.Forms.Application]::EnableVisualStyles()
+  $form = New-Object Windows.Forms.Form
+  $timer = New-Object Windows.Forms.Timer
+  $icon = $null
+  $image = $null
+  try {
+    $form.Text = 'Запуск АИС'
+    $form.StartPosition = 'CenterScreen'
+    $form.FormBorderStyle = 'FixedSingle'
+    $form.MaximizeBox = $false
+    $form.BackColor = [Drawing.Color]::White
+    $form.AutoScaleDimensions = [Drawing.SizeF]::new(96,96)
+    $form.AutoScaleMode = 'Dpi'
+    $form.ClientSize = [Drawing.Size]::new(424,126)
+    $inset = 24
+    try {
+      $icon = [Drawing.Icon]::new((Join-Path $Root '.runtime\desktop-ais.ico'))
+      $form.Icon = $icon
+      $image = $icon.ToBitmap()
+      $logo = New-Object Windows.Forms.PictureBox
+      $logo.SetBounds(24,22,52,52)
+      $logo.SizeMode = 'Zoom'
+      $logo.Image = $image
+      $form.Controls.Add($logo)
+      $inset = 92
+    } catch { } # The launcher can still report progress if its icon was removed.
+    $heading = New-Object Windows.Forms.Label
+    $heading.SetBounds($inset,20,(408 - $inset),30)
+    $heading.Font = [Drawing.Font]::new('Segoe UI',14,[Drawing.FontStyle]::Bold)
+    $heading.ForeColor = [Drawing.Color]::FromArgb(19,63,58)
+    $heading.Text = 'АИС Допобразование'
+    $status = New-Object Windows.Forms.Label
+    $status.SetBounds($inset,53,(408 - $inset),26)
+    $status.Font = [Drawing.Font]::new('Segoe UI',10)
+    $status.ForeColor = [Drawing.Color]::FromArgb(65,91,85)
+    $status.Text = $State.Message
+    $bar = New-Object Windows.Forms.ProgressBar
+    $bar.SetBounds(24,93,376,10)
+    $bar.AccessibleName = 'Загрузка АИС'
+    $bar.Style = 'Marquee'
+    $bar.MarqueeAnimationSpeed = 24
+    $form.Controls.AddRange(@($heading, $status, $bar))
+    $form.Add_Shown({ $form.Activate(); $State.Visible = $true })
+    $timer.Interval = 80
+    $timer.Add_Tick({
+      if ($State.Finished) { $form.Close(); return }
+      if ($status.Text -ne $State.Message) { $status.Text = $State.Message }
+    })
+    $timer.Start()
+    if (!$State.Finished) { [void]$form.ShowDialog() }
+  } finally {
+    $timer.Dispose()
+    $form.Dispose()
+    if ($image) { $image.Dispose() }
+    if ($icon) { $icon.Dispose() }
+  }
+}
+
+function Start-AisDesktopWithProgress([string]$Root) {
+  # Keep the UI responsive even while PowerShell waits for a port or an HTTP timeout.
+  $state = [hashtable]::Synchronized(@{ Message='Проверяем готовность системы…'; Visible=$false; Finished=$false })
+  $space = [RunspaceFactory]::CreateRunspace()
+  $space.ApartmentState = 'STA'
+  $ui = [PowerShell]::Create()
+  $handle = $null
+  try {
+    $space.Open()
+    $ui.Runspace = $space
+    [void]$ui.AddScript((Get-Command Show-AisDesktopProgress).Definition).AddArgument($state).AddArgument($Root)
+    $handle = $ui.BeginInvoke()
+    $wait = [Diagnostics.Stopwatch]::StartNew()
+    while (!$state.Visible -and !$handle.IsCompleted -and $wait.ElapsedMilliseconds -lt 2000) {
+      Start-Sleep -Milliseconds 25
+    }
+    Start-AisDesktopClient $root $state
+  } finally {
+    $state.Finished = $true
+    if ($handle) {
+      if (!$handle.AsyncWaitHandle.WaitOne(2000)) { $ui.Stop() }
+      try { [void]$ui.EndInvoke($handle) } catch { [Console]::Error.WriteLine($_.Exception.Message) }
+    }
+    $ui.Dispose()
+    $space.Dispose()
+  }
+}
+
+function Open-AisDesktopBrowser($Progress) {
+  $id = [Guid]::NewGuid().ToString('N')
+  $url = 'http://127.0.0.1:8081/' + '#ais-launch=' + $id
+  if ($Progress) { $Progress.Message = 'Открываем АИС в браузере…' }
+  Start-Process -FilePath $url
+  # The shell can return before the browser even starts. Wait only for this launch,
+  # and never leave the progress window open indefinitely if the browser is closed.
+  $confirmation = 'http://127.0.0.1:8081/api/local-launch/' + $id
+  $wait = [Diagnostics.Stopwatch]::StartNew()
+  while ($wait.Elapsed.TotalSeconds -lt 40) {
+    Start-Sleep -Milliseconds 250
+    try {
+      $reply = Invoke-RestMethod -UseBasicParsing -Uri $confirmation -TimeoutSec 2 -MaximumRedirection 0
+      if ($reply.opened -is [bool] -and $reply.opened) { return }
+    } catch { } # The local gateway may be restarting for an update.
+  }
+}
+
+function Start-AisDesktopClient([string]$Root, $Progress = $null) {
   Assert-AisDesktopRoot $Root
-  $url = 'http://127.0.0.1:8081/'
-  if (Get-AisDesktopHealth) { Start-Process -FilePath $url; return }
+  if (Get-AisDesktopHealth) { Open-AisDesktopBrowser $Progress; return }
   if ((Test-AisDesktopPort 8081) -or (Test-AisDesktopPort 19081)) {
     throw 'Локальные порты АИС заняты. Если система запускается или обновляется, повторите попытку через минуту.'
   }
@@ -114,6 +221,7 @@ function Start-AisDesktopClient([string]$Root) {
       ([IO.File]::GetAttributes((Split-Path -Parent $node)) -band [IO.FileAttributes]::ReparsePoint)) {
     throw 'В папке АИС не найдена локальная среда запуска Node.js. Проверьте установку.'
   }
+  if ($Progress) { $Progress.Message = 'Запускаем локальный сервер…' }
   $env:AIS_NODE_PATH = $node
   $options = '"' + (Join-Path $Root 'scripts\start-lan-system.js') + '" --cloud-client'
   $worker = Start-Process -FilePath $node -WorkingDirectory $Root -WindowStyle Hidden -ArgumentList $options -PassThru
@@ -122,7 +230,7 @@ function Start-AisDesktopClient([string]$Root) {
   $deadline = [DateTime]::UtcNow.AddSeconds(270)
   do {
     Start-Sleep -Seconds 1
-    if (Get-AisDesktopHealth) { Start-Process -FilePath $url; return }
+    if (Get-AisDesktopHealth) { Open-AisDesktopBrowser $Progress; return }
   } while (!$worker.HasExited -and [DateTime]::UtcNow -lt $deadline)
   throw "Локальная АИС не ответила. Проверьте журналы в $Root\tmp\lan-system."
 }
@@ -132,7 +240,7 @@ try {
   if ($Install) {
     Install-AisDesktopShortcut $root ([Environment]::GetFolderPath('DesktopDirectory'))
   } elseif ($Launch) {
-    Start-AisDesktopClient $root
+    Start-AisDesktopWithProgress $root
   }
 } catch {
   if ($Launch) {

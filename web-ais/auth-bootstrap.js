@@ -1,5 +1,5 @@
 (() => {
-  const AUTH_BUILD = "20261231-restart";
+  const AUTH_BUILD = "20270101-launch";
   const MAX_PARTNER_PROGRAM_DESCRIPTION_HTML_LENGTH = 30000;
   const DEFAULT_PARTNER_PROGRAM_DESCRIPTION_HTML = `
     <h2>Партнерская программа учебного центра Цифровизация Плюс</h2>
@@ -1050,6 +1050,33 @@
     if (!applicationStarted) renderStartupFailure(event.reason);
   });
 
+  function takeDesktopLaunchId() {
+    const { protocol, hostname, hash, pathname, search } = window.location;
+    if (protocol !== "http:" || hostname !== "127.0.0.1") return "";
+    const match = /^#ais-launch=([a-f0-9]{32})$/.exec(hash);
+    if (!match) return "";
+    // The local launch ID is never sent as part of the page request or reused on reload.
+    try { window.history.replaceState(window.history.state, "", pathname + search); } catch { }
+    return match[1];
+  }
+
+  function confirmDesktopLaunch(id) {
+    if (!id) return;
+    let sent = false;
+    const confirm = () => {
+      if (sent) return;
+      sent = true;
+      nativeFetch("/api/local-launch/" + id, {
+        method: "POST", credentials: "omit", cache: "no-store", redirect: "error",
+        headers: { "X-Requested-With": "AIS-Web" }
+      }).catch(() => {});
+    };
+    // Let the browser paint the sign-in form or workspace. Background tabs can suspend animation frames.
+    window.setTimeout(confirm, 900);
+    window.requestAnimationFrame(() => window.requestAnimationFrame(confirm));
+  }
+
+  const desktopLaunchId = takeDesktopLaunchId();
   installModalBackdropCloseGuard();
-  initialize().catch(renderStartupFailure);
+  initialize().catch(renderStartupFailure).finally(() => confirmDesktopLaunch(desktopLaunchId));
 })();
