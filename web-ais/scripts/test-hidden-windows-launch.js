@@ -58,9 +58,12 @@ for (const [name, source] of userLauncherSources) {
   assert.match(source, /AIS_LAUNCHER_VALIDATE_ONLY/u, name);
   if (name === "root start") {
     const header = source.split(/^# AIS_STANDALONE_POWERSHELL\r?$/m)[0];
-    assert.match(header, /^"%AIS_LAUNCHER_PS%"[^\r\n]+-WindowStyle Hidden[^\r\n]+Start-Process [^\r\n]+-WorkingDirectory \$env:SystemRoot -WindowStyle Hidden[^\r\n]+-STA/mu);
+    assert.match(header, /^set "AIS_START_MODE=\/min"/mu);
+    assert.match(header, /^if defined AIS_LAUNCHER_WINDOWLESS set "AIS_START_MODE=\/b"/mu);
+    assert.match(header, /^start "" %AIS_START_MODE% \/d "%SystemRoot%" "%AIS_LAUNCHER_PS%"[^\r\n]+-STA[^\r\n]+-WindowStyle Hidden/mu);
+    assert.doesNotMatch(header.split(/^:validate/mu)[0], /^"%AIS_LAUNCHER_PS%"|Start-Process/mu);
     assert.doesNotMatch(header, /EncodedCommand|ToBase64String/iu);
-    assert.match(header, /\$loader=\{[^}]+ReadAllText\(\$env:AIS_LAUNCHER_FILE/u);
+    assert.match(header, /ReadAllText\(\$env:AIS_LAUNCHER_FILE/u);
     assert.ok(header.split(/\r?\n/).every(line => line.length < 2048), "Use a short child command independent of the BAT payload");
     assert.match(source, /\$owner\.TopMost = \$true/u);
     assert.doesNotMatch(source, /\bpause\b/iu);

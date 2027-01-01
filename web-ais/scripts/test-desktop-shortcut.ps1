@@ -20,6 +20,7 @@ function New-ClientFixture([string]$Base) {
   [IO.File]::WriteAllText("$root\.runtime\standalone-install.json", '{"version":"1.7.738"}')
   [IO.File]::WriteAllText("$Base\node\node.exe", 'inert fixture')
   [IO.File]::Copy($source, "$root\scripts\desktop-ais.ps1")
+  [IO.File]::Copy((Join-Path $PSScriptRoot 'ais-hidden-process.vbs'), "$root\scripts\ais-hidden-process.vbs")
   [IO.File]::Copy((Join-Path (Split-Path -Parent $PSScriptRoot) 'favicon.ico'), "$root\favicon.ico")
   return $root
 }
@@ -27,9 +28,12 @@ function Assert-DesktopLink([string]$Path, [string]$Root) {
   if (![IO.File]::Exists($Path)) { throw "Shortcut missing: $Path" }
   $link = $script:testShell.CreateShortcut($Path)
   try {
-    if ([IO.Path]::GetFileName($link.TargetPath) -ine 'powershell.exe' -or ![IO.File]::Exists($link.TargetPath)) { throw "Unexpected target: $($link.TargetPath)" }
+    if ($link.TargetPath -ine (Join-Path ([Environment]::SystemDirectory) 'wscript.exe') -or ![IO.File]::Exists($link.TargetPath)) { throw "Unexpected target: $($link.TargetPath)" }
+    $powerShellPath = Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
+    $prefix = '//NoLogo "' + $Root + '\scripts\ais-hidden-process.vbs" "' + $Root + '" "' + $powerShellPath + '" '
+    if (!$link.Arguments.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { throw 'Incorrect hidden host or installation directory' }
     $scriptFile = [regex]::Escape("$Root\scripts\desktop-ais.ps1")
-    if ($link.WindowStyle -ne 7 -or $link.Arguments -notmatch '(?:^|\s)-WindowStyle\s+Hidden\b' -or $link.Arguments -notmatch ('-File\s+"' + $scriptFile + '"\s+-Launch$')) { throw "Invalid hidden launch command: $($link.Arguments)" }
+    if ($link.WindowStyle -ne 1 -or $link.Arguments -notmatch '(?:^|\s)-WindowStyle\s+Hidden\b' -or $link.Arguments -notmatch ('-File\s+"' + $scriptFile + '"\s+-Launch$')) { throw "Invalid hidden launch command: $($link.Arguments)" }
     if ($link.WorkingDirectory.TrimEnd('\') -ine $Root) { throw "Incorrect working directory: $($link.WorkingDirectory)" }
     if ((@($link.TargetPath,$link.WorkingDirectory,$link.Arguments,$link.IconLocation) -join ' ') -match 'Y:[\\/]|https?://|install-ais\.ps1') { throw 'Shortcut depends on the distribution or website' }
     $icon = ($link.IconLocation -replace ',\s*0$', '').Trim('"')
@@ -127,6 +131,15 @@ try {
   $fallback = Join-Path $desktop 'АИС Допобразование (локальная).lnk'
   $first = New-ClientFixture "$fixture\Старая АИС"
   $clientRoot = New-ClientFixture "$fixture\Учёба 'АИС' & курсы"
+  # Prior releases linked directly to PowerShell. Simulate an existing legacy shortcut.
+  $hostScript = Join-Path $first 'scripts\ais-hidden-process.vbs'
+  [IO.File]::WriteAllText($hostScript, '')
+  Install-AisDesktopShortcut -Root $first -Desktop $desktop
+  $legacy = $testShell.CreateShortcut($primary)
+  try {
+    if ([IO.Path]::GetFileName($legacy.TargetPath) -ine 'powershell.exe' -or $legacy.WindowStyle -ne 7) { throw 'Missing legacy fallback' }
+  } finally { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($legacy) }
+  [IO.File]::Copy((Join-Path $PSScriptRoot 'ais-hidden-process.vbs'), $hostScript, $true)
   foreach ($installed in @($first,$first,$clientRoot)) {
     Install-AisDesktopShortcut -Root $installed -Desktop $desktop | Out-Null
     Assert-DesktopLink $primary $installed

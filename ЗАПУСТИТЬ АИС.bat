@@ -4,7 +4,9 @@ set "AIS_LAUNCHER_FILE=%~f0"
 set "AIS_LAUNCHER_PS=%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"
 if exist "%SystemRoot%\Sysnative\WindowsPowerShell\v1.0\powershell.exe" set "AIS_LAUNCHER_PS=%SystemRoot%\Sysnative\WindowsPowerShell\v1.0\powershell.exe"
 if /i "%AIS_LAUNCHER_VALIDATE_ONLY%"=="1" goto :validate
-"%AIS_LAUNCHER_PS%" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -Command "$ErrorActionPreference='Stop';try{$loader={ $ErrorActionPreference='Stop'; try { $s=[IO.File]::ReadAllText($env:AIS_LAUNCHER_FILE,[Text.Encoding]::UTF8); $p=$s -split '(?m)^# AIS_STANDALONE_POWERSHELL\r?$',2; if($p.Count -ne 2 -or !$p[1].Trim()){throw 'Incomplete AIS launcher'}; & ([scriptblock]::Create($p[1])) } catch { Add-Type -AssemblyName System.Windows.Forms; [void][Windows.Forms.MessageBox]::Show($_.Exception.Message,'AIS - PowerShell','OK','Error'); exit 1 } }; Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -WorkingDirectory $env:SystemRoot -WindowStyle Hidden -ArgumentList @('-NoLogo','-NoProfile','-STA','-NonInteractive','-ExecutionPolicy','Bypass','-WindowStyle','Hidden','-Command',([char]34+$loader.ToString()+[char]34)) } catch { Add-Type -AssemblyName System.Windows.Forms; [void][Windows.Forms.MessageBox]::Show($_.Exception.Message,'AIS - Windows','OK','Error'); exit 1 }"
+set "AIS_START_MODE=/min"
+if defined AIS_LAUNCHER_WINDOWLESS set "AIS_START_MODE=/b"
+start "" %AIS_START_MODE% /d "%SystemRoot%" "%AIS_LAUNCHER_PS%" -NoLogo -NoProfile -STA -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -Command "$ErrorActionPreference='Stop'; try { $s=[IO.File]::ReadAllText($env:AIS_LAUNCHER_FILE,[Text.Encoding]::UTF8); $p=$s -split '(?m)^# AIS_STANDALONE_POWERSHELL\r?$',2; if($p.Count -ne 2 -or !$p[1].Trim()){throw 'Incomplete AIS launcher'}; & ([scriptblock]::Create($p[1])) } catch { Add-Type -AssemblyName System.Windows.Forms; [void][Windows.Forms.MessageBox]::Show($_.Exception.Message,'AIS - PowerShell','OK','Error'); exit 1 }" <nul >nul 2>&1
 exit /b %ERRORLEVEL%
 :validate
 "%AIS_LAUNCHER_PS%" -NoLogo -NoProfile -NonInteractive -Command "$s=[IO.File]::ReadAllText($env:AIS_LAUNCHER_FILE,[Text.Encoding]::UTF8); $p=$s -split '(?m)^# AIS_STANDALONE_POWERSHELL\r?$',2; & ([scriptblock]::Create($p[1]))"
@@ -60,13 +62,16 @@ function Test-AisPort([int]$Port) {
   try { return ($client.ConnectAsync('127.0.0.1', $Port).Wait(800) -and $client.Connected) }
   catch { return $false } finally { $client.Dispose() }
 }
-function Test-AisLocalFile([string]$Path) {
+function Test-AisLocalFile([string]$Path, [hashtable]$Volumes = @{}) {
   if ($Path -notmatch '^[A-Za-z]:[\\/]') { return $false }
   $full = [IO.Path]::GetFullPath($Path)
   if ($full -match '\\(YandexDisk|Яндекс[ ._-]?Диск|OneDrive[^\\]*|Dropbox|Google ?Drive|iCloudDrive)\\') { return $false }
   if (-not [IO.File]::Exists($full) -or [IO.FileInfo]::new($full).Length -eq 0) { return $false }
   $drive = $full.Substring(0,2)
-  if (-not (Get-CimInstance Win32_Volume -Filter "DriveLetter='$drive' AND DriveType=3")) { return $false }
+  if (!$Volumes.ContainsKey($drive)) {
+    $Volumes[$drive] = [bool](Get-CimInstance Win32_Volume -Filter "DriveLetter='$drive' AND DriveType=3")
+  }
+  if (!$Volumes[$drive]) { return $false }
   while ($full) {
     if ([IO.File]::GetAttributes($full) -band [IO.FileAttributes]::ReparsePoint) { return $false }
     $full = [IO.Path]::GetDirectoryName($full)
@@ -85,6 +90,8 @@ function Test-AisInstallOnD([string]$Root) {
   } catch { return $false }
 }
 function Find-AisRoot($service) {
+  # One volume check per drive in this scan. After a dialog the next scan starts fresh.
+  $volumes = @{}
   $config = "$env:ProgramData\AisDopobrWeb\service-config.json"
   $record = "$cache\installation.json"
   $roots = @()
@@ -107,10 +114,10 @@ function Find-AisRoot($service) {
     try { $root = [IO.Path]::GetFullPath($root).TrimEnd('\') } catch { continue }
     if (!$service -and [IO.Path]::GetFileName($root) -ne 'web-ais') { continue }
     if (!$service -and ![IO.Directory]::Exists("$root\.runtime")) { continue }
-    if ($service -and !(Test-AisLocalFile "$root\scripts\control-ais-service.ps1")) { continue }
+    if ($service -and !(Test-AisLocalFile "$root\scripts\control-ais-service.ps1" $volumes)) { continue }
     $complete = $true
     foreach ($file in @('app-server.js', 'local-server.js', 'scripts\start-lan-system.js', 'index.html', 'app.js')) {
-      if (!(Test-AisLocalFile "$root\$file")) { $complete = $false; break }
+      if (!(Test-AisLocalFile "$root\$file" $volumes)) { $complete = $false; break }
     }
     if ($complete) { return $root }
   }

@@ -45,9 +45,25 @@ function Get-AisDesktopIcon([string]$Root) {
 function Install-AisDesktopShortcut([string]$Root, [string]$Desktop) {
   Assert-AisDesktopRoot $Root
   if (!$Desktop -or ![IO.Directory]::Exists($Desktop)) { throw 'Папка рабочего стола Windows недоступна.' }
-  $program = Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
+  $powerShellPath = Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
+  $program = Join-Path ([Environment]::SystemDirectory) 'wscript.exe'
+  $hostScript = Join-Path $Root 'scripts\ais-hidden-process.vbs'
   $launcher = Join-Path $Root 'scripts\desktop-ais.ps1'
-  $arguments = '-NoLogo -NoProfile -NonInteractive -STA -ExecutionPolicy RemoteSigned -WindowStyle Hidden -File "' + $launcher + '" -Launch'
+  $launchArgs = '-NoLogo -NoProfile -NonInteractive -STA -ExecutionPolicy RemoteSigned -WindowStyle Hidden -File "' + $launcher + '" -Launch'
+  # WScript creates PowerShell hidden from its first frame, before the script starts.
+  if ([IO.File]::Exists($program) -and [IO.File]::Exists((Join-Path ([Environment]::SystemDirectory) 'vbscript.dll')) -and
+      [Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\Software\Microsoft\Windows Script Host\Settings','Enabled',1) -ne 0 -and
+      [Microsoft.Win32.Registry]::GetValue('HKEY_LOCAL_MACHINE\Software\Microsoft\Windows Script Host\Settings','Enabled',1) -ne 0 -and
+      [IO.File]::Exists($hostScript) -and
+      [IO.FileInfo]::new($hostScript).Length -and !([IO.File]::GetAttributes($hostScript) -band [IO.FileAttributes]::ReparsePoint)) {
+    $arguments = '//NoLogo "' + $hostScript + '" "' + $Root + '" "' + $powerShellPath + '" ' + $launchArgs
+    $windowStyle = 1
+  } else {
+    # Keep a working shortcut on systems where the Windows script host is unavailable.
+    $program = $powerShellPath
+    $arguments = $launchArgs
+    $windowStyle = 7
+  }
   $description = 'Запуск локальной АИС Допобразование (127.0.0.1:8081)'
   $icon = (Get-AisDesktopIcon $Root) + ',0'
   $shell = New-Object -ComObject WScript.Shell
@@ -66,7 +82,8 @@ function Install-AisDesktopShortcut([string]$Root, [string]$Desktop) {
         $current = $shell.CreateShortcut($path)
         if ($current.Description -ne $description -or $current.Arguments -notlike '*\scripts\desktop-ais.ps1" -Launch') { continue }
         if ($current.TargetPath -ieq $program -and $current.Arguments -ceq $arguments -and
-            $current.WorkingDirectory -ieq $Root -and $current.IconLocation -ieq $icon) { return }
+            $current.WorkingDirectory -ieq $Root -and $current.IconLocation -ieq $icon -and
+            $current.WindowStyle -eq $windowStyle) { return }
         $available = $path
         break
       } finally {
@@ -79,7 +96,7 @@ function Install-AisDesktopShortcut([string]$Root, [string]$Desktop) {
       $link.TargetPath = $program
       $link.Arguments = $arguments
       $link.WorkingDirectory = $Root
-      $link.WindowStyle = 7
+      $link.WindowStyle = $windowStyle
       $link.Description = $description
       $link.IconLocation = $icon
       $link.Save()

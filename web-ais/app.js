@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.742",
+    version: "1.7.743",
     releasedAt: "2027-01-01"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.743",
+      releasedAt: "2027-01-01",
+      changes: ["Ярлык АИС открывает индикатор загрузки без командного окна. BAT сразу передаёт управление окну запуска, в дистрибутив добавлен вариант «ЗАПУСТИТЬ АИС (без консоли)»."]
+    },
     {
       version: "1.7.742",
       releasedAt: "2027-01-01",
