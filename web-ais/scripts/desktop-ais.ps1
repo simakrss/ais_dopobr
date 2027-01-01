@@ -101,6 +101,7 @@ function Test-AisDesktopPort([int]$Port) {
   catch { return $false } finally { $socket.Dispose() }
 }
 
+# Shared with the standalone BAT. Run node scripts/test-shared-launcher.js --sync-progress after editing.
 function Show-AisDesktopProgress($State, [string]$Root) {
   $ErrorActionPreference = 'Stop'
   Add-Type -AssemblyName System.Windows.Forms
@@ -121,9 +122,16 @@ function Show-AisDesktopProgress($State, [string]$Root) {
     $form.ClientSize = [Drawing.Size]::new(424,126)
     $inset = 24
     try {
-      $icon = [Drawing.Icon]::new((Join-Path $Root '.runtime\desktop-ais.ico'))
-      $form.Icon = $icon
-      $image = $icon.ToBitmap()
+      $iconPath = Join-Path $Root '.runtime\desktop-ais.ico'
+      if ([IO.File]::Exists($iconPath)) {
+        $icon = [Drawing.Icon]::new($iconPath)
+        $form.Icon = $icon
+        $image = $icon.ToBitmap()
+      } else {
+        # A server installation has the PNG logo but no desktop shortcut.
+        $source = [Drawing.Image]::FromFile((Join-Path $Root 'favicon.ico'))
+        try { $image = [Drawing.Bitmap]::new($source) } finally { $source.Dispose() }
+      }
       $logo = New-Object Windows.Forms.PictureBox
       $logo.SetBounds(24,22,52,52)
       $logo.SizeMode = 'Zoom'
@@ -163,7 +171,7 @@ function Show-AisDesktopProgress($State, [string]$Root) {
   }
 }
 
-function Start-AisDesktopWithProgress([string]$Root) {
+function Start-AisDesktopWithProgress([string]$Root, [scriptblock]$LaunchAction) {
   # Keep the UI responsive even while PowerShell waits for a port or an HTTP timeout.
   $state = [hashtable]::Synchronized(@{ Message='Проверяем готовность системы…'; Visible=$false; Finished=$false })
   $space = [RunspaceFactory]::CreateRunspace()
@@ -179,7 +187,7 @@ function Start-AisDesktopWithProgress([string]$Root) {
     while (!$state.Visible -and !$handle.IsCompleted -and $wait.ElapsedMilliseconds -lt 2000) {
       Start-Sleep -Milliseconds 25
     }
-    Start-AisDesktopClient $root $state
+    & $LaunchAction $state
   } finally {
     $state.Finished = $true
     if ($handle) {
@@ -240,7 +248,7 @@ try {
   if ($Install) {
     Install-AisDesktopShortcut $root ([Environment]::GetFolderPath('DesktopDirectory'))
   } elseif ($Launch) {
-    Start-AisDesktopWithProgress $root
+    Start-AisDesktopWithProgress $root { param($progress) Start-AisDesktopClient $root $progress }
   }
 } catch {
   if ($Launch) {

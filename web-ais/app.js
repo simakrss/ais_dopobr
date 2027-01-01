@@ -196,10 +196,15 @@
     { label: "STR_TO_DATE()", insert: "STR_TO_DATE(, '%d.%m.%Y')", cursorOffset: -16, detail: "Преобразовать строку в дату", group: "function" }
   ]);
   const APPLICATION_RELEASE = Object.freeze({
-    version: "1.7.741",
+    version: "1.7.742",
     releasedAt: "2027-01-01"
   });
   const APPLICATION_RELEASE_HISTORY = Object.freeze([
+    {
+      version: "1.7.742",
+      releasedAt: "2027-01-01",
+      changes: ["При запуске установленной АИС через «ЗАПУСТИТЬ АИС.bat» появляется такое же окно загрузки, как при запуске с ярлыка. Оно закрывается автоматически после открытия АИС в браузере."]
+    },
     {
       version: "1.7.741",
       releasedAt: "2027-01-01",

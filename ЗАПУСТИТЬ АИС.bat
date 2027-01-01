@@ -115,9 +115,140 @@ function Find-AisRoot($service) {
     if ($complete) { return $root }
   }
 }
-function Open-LocalAis($health, [bool]$client) {
+# BEGIN AIS PROGRESS (generated from scripts/desktop-ais.ps1)
+function Show-AisDesktopProgress($State, [string]$Root) {
+  $ErrorActionPreference = 'Stop'
+  Add-Type -AssemblyName System.Windows.Forms
+  Add-Type -AssemblyName System.Drawing
+  [Windows.Forms.Application]::EnableVisualStyles()
+  $form = New-Object Windows.Forms.Form
+  $timer = New-Object Windows.Forms.Timer
+  $icon = $null
+  $image = $null
+  try {
+    $form.Text = 'Запуск АИС'
+    $form.StartPosition = 'CenterScreen'
+    $form.FormBorderStyle = 'FixedSingle'
+    $form.MaximizeBox = $false
+    $form.BackColor = [Drawing.Color]::White
+    $form.AutoScaleDimensions = [Drawing.SizeF]::new(96,96)
+    $form.AutoScaleMode = 'Dpi'
+    $form.ClientSize = [Drawing.Size]::new(424,126)
+    $inset = 24
+    try {
+      $iconPath = Join-Path $Root '.runtime\desktop-ais.ico'
+      if ([IO.File]::Exists($iconPath)) {
+        $icon = [Drawing.Icon]::new($iconPath)
+        $form.Icon = $icon
+        $image = $icon.ToBitmap()
+      } else {
+        # A server installation has the PNG logo but no desktop shortcut.
+        $source = [Drawing.Image]::FromFile((Join-Path $Root 'favicon.ico'))
+        try { $image = [Drawing.Bitmap]::new($source) } finally { $source.Dispose() }
+      }
+      $logo = New-Object Windows.Forms.PictureBox
+      $logo.SetBounds(24,22,52,52)
+      $logo.SizeMode = 'Zoom'
+      $logo.Image = $image
+      $form.Controls.Add($logo)
+      $inset = 92
+    } catch { } # The launcher can still report progress if its icon was removed.
+    $heading = New-Object Windows.Forms.Label
+    $heading.SetBounds($inset,20,(408 - $inset),30)
+    $heading.Font = [Drawing.Font]::new('Segoe UI',14,[Drawing.FontStyle]::Bold)
+    $heading.ForeColor = [Drawing.Color]::FromArgb(19,63,58)
+    $heading.Text = 'АИС Допобразование'
+    $status = New-Object Windows.Forms.Label
+    $status.SetBounds($inset,53,(408 - $inset),26)
+    $status.Font = [Drawing.Font]::new('Segoe UI',10)
+    $status.ForeColor = [Drawing.Color]::FromArgb(65,91,85)
+    $status.Text = $State.Message
+    $bar = New-Object Windows.Forms.ProgressBar
+    $bar.SetBounds(24,93,376,10)
+    $bar.AccessibleName = 'Загрузка АИС'
+    $bar.Style = 'Marquee'
+    $bar.MarqueeAnimationSpeed = 24
+    $form.Controls.AddRange(@($heading, $status, $bar))
+    $form.Add_Shown({ $form.Activate(); $State.Visible = $true })
+    $timer.Interval = 80
+    $timer.Add_Tick({
+      if ($State.Finished) { $form.Close(); return }
+      if ($status.Text -ne $State.Message) { $status.Text = $State.Message }
+    })
+    $timer.Start()
+    if (!$State.Finished) { [void]$form.ShowDialog() }
+  } finally {
+    $timer.Dispose()
+    $form.Dispose()
+    if ($image) { $image.Dispose() }
+    if ($icon) { $icon.Dispose() }
+  }
+}
+
+function Start-AisDesktopWithProgress([string]$Root, [scriptblock]$LaunchAction) {
+  # Keep the UI responsive even while PowerShell waits for a port or an HTTP timeout.
+  $state = [hashtable]::Synchronized(@{ Message='Проверяем готовность системы…'; Visible=$false; Finished=$false })
+  $space = [RunspaceFactory]::CreateRunspace()
+  $space.ApartmentState = 'STA'
+  $ui = [PowerShell]::Create()
+  $handle = $null
+  try {
+    $space.Open()
+    $ui.Runspace = $space
+    [void]$ui.AddScript((Get-Command Show-AisDesktopProgress).Definition).AddArgument($state).AddArgument($Root)
+    $handle = $ui.BeginInvoke()
+    $wait = [Diagnostics.Stopwatch]::StartNew()
+    while (!$state.Visible -and !$handle.IsCompleted -and $wait.ElapsedMilliseconds -lt 2000) {
+      Start-Sleep -Milliseconds 25
+    }
+    & $LaunchAction $state
+  } finally {
+    $state.Finished = $true
+    if ($handle) {
+      if (!$handle.AsyncWaitHandle.WaitOne(2000)) { $ui.Stop() }
+      try { [void]$ui.EndInvoke($handle) } catch { [Console]::Error.WriteLine($_.Exception.Message) }
+    }
+    $ui.Dispose()
+    $space.Dispose()
+  }
+}
+
+function Open-AisDesktopBrowser($Progress) {
+  $id = [Guid]::NewGuid().ToString('N')
+  $url = 'http://127.0.0.1:8081/' + '#ais-launch=' + $id
+  if ($Progress) { $Progress.Message = 'Открываем АИС в браузере…' }
+  Start-Process -FilePath $url
+  # The shell can return before the browser even starts. Wait only for this launch,
+  # and never leave the progress window open indefinitely if the browser is closed.
+  $confirmation = 'http://127.0.0.1:8081/api/local-launch/' + $id
+  $wait = [Diagnostics.Stopwatch]::StartNew()
+  while ($wait.Elapsed.TotalSeconds -lt 40) {
+    Start-Sleep -Milliseconds 250
+    try {
+      $reply = Invoke-RestMethod -UseBasicParsing -Uri $confirmation -TimeoutSec 2 -MaximumRedirection 0
+      if ($reply.opened -is [bool] -and $reply.opened) { return }
+    } catch { } # The local gateway may be restarting for an update.
+  }
+}
+
+# END AIS PROGRESS
+function Test-AisBrowserConfirmation {
+  # Older gateways do not understand launch IDs. Probe with a constant, never a real launch ID.
+  try {
+    $probe = Invoke-RestMethod -UseBasicParsing -Uri 'http://127.0.0.1:8081/api/local-launch/00000000000000000000000000000000' -MaximumRedirection 0 -TimeoutSec 2
+    return ($probe.opened -is [bool])
+  } catch { return $false }
+}
+function Open-LocalAis($health, [bool]$client, $progress) {
+  $currentClient = $health.standaloneUi -is [bool] -and $health.standaloneUi
+  if ((!$client -or $currentClient) -and (Test-AisBrowserConfirmation)) {
+    Open-AisDesktopBrowser $progress
+    return
+  }
+  $progress.Message = 'Открываем АИС в браузере…'
   Start-Process 'http://127.0.0.1:8081/'
-  if (!$client -or ($health.standaloneUi -is [bool] -and $health.standaloneUi)) { return }
+  $progress.Finished = $true
+  if (!$client -or $currentClient) { return }
   # Older document-only clients need their regular update. Never create an activity
   # lease, request a forced update, or trust arbitrary text from a local response.
   $detail = 'Дождитесь автоматического обновления в открытой вкладке АИС.'
@@ -137,23 +268,31 @@ function Open-LocalAis($health, [bool]$client) {
   Show-AisDialog $message -Notice
 }
 function Start-InstalledAis($service, [string]$root) {
+  Start-AisDesktopWithProgress $root {
+    param($progress)
+    Start-InstalledAisCore $service $root $progress
+  }
+}
+function Start-InstalledAisCore($service, [string]$root, $progress) {
   $client = !$service -and $root -and [IO.File]::Exists("$root\.runtime\standalone-install.json")
   $health = Get-AisReadyHealth
   if ($health -and ($root -or ($service -and $service.Status -eq 'Running'))) {
-    Open-LocalAis $health $client
+    Open-LocalAis $health $client $progress
     return
   }
   if ($service) {
     if (!$root) { throw 'Служба АИС установлена, но её файлы недоступны. Проверьте папку службы.' }
+    $progress.Message = 'Запускаем службу АИС…'
     & $env:AIS_LAUNCHER_PS -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File "$root\scripts\control-ais-service.ps1" -Action Start -ShowTray -SourceAppRoot $root | Out-Null
     $health = Get-AisReadyHealth
     if ($LASTEXITCODE -or !$health) { throw 'Не удалось запустить службу АИС. Проверьте журнал службы.' }
-    Open-LocalAis $health $false
+    Open-LocalAis $health $false $progress
     return
   }
   if ((Test-AisPort 8081) -or (Test-AisPort 19081)) {
     throw 'Локальные порты АИС заняты. Если АИС запускается, повторите попытку через минуту.'
   }
+  $progress.Message = 'Запускаем локальный сервер…'
   $worker = "$root\scripts\start-lan-system.js"
   $node = "$(Split-Path -Parent $root)\node\node.exe"
   if (!(Test-AisLocalFile $node)) {
@@ -168,7 +307,7 @@ function Start-InstalledAis($service, [string]$root) {
   do {
     Start-Sleep -Seconds 1
     $health = Get-AisReadyHealth
-    if ($health) { Open-LocalAis $health $client; return }
+    if ($health) { Open-LocalAis $health $client $progress; return }
   } while (!$process.HasExited -and [DateTime]::UtcNow -lt $until)
   throw "Локальная АИС не ответила. Проверьте журналы в $root\tmp\lan-system."
 }

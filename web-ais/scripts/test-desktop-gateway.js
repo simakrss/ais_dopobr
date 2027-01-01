@@ -31,12 +31,12 @@ function boot({ platform = "win32", client = "1", service = "0", marker = true, 
   });
   assert.equal(calls.length, 0, "Shortcut creation must wait until the gateway is listening");
   ready();
-  function request(id, method = "GET", headers = {}, remoteAddress = host) {
+  function request(id, method = "GET", headers = {}, remoteAddress = host, localAddress = host) {
     const res = {
       writeHead(status, fields) { this.status = status; this.headers = fields; },
       end(body) { this.body = body; }
     };
-    handle({ url: "/api/local-launch/" + id, method, headers: { host: host + ":" + port, ...headers }, socket: { remoteAddress } }, res);
+    handle({ url: "/api/local-launch/" + id, method, headers: { host: host + ":" + port, ...headers }, socket: { remoteAddress, localAddress } }, res);
     assert.equal(res.headers["Cache-Control"], "no-store");
     return res;
   }
@@ -59,7 +59,16 @@ function opened(id) {
   assert.equal(res.status, 200);
   return JSON.parse(res.body).opened;
 }
-assert.equal(boot({ client: "0" }).request(a, "POST", browser).status, 404);
+for (const service of ["0", "1"]) {
+  const server = boot({ client: "0", service, host: "0.0.0.0" });
+  const head = { host: "127.0.0.1:8081" }, loopback = "127.0.0.1", lan = "192.168.1.55";
+  assert.equal(server.request(a, "POST", { ...head, ...browser }, lan, loopback).status, 403);
+  assert.equal(server.request(a, "POST", { ...head, ...browser }, loopback, lan).status, 404);
+  assert.equal(server.request(a, "POST", { ...head, ...browser }, loopback, loopback).status, 204);
+  assert.equal(server.request(a, "GET", head, lan, loopback).status, 403);
+  assert.equal(server.request(a, "GET", head, loopback, lan).status, 404);
+  assert.equal(JSON.parse(server.request(a, "GET", head, loopback, loopback).body).opened, true);
+}
 assert.equal(boot({ host: "0.0.0.0" }).request(a).status, 404);
 for (const id of ["", a.slice(1), a.toUpperCase(), a + "0", a + "/extra", a + "?bad"]) {
   assert.equal(request(id, "POST", browser).status, 404);

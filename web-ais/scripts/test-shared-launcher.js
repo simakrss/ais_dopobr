@@ -2,9 +2,22 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs"), os = require("node:os"), path = require("node:path"), crypto = require("node:crypto");
 const { spawnSync } = require("node:child_process");
-if (process.platform !== "win32") { console.log("SKIP: Windows shared launcher tests"); process.exit(0); }
 const repo = path.resolve(__dirname, "../..");
-const bat = fs.readFileSync(path.join(repo, "ЗАПУСТИТЬ АИС.bat"), "utf8");
+const batPath = path.join(repo, "ЗАПУСТИТЬ АИС.bat");
+const bat = fs.readFileSync(batPath, "utf8");
+// The BAT must also run by itself and on older installations without desktop-ais.ps1.
+const desktop = fs.readFileSync(path.join(__dirname, "desktop-ais.ps1"), "utf8");
+const shared = desktop.match(/^function Show-AisDesktopProgress\([\s\S]*?(?=^function Start-AisDesktopClient\()/m)?.[0];
+assert.ok(shared?.includes("function Start-AisDesktopWithProgress(") && shared.includes("function Open-AisDesktopBrowser("));
+const markers = /(^# BEGIN AIS PROGRESS [^\r\n]*\r?\n)[\s\S]*?(?=^# END AIS PROGRESS\r?$)/m;
+assert.ok(markers.test(bat), "Missing shared progress section");
+const synced = bat.replace(markers, (_, begin) => begin + shared).replace(/\r?\n/g, "\r\n");
+if (process.argv.includes("--sync-progress")) {
+  if (bat !== synced) fs.writeFileSync(batPath, synced);
+  process.exit(0);
+}
+assert.ok(synced === bat, "Refresh the embedded progress window with node scripts/test-shared-launcher.js --sync-progress");
+if (process.platform !== "win32") { console.log("SKIP: Windows shared launcher tests"); process.exit(0); }
 assert.doesNotMatch(bat, /(?<!\r)\n/, "BAT must retain CRLF line endings");
 assert.doesNotMatch(bat, /['"]https:\/\/edu-plus\.ru\/lms\/['"]/, "Never launch the website");
 const sections = bat.split(/^# AIS_STANDALONE_POWERSHELL\r?$/m);
@@ -23,6 +36,7 @@ replaceOnce("[void][Windows.Forms.MessageBox]::Show($_.Exception.Message, 'За�
 assert.match(body, /'YesNo', 'Question', 'Button2'\) -eq 'Yes'/);
 replaceOnce("function Confirm-AisInstallation(", "function Unused-ConfirmationDialog(");
 replaceOnce("function Show-AisDialog(", "function Unused-AisDialog(");
+replaceOnce("function Start-AisDesktopWithProgress(", "function Unused-ProgressWindow(");
 replaceOnce("Get-CimInstance Win32_Volume -Filter \"DriveLetter='$drive' AND DriveType=3\"", "$true");
 body = body.replaceAll("Add-Type -AssemblyName System.Windows.Forms", "# No dialogs in this test fixture.");
 replaceOnce("$config = \"$env:ProgramData", "$config = \"$env:AIS_TEST_LOCALAPPDATA");
@@ -52,8 +66,23 @@ function Show-AisDialog([string]$Message, [switch]$Notice) {
   if (!$Notice) { throw 'Unexpected confirmation' }
   Write-TestEvent @{kind='notice';message=$Message}
 }
+function Start-AisDesktopWithProgress([string]$Root,[scriptblock]$LaunchAction) {
+  $progress = @{Message='';Finished=$false}
+  if ($env:AIS_TEST_PROGRESS) { Write-TestEvent @{kind='progress'} }
+  try { & $LaunchAction $progress }
+  finally {
+    if ($env:AIS_TEST_PROGRESS) { Write-TestEvent @{kind='closed';message=$progress.Message} }
+  }
+}
 function Invoke-RestMethod {
   param([switch]$UseBasicParsing,$Uri,$Method,$TimeoutSec,$MaximumRedirection)
+  if ($Uri -match '^http://127\.0\.0\.1:8081/api/local-launch/([a-f0-9]{32})$') {
+    if (!$env:AIS_TEST_PROGRESS) { throw 'Pre-confirmation gateway' }
+    if ($Matches[1] -eq '00000000000000000000000000000000') { return @{opened=$false} }
+    Write-TestEvent @{kind='check';id=$Matches[1];redirects=$MaximumRedirection}
+    $script:checks++
+    return @{opened=($script:checks -ge 2)}
+  }
   if ($Uri -eq 'http://127.0.0.1:8081/api/local-update/status') {
     Write-TestEvent @{kind='status';method=$Method;redirects=$MaximumRedirection}
     if ($env:AIS_TEST_MODE -like 'client-offline-*') { throw 'Offline' }
@@ -178,6 +207,7 @@ function run(name, options = {}) {
     AIS_TEST_LAUNCHER_DIRECTORY: launcherRoot, AIS_TEST_RESULT: resultPath, AIS_TEST_TRACE: tracePath,
     AIS_TEST_MODE: options.mode || "valid", AIS_TEST_INSTALLER_HASH: crypto.createHash("sha256").update(stub).digest("hex"),
     AIS_TEST_PHASE: options.phase || "",
+    AIS_TEST_PROGRESS: options.progress ? "1" : "",
   };
   for (const key of Object.keys(env)) if (key.toLowerCase() === "psmodulepath") delete env[key];
   const result = spawnSync("powershell.exe", ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", harness], {
@@ -191,6 +221,16 @@ function run(name, options = {}) {
     assert.deepEqual(trace.map(event => event.kind), options.events, detail);
     const launches = trace.filter(event => event.kind === "start");
     if (options.url) assert.equal(launches.at(-1).path, options.url);
+    if (options.progress && !options.blocked && options.events.includes("progress")) {
+      const url = launches.at(-1).path;
+      assert.match(url, /^http:\/\/127\.0\.0\.1:8081\/#ais-launch=[a-f0-9]{32}$/);
+      assert.equal(launches.filter(e => e.path.startsWith("http")).length, 1);
+      for (const event of trace.filter(e => e.kind === "check")) {
+        assert.equal(event.id, url.split("=")[1]);
+        assert.equal(event.redirects, 0);
+      }
+      assert.match(trace.at(-1).message, /Открываем АИС в браузере/);
+    }
     if (options.worker) assert.equal(launches.at(-2).arguments, '"' + path.join(root, "scripts/start-lan-system.js") + '"' + (options.main ? "" : " --cloud-client"));
     if (options.notice) {
       assert.equal(trace.at(-2).method, "Get");
@@ -198,8 +238,9 @@ function run(name, options = {}) {
       assert.match(trace.at(-1).message, options.notice);
     }
     if (options.mode === "service-stopped") {
-      assert.match(trace[0].arguments, /-Action Start -ShowTray/);
-      assert.doesNotMatch(trace[0].arguments, /InstallIfMissing|OpenBrowser/);
+      const command = trace.find(e => e.kind === "controller").arguments;
+      assert.match(command, /-Action Start -ShowTray/);
+      assert.doesNotMatch(command, /InstallIfMissing|OpenBrowser/);
     }
     cases++;
     return;
@@ -229,6 +270,15 @@ try {
   const success = ["signature", "copy", "signature", "move", "signature"];
   const local = "http://127.0.0.1:8081/";
   const legacy = { base: "AisDopobrLocal", unregistered: true };
+  const warm = { progress: true, events: ["progress", "start", "check", "check", "closed"] };
+  const cold = { progress: true, worker: true, events: ["progress", "start", "start", "check", "check", "closed"] };
+  run("progress-warm", { ...warm, mode: "client-running" });
+  run("progress-cold", { ...cold, mode: "client-stopped" });
+  run("progress-main", { ...cold, mode: "client-stopped", main: true });
+  run("progress-running-service", { ...warm, mode: "service-running" });
+  run("progress-start-service", { progress: true, mode: "service-stopped", events: ["progress", "controller", "start", "check", "check", "closed"] });
+  run("progress-failed", { progress: true, mode: "service-failed", blocked: true, events: ["progress", "controller", "closed"] });
+  run("progress-decline", { progress: true, mode: "declined", noBundle: true, events: ["prompt"] });
   run("running", { mode: "service-running", events: ["start"], url: local });
   run("stopped", { mode: "service-stopped", events: ["controller", "start"], url: local });
   run("service-not-ready", { mode: "service-failed", blocked: true, events: ["controller"] });

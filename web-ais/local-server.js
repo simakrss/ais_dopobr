@@ -600,11 +600,11 @@ function createClientApiBridge(requestHttps = https.request) {
 // END standalone API
 const clientApiBridge = process.env.AIS_CLOUD_CLIENT === "1" ? createClientApiBridge() : null;
 
-// A local browser confirms only its own shortcut launch. Never proxy these IDs.
+// Only a browser on this machine can confirm a BAT or shortcut launch, even on a LAN server.
 const openedLaunches = new Map();
 function handleDesktopLaunch(req, res, url) {
   const id = /^\/api\/local-launch\/([a-f0-9]{32})$/.exec(url.pathname)?.[1];
-  if (!clientApiBridge || host !== "127.0.0.1" || !id || req.url !== url.pathname) return send(res, 404, "Not found");
+  if (!isLoopbackAddress(req.socket.localAddress) || !id || req.url !== url.pathname) return send(res, 404, "Not found");
   const authority = "127.0.0.1:" + port;
   const headers = req.headers;
   if (!isLoopbackAddress(req.socket.remoteAddress) || headers.host !== authority || headers.cookie
